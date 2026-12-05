@@ -9,6 +9,7 @@ import {
   THEME_PRESETS,
   THEME_STORAGE_KEY,
   ThemePicker,
+  ThemeQuickPick,
   applyTheme,
   readStoredTheme,
   resolveThemeMode,
@@ -85,6 +86,19 @@ describe('theme presets', () => {
 
     await user.click(screen.getByTestId('theme-mode-dark'));
     expect(document.documentElement.dataset.mode).toBe('dark');
+  });
+
+  it('entry-screen quick pick switches theme and mode in one tap', async () => {
+    const user = userEvent.setup();
+    render(<ThemeQuickPick />);
+    expect(screen.getByTestId('theme-quick-pick')).toBeInTheDocument();
+    await user.click(screen.getByTestId('quick-theme-ocean'));
+    expect(document.documentElement.dataset.theme).toBe('ocean');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('ocean');
+    expect(screen.getByTestId('quick-theme-ocean')).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByTestId('quick-mode-light'));
+    expect(document.documentElement.dataset.mode).toBe('light');
+    expect(localStorage.getItem(MODE_STORAGE_KEY)).toBe('light');
   });
 
   it('closes on Escape', async () => {

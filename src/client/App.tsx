@@ -22,7 +22,7 @@ import {
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
 import { InstallAppControl } from './features/pwa';
-import { ThemePicker, useRoomThemeSync } from './features/theme';
+import { ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
@@ -439,6 +439,8 @@ export function App(): React.ReactElement {
               />
             </div>
 
+            <ThemeQuickPick />
+
             {inviteRoomParam ? (
               <form onSubmit={handleJoinRoom} className="space-y-3.5">
                 <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-indigo-500/15 via-slate-900/90 to-amber-500/10 p-4">
@@ -554,7 +556,6 @@ export function App(): React.ReactElement {
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <ThemePicker placement="up" />
                 <InstallAppControl />
                 <span className="text-[11px] text-slate-500">YouTube · SoundCloud · MP3 · Voice</span>
               </div>
