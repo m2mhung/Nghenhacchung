@@ -16,14 +16,15 @@ Ngắn gọn: mỗi tính năng một dòng; chi tiết để ở spec (`.agentg
 | Trình phát nhạc đa nguồn đồng bộ NTP & Hàng chờ cộng tác | Dán link YouTube / SoundCloud / MP3-WAV, tải file nhạc hoặc chọn nhạc mẫu để hai đầu nghe đồng bộ (tự bù lệch >0.65s), mở khoá autoplay, chỉnh âm lượng độc lập kết hợp ducking & quản lý hàng chờ | Khung trái `Trình phát nhạc đồng bộ` trong phòng nghe | `src/client/features/player/PlayerWorkspace.tsx`, `src/client/features/player/useSyncedPlayback.ts`, `src/client/features/player/adapters/` | `npx vitest run tests/client/player/` | T-2 |
 | Text Chat, Thả cảm xúc & Voice Chat WebRTC P2P + Chia sẻ âm thanh Tab | Chat tin nhắn thời gian thực, cảm xúc bay, đàm thoại WebRTC P2P (khử vọng, mute/deafen, tự giảm nhạc 28% khi nói, vòng sáng giọng nói) & phát trực tiếp âm thanh Tab trình duyệt (`getDisplayMedia`) | Khung phải `Voice Chat & Chắt chít` trong phòng nghe | `src/client/features/comms/CommsPanel.tsx`, `src/client/features/comms/useVoiceChat.ts`, `src/client/features/comms/useTabAudioShare.ts`, `src/client/features/comms/ChatBox.tsx` | `npx vitest run tests/client/comms/` | T-3 |
 | Onboarding link mời `?room=` & Giao diện Studio Vinyl Lounge | Vào phòng bằng mã hoặc dán nguyên URL mời `?room=`, sao chép link mời 1 chạm, đổi biệt danh, banner kết nối lại, bố cục desktop 2 cột & mobile chuyển tab không unmount âm thanh/WebRTC | Trang chủ `/` và `/?room=<roomId>` | `src/client/App.tsx`, `src/client/index.css`, `README.md` | `npx vitest run tests/client/app/App.test.tsx` | T-4 |
+| CLI Kiểm chứng E2E 2 trình duyệt thực tế (`verify:ui`) | Chạy bản build production + server thật với 2 phiên Chromium độc lập kiểm chứng vào phòng qua link mời, đồng bộ phát/tua nhạc WAV thực, thêm hàng chờ YouTube, chat + cảm xúc, kết nối WebRTC Voice P2P & xuất ảnh chụp | `npm run verify:ui` | `scripts/verify-ui.mjs`, `e2e/listen-together.spec.ts`, `playwright.config.ts` | `npm run verify:ui` | T-5 |
 
 ## Cách chạy và kiểm tra
 
 - Cài đặt: `npm install`
 - Chạy app dev: `npm run dev`
 - Build & chạy bản thật: `npm run build && npm start` (mặc định `http://localhost:3000`)
-- Chạy kiểm tra kiểu & test: `npm run typecheck && npm test` (9 test files, 43 tests)
-- Kiểm tra thủ công (màn hình, lệnh, dữ liệu mẫu): Mở 2 trình duyệt vào `http://localhost:3000`, tạo phòng và mở link mời `?room=...` ở trình duyệt thứ hai; dán link nhạc hoặc chọn nhạc mẫu, gửi chat và bật Voice Chat.
+- Chạy kiểm tra kiểu & unit test: `npm run typecheck && npm test` (9 test files, 43 tests)
+- Chạy CLI kiểm chứng E2E 2 trình duyệt thực tế: `npm run verify:ui` (lưu ảnh chụp tại `test-results/verify-ui/`, thoát khác 0 nếu có lỗi)
 
 ## Lưu ý / trạng thái cần biết
 
