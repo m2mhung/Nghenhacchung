@@ -8,9 +8,13 @@ Mọi worker và checker đọc file này trước khi bắt đầu làm hoặc 
   1. **Đối với Worker:** Sau khi đính kèm xong bằng chứng (`agrid ticket evidence ...`) và trước khi chạy `agrid ticket submit`, hãy xoá sạch thư mục tạm `dist/` (và `test-results/` sau khi đã đính kèm ảnh vào `.agentgrid/evidence/`) từ chính phiên của worker để worktree sạch hoàn toàn cho checker!
   2. **Đối với Checker:** Nếu gặp `EPERM` trên thư mục build bị khoá quyền trong worktree, không sửa ACL; có thể kiểm chứng `npm run build` & `npm run verify:ui` trên bản `git clone` cục bộ sạch đúng mã commit `HEAD` của nhánh đang kiểm.
 
-## 2. Mở khoá âm thanh trên iOS Safari & iOS Standalone PWA
-- **Vấn đề gặp phải (T-14):** WebKit trên iOS chặn tự phát tiếng trong cross-origin `<iframe>` (như YouTube) nếu lệnh `playVideo()` chạy *sau* `await` mạng hoặc nếu `<iframe>` bị xoá/tạo lại hay di chuyển vị trí trong cây DOM (`appendChild` làm reload iframe).
-- **Nguyên tắc:** Mọi lệnh mở khoá `AudioContext.resume()`, `<audio playsInline>.play()` và `ytPlayer.playVideo()` phải gọi **đồng bộ ngay trong call-stack sự kiện chạm (`click`/`touchend`) trước bất kỳ `await` nào**, và giữ nguyên một instance player cố định không reparent DOM.
+## 2. Mở khoá âm thanh & Chống race khi chuyển bài trên iOS Safari / Standalone PWA
+- **Vấn đề gặp phải (T-14):**
+  1. WebKit trên iOS chặn tự phát tiếng trong cross-origin `<iframe>` (như YouTube) nếu lệnh `playVideo()` chạy *sau* `await` mạng hoặc nếu `<iframe>` bị xoá/tạo lại hay di chuyển vị trí trong cây DOM (`appendChild` làm reload iframe).
+  2. Khi dùng kiến trúc 2 lớp (probe bất đồng bộ `/api/youtube-audio` trước khi fallback sang singleton `YT.Player`), nếu không `pauseVideo()` và ngắt trạng thái lớp `iframe` cũ **đồng bộ** trước khi `await fetch(...)`, bài cũ trong singleton có thể chạm `ENDED (0)` giữa lúc đang probe và bắn sự kiện kết thúc giả làm nhảy cóc bài mới.
+- **Nguyên tắc:**
+  - Mọi lệnh mở khoá `AudioContext.resume()`, `<audio playsInline>.play()` và `ytPlayer.playVideo()` phải gọi **đồng bộ ngay trong call-stack sự kiện chạm (`click`/`touchend`) trước bất kỳ `await` nào**, và giữ nguyên một instance player cố định không reparent DOM.
+  - Khi nạp bài mới (`load()`), luôn đặt lại trạng thái lớp đang chạy và `pause()` đồng bộ nguồn phát cũ trước mọi bước `await` mạng; đồng thời luôn chạy E2E chuyển bài với `--repeat-each=12` để bắt lỗi race thời gian.
 
 ## 3. Đồng bộ kiểu toàn cục `Window` khi chạy nhiều nhánh song song
 - **Vấn đề gặp phải (T-6 + T-7):** Hai nhánh song song cùng khai báo `declare global { interface Window { __nncResolveP2PAudioUrl?: ... } }` với kiểu trả về lệch nhau (`string` vs `string | null | undefined`) gây lỗi `TS2717` khi gộp.
