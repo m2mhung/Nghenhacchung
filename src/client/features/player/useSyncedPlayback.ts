@@ -316,6 +316,9 @@ export function useSyncedPlayback({
           onAutoplayBlocked: () => {
             setAutoplayBlocked(true);
           },
+          onAutoplayResumed: () => {
+            setAutoplayBlocked(false);
+          },
           onError: (msg) => {
             setAdapterError(msg);
           },
@@ -548,15 +551,16 @@ export function useSyncedPlayback({
   }, []);
 
   const unlockAudio = useCallback(async () => {
-    await unlockPlatformAudio();
-
     const pb = playbackRef.current;
     const adapter = adapterRef.current;
     if (!pb || !pb.currentTrack || !adapter) {
+      await unlockPlatformAudio();
       setAutoplayBlocked(false);
       return;
     }
 
+    // iOS Safari / Android Chrome only allow sound when play() runs inside the tap's own
+    // call stack, so seek + play are kicked off here, BEFORE any await.
     const liveTargetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
     adapter.setVolume(effectiveVolumeRef.current);
 
@@ -568,8 +572,12 @@ export function useSyncedPlayback({
       setLocalPositionSec(liveTargetSec);
     }
 
+    const playKick = adapter.play();
+    const unlockDone = unlockPlatformAudio();
+
     try {
-      await adapter.play();
+      await unlockDone;
+      await playKick;
       setAutoplayBlocked(false);
       triggerResyncFlash();
     } catch (err: unknown) {

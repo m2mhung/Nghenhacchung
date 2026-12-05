@@ -7,6 +7,8 @@ export interface PlayerAdapterCallbacks {
   onReady?: () => void;
   onError?: (message: string) => void;
   onAutoplayBlocked?: () => void;
+  /** Media really started producing sound after an autoplay block (e.g. user tapped the video). */
+  onAutoplayResumed?: () => void;
   onProxyRetry?: (proxiedUrl: string) => void;
 }
 

@@ -25,6 +25,11 @@ const YOUTUBE_IFRAME_API_URL = 'https://www.youtube.com/iframe_api';
 export const YOUTUBE_SINGLETON_HOST_ID = 'nnc-yt-singleton-host';
 export const DEFAULT_DIRECT_AUDIO_TIMEOUT_MS = 3000;
 export const DEFAULT_IOS_WATCHDOG_MS = 650;
+/** How long the room may say "playing" while the embedded player is not, before we ask for a tap. */
+export const STALL_BLOCKED_AFTER_MS = 3000;
+/** Buffering is given longer before it counts as blocked (slow mobile networks). */
+export const STALL_BUFFERING_GRACE_MS = 10000;
+const STALL_POLL_MS = 1000;
 
 export interface YouTubeAdapterOptions {
   preferDirectAudio?: boolean;
@@ -499,6 +504,12 @@ export class YouTubeAdapter implements PlayerAdapter {
   private directAudioAbortController: AbortController | null = null;
   private cleanupAlignmentObservers: (() => void) | null = null;
   private pendingWatchdog: PendingWatchdog | null = null;
+  // Persistent stall monitor: the one-shot watchdog misses blocks that happen after a
+  // BUFFERING state (mobile autoplay policy pauses the iframe video a moment later).
+  private stallTimerId: number | null = null;
+  private stallNotPlayingMs = 0;
+  private stallBufferingMs = 0;
+  private stallReported = false;
 
   private ready = false;
   private destroyed = false;
@@ -586,6 +597,51 @@ export class YouTubeAdapter implements PlayerAdapter {
     if (this.frameMarkerEl) {
       this.frameMarkerEl.remove();
       this.frameMarkerEl = null;
+    }
+  }
+
+  private startStallMonitor(): void {
+    this.stallNotPlayingMs = 0;
+    this.stallBufferingMs = 0;
+    if (this.stallTimerId !== null || typeof window === 'undefined') return;
+    this.stallTimerId = window.setInterval(() => this.checkStall(), STALL_POLL_MS);
+  }
+
+  private stopStallMonitor(): void {
+    if (this.stallTimerId !== null) {
+      window.clearInterval(this.stallTimerId);
+      this.stallTimerId = null;
+    }
+    this.stallNotPlayingMs = 0;
+    this.stallBufferingMs = 0;
+  }
+
+  private checkStall(): void {
+    if (this.destroyed || !this.wantsPlay || this.activeLayer !== 'iframe' || !this.player || !this.ready) {
+      this.stopStallMonitor();
+      return;
+    }
+    const state = this.safeGetPlayerState();
+    if (state === 1) {
+      this.stallNotPlayingMs = 0;
+      this.stallBufferingMs = 0;
+      if (this.stallReported) {
+        this.stallReported = false;
+        this.callbacks.onAutoplayResumed?.();
+      }
+      return;
+    }
+    if (state === 0 || state === null) return; // ended / unknown: not a block
+    if (state === 3) {
+      this.stallBufferingMs += STALL_POLL_MS;
+      if (this.stallBufferingMs < STALL_BUFFERING_GRACE_MS) return;
+    } else {
+      this.stallNotPlayingMs += STALL_POLL_MS;
+      if (this.stallNotPlayingMs < STALL_BLOCKED_AFTER_MS) return;
+    }
+    if (!this.stallReported) {
+      this.stallReported = true;
+      this.callbacks.onAutoplayBlocked?.();
     }
   }
 
@@ -1390,6 +1446,8 @@ export class YouTubeAdapter implements PlayerAdapter {
         // ignore synchronous postMessage exceptions
       }
 
+      this.startStallMonitor();
+
       const immediateState = this.safeGetPlayerState();
       if (immediateState === null || immediateState === 1 || immediateState === 3) {
         return;
@@ -1439,6 +1497,8 @@ export class YouTubeAdapter implements PlayerAdapter {
     if (this.destroyed) return;
     this.wantsPlay = false;
     this.cancelWatchdog(true);
+    this.stopStallMonitor();
+    this.stallReported = false;
 
     if (this.activeLayer === 'audio' && this.audioEl) {
       try {
@@ -1634,6 +1694,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.currentVideoId = null;
     this.loadSeq += 1;
 
+    this.stopStallMonitor();
     this.cancelWatchdog(true);
     this.detachDirectAudio();
     this.stopAlignmentSync();

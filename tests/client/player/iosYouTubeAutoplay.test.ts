@@ -459,6 +459,79 @@ describe('T-14 iOS Safari / Standalone PWA 2-Layer Instant YouTube Audio', () =>
     stage.remove();
   });
 
+  it('stall monitor: shows the tap-to-unmute banner when the phone silently stops after BUFFERING, and clears it once sound starts', async () => {
+    vi.useFakeTimers();
+    // Real phones: playVideo() -> BUFFERING (3) -> autoplay policy drops it back to UNSTARTED (-1).
+    let currentYtState = 3;
+    window.YT = {
+      Player: class MockStallYT {
+        constructor(
+          slot: HTMLElement | string,
+          opts: { events?: { onReady?: (e: { target: never }) => void } }
+        ) {
+          if (typeof slot !== 'string') slot.appendChild(document.createElement('iframe'));
+          opts.events?.onReady?.({ target: this as never });
+        }
+        playVideo = vi.fn();
+        pauseVideo = vi.fn();
+        seekTo = vi.fn();
+        getCurrentTime = () => 0;
+        getDuration = () => 180;
+        setVolume = vi.fn();
+        setPlaybackRate = vi.fn();
+        mute = vi.fn();
+        unMute = vi.fn();
+        isMuted = () => false;
+        getPlayerState = () => currentYtState;
+        loadVideoById = vi.fn();
+        cueVideoById = vi.fn();
+        destroy = vi.fn();
+      } as never,
+    };
+    const stage = document.createElement('div');
+    document.body.appendChild(stage);
+    const onAutoplayBlocked = vi.fn();
+    const onAutoplayResumed = vi.fn();
+    const adapter = new YouTubeAdapter(
+      stage,
+      { onAutoplayBlocked, onAutoplayResumed },
+      { preferDirectAudio: false, persistentSingleton: true }
+    );
+    await adapter.load(makeYouTubeTrack('yt-stall-1', 'jfKfPfyJRdk'), 0);
+
+    // play() resolves immediately because the player reports BUFFERING (old watchdog exits here).
+    await expect(adapter.play()).resolves.toBeUndefined();
+    expect(onAutoplayBlocked).not.toHaveBeenCalled();
+
+    // A moment later the phone's autoplay policy leaves it UNSTARTED: no sound.
+    currentYtState = -1;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onAutoplayBlocked).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(onAutoplayBlocked).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onAutoplayBlocked).toHaveBeenCalledTimes(1); // reported once, not spammed
+
+    // User taps the video / unlock button -> PLAYING -> banner cleared.
+    currentYtState = 1;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onAutoplayResumed).toHaveBeenCalledTimes(1);
+
+    // Long buffering on a slow network is not treated as a block until the grace runs out.
+    currentYtState = 3;
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(onAutoplayBlocked).toHaveBeenCalledTimes(1);
+
+    // Pausing stops the monitor.
+    adapter.pause();
+    currentYtState = 2;
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(onAutoplayBlocked).toHaveBeenCalledTimes(1);
+
+    adapter.destroy();
+    stage.remove();
+  });
+
   it('seamlessly falls back from Layer 2 <audio> to Layer 1 YT.Player at current live timestamp on timeout or stream error', async () => {
     const loadVideoByIdSpy = vi.fn();
     const playVideoSpy = vi.fn();
