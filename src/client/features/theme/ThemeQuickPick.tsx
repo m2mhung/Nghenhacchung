@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
-import { THEME_PRESETS, getThemePreset, type ThemeModePreference } from './themes';
+import { getThemePreset, type ThemeModePreference } from './themes';
+import { ThemeGroupTabs, groupOfTheme, presetsInGroup, type ThemeGroup } from './ThemeGroupTabs';
 import { useTheme } from './useTheme';
 
 import { t } from '../../i18n/index.js';
@@ -17,6 +18,10 @@ const MODE_OPTIONS: { value: ThemeModePreference; label: string; Icon: typeof Su
 export function ThemeQuickPick({ className = '' }: { className?: string }) {
   const { themeId, modePreference, setThemeId, setModePreference } = useTheme();
   const active = getThemePreset(themeId);
+  const [group, setGroup] = useState<ThemeGroup>(() => groupOfTheme(themeId));
+  useEffect(() => {
+    setGroup(groupOfTheme(themeId));
+  }, [themeId]);
 
   return (
     <section
@@ -56,12 +61,14 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
         </div>
       </div>
 
+      <ThemeGroupTabs idPrefix="quick-group" value={group} onChange={setGroup} />
+
       <ul
         role="radiogroup"
         aria-label={t('Bộ màu')}
         className="-mx-1 flex snap-x gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]"
       >
-        {THEME_PRESETS.map((preset) => {
+        {presetsInGroup(group).map((preset) => {
           const selected = preset.id === themeId;
           return (
             <li key={preset.id} className="snap-start">

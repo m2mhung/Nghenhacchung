@@ -131,6 +131,12 @@ export const PRESETS = [
   // Flat, single-accent theme that follows the skill's surface rules literally
   // (neutral #171717-ish backgrounds, no gradients, no ambient glows).
   { id: 'minimal', primary: 'blue', secondary: 'blue', highlight: 'blue', gray: 'neutral' },
+  // Interactive themes: colours here, the cursor-reactive layer is ThemeFx.tsx.
+  { id: 'aurora', primary: 'violet', secondary: 'teal', highlight: 'lime', gray: 'slate' },
+  { id: 'smoke', primary: 'purple', secondary: 'blue', highlight: 'pink', gray: 'zinc' },
+  { id: 'water', primary: 'cyan', secondary: 'blue', highlight: 'teal', gray: 'slate' },
+  { id: 'stars', primary: 'blue', secondary: 'indigo', highlight: 'yellow', gray: 'neutral' },
+  { id: 'stage', primary: 'red', secondary: 'orange', highlight: 'amber', gray: 'zinc' },
   // "Một Nhành Hoa" — chill couple theme: sage window light, olive leaves,
   // a coral flower, cream paper. Best in light mode.
   {

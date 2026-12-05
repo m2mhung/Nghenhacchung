@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Lock, Monitor, Moon, Palette, Sun, Users } from 'lucide-react';
-import { THEME_PRESETS, getThemePreset, type ThemeModePreference } from './themes';
+import { getThemePreset, type ThemeModePreference } from './themes';
+import { ThemeGroupTabs, groupOfTheme, presetsInGroup, type ThemeGroup } from './ThemeGroupTabs';
 import { useTheme } from './useTheme';
 
 import { t } from '../../i18n/index.js';
@@ -49,6 +50,11 @@ export function ThemePicker({
   const isPhone = useIsPhone();
   const panelId = useId();
   const active = getThemePreset(themeId);
+  const [group, setGroup] = useState<ThemeGroup>(() => groupOfTheme(themeId));
+  // Open on the tab that holds the current theme (it may come from the room).
+  useEffect(() => {
+    setGroup(groupOfTheme(themeId));
+  }, [themeId, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -239,8 +245,9 @@ export function ThemePicker({
           </div>
 
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">{t('Bộ màu')}</p>
+          <ThemeGroupTabs idPrefix="theme-group" value={group} onChange={setGroup} />
           <ul role="radiogroup" aria-label={t('Bộ màu')} className="grid grid-cols-2 gap-1.5">
-            {THEME_PRESETS.map((preset) => {
+            {presetsInGroup(group).map((preset) => {
               const selected = preset.id === themeId;
               return (
                 <li key={preset.id}>

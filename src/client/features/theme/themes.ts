@@ -4,7 +4,21 @@
  * describes the presets for the picker and applies the choice to <html>.
  */
 
-export type ThemeId = 'vinyl' | 'ocean' | 'sunset' | 'neon' | 'forest' | 'minimal' | 'couple';
+export type ThemeId =
+  | 'vinyl'
+  | 'ocean'
+  | 'sunset'
+  | 'neon'
+  | 'forest'
+  | 'minimal'
+  | 'couple'
+  | 'aurora'
+  | 'smoke'
+  | 'water'
+  | 'stars'
+  | 'stage';
+/** Cursor/touch-reactive background drawn by ThemeFx. */
+export type ThemeFxKind = 'aurora' | 'smoke' | 'water' | 'stars' | 'stage';
 export type ThemeModePreference = 'dark' | 'light' | 'system';
 export type ResolvedThemeMode = 'dark' | 'light';
 
@@ -20,6 +34,8 @@ export interface ThemePreset {
   suggestedMode?: ResolvedThemeMode;
   /** Extra web font the preset needs (loaded lazily). */
   fontHref?: string;
+  /** Set on "interactive" presets: the effect that follows the pointer. */
+  fx?: ThemeFxKind;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -74,6 +90,51 @@ export const THEME_PRESETS: ThemePreset[] = [
     description: 'Phẳng, một màu nhấn, không hiệu ứng',
     swatches: ['#2b7fff', '#2b7fff', '#a1a1a1'],
     chrome: { dark: '#0a0a0a', light: '#f5f5f5' },
+  },
+  {
+    id: 'aurora',
+    name: 'Cực Quang',
+    description: 'Dải sáng cực quang lượn theo con trỏ',
+    swatches: ['#8e51ff', '#00bba7', '#7ccf00'],
+    chrome: { dark: '#020618', light: '#f1f5f9' },
+    suggestedMode: 'dark',
+    fx: 'aurora',
+  },
+  {
+    id: 'smoke',
+    name: 'Khói Màu',
+    description: 'Vệt khói màu loang theo tốc độ rê chuột',
+    swatches: ['#ad46ff', '#2b7fff', '#f6339a'],
+    chrome: { dark: '#09090b', light: '#f4f4f5' },
+    suggestedMode: 'dark',
+    fx: 'smoke',
+  },
+  {
+    id: 'water',
+    name: 'Mặt Nước',
+    description: 'Gợn sóng lan ra nơi bạn chạm vào',
+    swatches: ['#00b8db', '#2b7fff', '#00bba7'],
+    chrome: { dark: '#020618', light: '#f1f5f9' },
+    suggestedMode: 'dark',
+    fx: 'water',
+  },
+  {
+    id: 'stars',
+    name: 'Chòm Sao',
+    description: 'Sao nối thành chòm và né con trỏ',
+    swatches: ['#2b7fff', '#615fff', '#f0b100'],
+    chrome: { dark: '#0a0a0a', light: '#f5f5f5' },
+    suggestedMode: 'dark',
+    fx: 'stars',
+  },
+  {
+    id: 'stage',
+    name: 'Đèn Sân Khấu',
+    description: 'Đèn rọi đi theo bạn trên nền lưới chấm',
+    swatches: ['#fb2c36', '#ff6900', '#fe9a00'],
+    chrome: { dark: '#09090b', light: '#f4f4f5' },
+    suggestedMode: 'dark',
+    fx: 'stage',
   },
 ];
 
@@ -142,6 +203,8 @@ export function applyTheme(
   const preset = getThemePreset(themeId);
   const html = doc.documentElement;
   html.dataset.theme = preset.id;
+  if (preset.fx) html.dataset.fx = preset.fx;
+  else delete html.dataset.fx;
   html.dataset.mode = mode;
   html.classList.toggle('dark', mode === 'dark');
   html.style.colorScheme = mode;

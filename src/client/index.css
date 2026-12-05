@@ -148,6 +148,25 @@ body {
 }
 
 /* ---- "Tối giản" theme: flat surfaces, one accent, no ambient glow -------- */
+/* Keeps the ThemeFx canvas (z -10) above the page background and below the content. */
+.studio-lounge-bg {
+  isolation: isolate;
+}
+
+/* Interactive themes: see-through, unblurred panels so the effect shows behind the content. */
+:root[data-fx] .studio-lounge-bg :is(header, section, aside, [class*='backdrop-blur']):not(.fixed) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-image: none;
+  background-color: color-mix(in oklab, var(--color-slate-900) 42%, transparent);
+}
+:root[data-fx] .studio-lounge-bg section :is(div, ul)[class*='bg-slate-950'] {
+  background-color: color-mix(in oklab, var(--color-slate-950) 40%, transparent);
+}
+:root[data-fx] .blur-3xl {
+  display: none;
+}
+
 :root[data-theme='minimal'] .studio-lounge-bg {
   background-image: none;
 }

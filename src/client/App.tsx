@@ -25,7 +25,7 @@ import {
 import { CommsPanel } from './features/comms/CommsPanel';
 import { InstallAppControl } from './features/pwa';
 import { InviteQrButton } from './features/invite';
-import { ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
+import { ThemeFx, ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 import { LanguageSwitch, t, useLang } from './i18n/index.js';
@@ -408,6 +408,7 @@ export function App(): React.ReactElement {
   if (!room || !activeRoomId) {
     return (
       <div className="studio-lounge-bg relative flex min-h-screen min-h-[100dvh] flex-col items-center justify-center overflow-hidden px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100">
+        <ThemeFx />
         {/* Studio ambient vinyl glow accents */}
         <div
           aria-hidden="true"
@@ -575,6 +576,7 @@ export function App(): React.ReactElement {
   // Active Studio Vinyl Lounge Shell
   return (
     <div className="studio-lounge-bg flex min-h-screen min-h-[100dvh] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100">
+      <ThemeFx />
       {/* Subtle Amber Reconnection Banner (never unmounts workspace) */}
       {reconnecting && (
         <div
