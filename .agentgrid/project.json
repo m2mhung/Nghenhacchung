@@ -21,6 +21,11 @@
       "id": "M4",
       "name": "M4: Đa nền tảng Mobile/Desktop & Sẵn sàng triển khai Vercel Serverless P2P",
       "due": "2026-12-08"
+    },
+    {
+      "id": "M5",
+      "name": "M5: PWA cài đặt, đồng bộ NTP 3 ngưỡng N người, phân quyền phòng, Playlist & Thư viện thống kê lượt nghe",
+      "due": "2026-12-09"
     }
   ],
   "autonomy": {
