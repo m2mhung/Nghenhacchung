@@ -31,6 +31,7 @@ export interface YouTubeAdapterOptions {
   watchdogTimeoutMs?: number;
   persistentSingleton?: boolean;
   startPaused?: boolean;
+  waitForMediaMetadata?: boolean;
 }
 
 let youtubeApiPromise: Promise<YouTubeGlobalNamespace> | null = null;
@@ -704,8 +705,29 @@ export class YouTubeAdapter implements PlayerAdapter {
     }
 
     const opSeq = ++this.loadSeq;
+    this.wantsPlay = false;
+    this.ready = false;
+    const wasIframeLayer = this.activeLayer === 'iframe';
+    this.activeLayer = 'none';
     this.cancelWatchdog(true);
     this.detachDirectAudio();
+    this.stopAlignmentSync();
+
+    // Synchronously pause any previously playing iframe track before async Layer-2 probing
+    // so the outgoing track cannot hit ENDED (0) mid-probe and prematurely skip the new track!
+    if (wasIframeLayer && this.player) {
+      try {
+        this.player.pauseVideo();
+      } catch {
+        // ignore
+      }
+    } else if (this.useSingleton && activeSingletonOwner === this && singletonPlayer && singletonReady) {
+      try {
+        singletonPlayer.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
 
     const safeStart = Number.isFinite(startPositionSec) ? Math.max(0, startPositionSec) : 0;
     this.lastKnownPositionSec = safeStart;
@@ -926,7 +948,11 @@ export class YouTubeAdapter implements PlayerAdapter {
 
     audioEl.src = streamUrl;
 
-    if (isJsdomEnv()) {
+    const skipMetadataWait =
+      this.options.waitForMediaMetadata === false ||
+      (this.options.waitForMediaMetadata !== true && isJsdomEnv());
+
+    if (skipMetadataWait) {
       initialLoadSettled = true;
       this.activeLayer = 'audio';
       this.ready = true;

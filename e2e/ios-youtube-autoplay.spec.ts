@@ -763,8 +763,13 @@ test('T-14 iOS Safari / Standalone PWA Layer-2 502 -> Layer-1 pre-warmed persist
 
     await hostPage.getByTestId('music-url-input').fill(`https://youtu.be/${track1VideoId}`);
     await hostPage.getByTestId('play-now-btn').click();
+    await expect(hostPage.getByTestId('source-badge')).toHaveText('YouTube');
+
     await hostPage.getByTestId('music-url-input').fill(`https://youtu.be/${track2VideoId}`);
     await hostPage.getByTestId('add-queue-btn').click();
+    await expect(
+      hostPage.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]')
+    ).toHaveCount(1);
 
     await iphonePage.goto(`${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`, {
       waitUntil: 'domcontentloaded',

@@ -532,4 +532,115 @@ describe('T-14 iOS Safari / Standalone PWA 2-Layer Instant YouTube Audio', () =>
     adapter.destroy();
     stage.remove();
   });
+
+  it('falls back to Layer 1 when <audio> stalls without loadedmetadata/canplay, and suppresses stale ENDED events from previous iframe track during Layer-2 probe', async () => {
+    let emitYtStateChange: ((e: { data: number; target: never }) => void) | undefined;
+    const pauseVideoSpy = vi.fn();
+    const loadVideoByIdSpy = vi.fn();
+
+    window.YT = {
+      Player: class MockRaceSafeYT {
+        constructor(
+          slot: HTMLElement | string,
+          opts: {
+            events?: {
+              onReady?: (e: { target: never }) => void;
+              onStateChange?: (e: { data: number; target: never }) => void;
+            };
+          }
+        ) {
+          emitYtStateChange = opts.events?.onStateChange;
+          if (typeof slot !== 'string') {
+            slot.appendChild(document.createElement('iframe'));
+          }
+          opts.events?.onReady?.({ target: this as never });
+        }
+        playVideo = vi.fn();
+        pauseVideo = pauseVideoSpy;
+        seekTo = vi.fn();
+        getCurrentTime = () => 5;
+        getDuration = () => 120;
+        setVolume = vi.fn();
+        setPlaybackRate = vi.fn();
+        mute = vi.fn();
+        unMute = vi.fn();
+        isMuted = () => false;
+        getPlayerState = () => 1;
+        loadVideoById = loadVideoByIdSpy;
+        cueVideoById = vi.fn();
+        destroy = vi.fn();
+      } as never,
+    };
+
+    await prewarmYouTubeSingleton();
+    pauseVideoSpy.mockClear();
+
+    // 1. Real-browser path (waitForMediaMetadata: true): 206 probe succeeds, but <audio> never fires loadedmetadata -> falls back to Layer 1
+    let resolveSecondProbe!: (res: Response) => void;
+    let callCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(
+          new Response(new Uint8Array([0, 0]), {
+            status: 206,
+            headers: { 'Content-Type': 'audio/mp4' },
+          })
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveSecondProbe = resolve;
+      });
+    });
+
+    const stage = document.createElement('div');
+    document.body.appendChild(stage);
+
+    const onEnded = vi.fn();
+    const adapter = new YouTubeAdapter(
+      stage,
+      { onEnded },
+      {
+        preferDirectAudio: true,
+        persistentSingleton: true,
+        waitForMediaMetadata: true,
+        directAudioTimeoutMs: 260,
+      }
+    );
+
+    await adapter.load(makeYouTubeTrack('yt-stall-1', 'jfKfPfyJRdk', 'Stalled Audio'), 8);
+    expect(adapter.getActiveLayer()).toBe('iframe');
+    expect(loadVideoByIdSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Now switch to Track 2 while Layer 1 was active: singleton must pause synchronously and ignore stale ENDED (0) mid-probe!
+    pauseVideoSpy.mockClear();
+    const loadTrack2Promise = adapter.load(
+      makeYouTubeTrack('yt-race-2', 'dQw4w9WgXcQ', 'Next Track'),
+      0
+    );
+
+    expect(pauseVideoSpy).toHaveBeenCalledTimes(1);
+    expect(adapter.getActiveLayer()).toBe('none');
+
+    // Simulate outgoing Track 1 firing a late ENDED (0) while Track 2's /api/youtube-audio fetch is still pending
+    emitYtStateChange?.({ data: 0, target: {} as never });
+    expect(onEnded).not.toHaveBeenCalled();
+
+    resolveSecondProbe(
+      new Response(JSON.stringify({ ok: false, fallback: 'iframe' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    await loadTrack2Promise;
+
+    expect(adapter.getActiveLayer()).toBe('iframe');
+    expect(loadVideoByIdSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ videoId: 'dQw4w9WgXcQ' })
+    );
+    expect(onEnded).not.toHaveBeenCalled();
+
+    adapter.destroy();
+    stage.remove();
+  });
 });
