@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./themes.generated.css";
 
 :root {
   color-scheme: dark;
@@ -80,19 +81,123 @@ body {
 }
 
 .studio-lounge-bg {
-  background-color: #060913;
+  background-color: var(--color-slate-950);
   background-image:
-    radial-gradient(circle at 18% 0%, rgba(99, 102, 241, 0.17) 0%, transparent 46%),
-    radial-gradient(circle at 85% 12%, rgba(245, 158, 11, 0.09) 0%, transparent 40%),
-    radial-gradient(circle at 50% 100%, rgba(139, 92, 246, 0.12) 0%, transparent 52%);
+    radial-gradient(circle at 18% 0%, color-mix(in oklab, var(--color-indigo-500) 17%, transparent) 0%, transparent 46%),
+    radial-gradient(circle at 85% 12%, color-mix(in oklab, var(--color-amber-500) 9%, transparent) 0%, transparent 40%),
+    radial-gradient(circle at 50% 100%, color-mix(in oklab, var(--color-violet-500) 12%, transparent) 0%, transparent 52%);
 }
 
+/* The record itself stays dark in every theme; label + glow follow the accent. */
 .studio-vinyl-emblem {
-  background:
-    radial-gradient(circle, #f59e0b 0%, #f59e0b 14%, #1e1b4b 16%, #0f172a 36%, #312e81 38%, #090d1a 60%, #1e293b 62%, #090d1a 100%);
+  --color-white: #ffffff;
+  background: radial-gradient(
+    circle,
+    var(--nnc-highlight-500) 0%,
+    var(--nnc-highlight-500) 14%,
+    var(--nnc-primary-950) 16%,
+    #0f172a 36%,
+    var(--nnc-primary-900) 38%,
+    #090d1a 60%,
+    #1e293b 62%,
+    #090d1a 100%
+  );
   box-shadow:
-    0 0 0 1px rgba(148, 163, 184, 0.18),
-    0 12px 32px -8px rgba(99, 102, 241, 0.45);
+    0 0 0 1px color-mix(in oklab, var(--nnc-gray-400) 18%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--nnc-primary-500) 45%, transparent);
+}
+
+.nnc-artwork-fallback {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--color-indigo-500) 28%, transparent) 0%,
+    color-mix(in oklab, var(--color-slate-900) 95%, transparent) 70%
+  );
+}
+
+/* ---- Light mode: keep white text on filled accent controls -------------- */
+:root[data-mode='light'] :is(
+    .bg-indigo-500,
+    .bg-indigo-600,
+    .bg-indigo-600\/90,
+    .bg-emerald-500,
+    .bg-emerald-600,
+    .from-indigo-500,
+    .from-indigo-600,
+    .from-emerald-500,
+    .hover\:bg-indigo-500:hover
+  ) {
+  --color-white: #ffffff;
+}
+
+:root[data-mode='light'] .shadow-black\/50,
+:root[data-mode='light'] .shadow-black\/60 {
+  --tw-shadow-color: color-mix(in oklab, var(--nnc-gray-500) 25%, transparent);
+}
+
+/* ---- "Tối giản" theme: flat surfaces, one accent, no ambient glow -------- */
+:root[data-theme='minimal'] .studio-lounge-bg {
+  background-image: none;
+}
+:root[data-theme='minimal'] .blur-3xl {
+  display: none;
+}
+:root:is([data-theme='minimal'], [data-theme='couple']) :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-tr) {
+  background-image: none;
+  background-color: color-mix(in oklab, var(--color-slate-900) 90%, transparent);
+}
+:root:is([data-theme='minimal'], [data-theme='couple']) :is(.from-indigo-500, .from-indigo-600):is(.bg-gradient-to-r, .bg-gradient-to-br) {
+  background-color: var(--color-indigo-600);
+}
+:root:is([data-theme='minimal'], [data-theme='couple']) :is(.from-indigo-500, .from-indigo-600):is(.bg-gradient-to-r, .bg-gradient-to-br):hover {
+  background-color: var(--color-indigo-700);
+}
+:root:is([data-theme='minimal'], [data-theme='couple']) .from-emerald-500.bg-gradient-to-r {
+  background-color: var(--color-emerald-600);
+}
+:root:is([data-theme='minimal'], [data-theme='couple']) .from-emerald-500.bg-gradient-to-r:hover {
+  background-color: var(--color-emerald-700);
+}
+:root[data-theme='minimal'] .studio-vinyl-emblem {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--nnc-gray-400) 22%, transparent);
+}
+
+/* ---- "Một Nhành Hoa" couple theme: sunlit window, coral bloom, handwriting ---- */
+:root[data-theme='couple'] .studio-lounge-bg {
+  background-image:
+    radial-gradient(circle at 12% 0%, color-mix(in oklab, oklch(96% 0.06 95) 55%, transparent) 0%, transparent 42%),
+    radial-gradient(circle at 92% 88%, color-mix(in oklab, var(--nnc-highlight-400) 14%, transparent) 0%, transparent 38%),
+    radial-gradient(circle at 50% 110%, color-mix(in oklab, var(--nnc-secondary-400) 16%, transparent) 0%, transparent 55%);
+}
+:root[data-theme='couple']:not([data-mode='light']) .studio-lounge-bg {
+  background-image:
+    radial-gradient(circle at 12% 0%, color-mix(in oklab, oklch(85% 0.08 95) 10%, transparent) 0%, transparent 42%),
+    radial-gradient(circle at 92% 88%, color-mix(in oklab, var(--nnc-highlight-500) 10%, transparent) 0%, transparent 38%);
+}
+:root[data-theme='couple'] .nnc-brand-title {
+  font-family: 'Dancing Script', 'Segoe Script', 'Brush Script MT', cursive;
+  font-weight: 700;
+  letter-spacing: 0;
+  font-size: 1.15em;
+}
+:root[data-theme='couple'] h1.nnc-brand-title {
+  font-size: 2.4rem;
+  line-height: 1.1;
+}
+:root[data-theme='couple'] .nnc-brand-title::after {
+  content: ' 🌸';
+  font-size: 0.7em;
+}
+:root[data-theme='couple'] .studio-vinyl-emblem {
+  background: radial-gradient(
+    circle,
+    var(--nnc-highlight-500) 0%,
+    var(--nnc-highlight-500) 18%,
+    oklch(96% 0.03 95) 20%,
+    oklch(96% 0.03 95) 26%,
+    var(--nnc-primary-600) 28%,
+    var(--nnc-primary-700) 100%
+  );
 }
 
 /* Subtle studio scrollbar styling */
@@ -102,14 +207,14 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.45);
+  background: color-mix(in oklab, var(--color-slate-900) 45%, transparent);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.45);
+  background: color-mix(in oklab, var(--color-slate-500) 45%, transparent);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(129, 140, 248, 0.65);
+  background: color-mix(in oklab, var(--color-indigo-400) 65%, transparent);
 }

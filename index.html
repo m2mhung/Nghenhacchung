@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi" class="dark">
+<html lang="vi" class="dark" data-theme="vinyl" data-mode="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -11,6 +11,29 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <script>
+      // Apply the saved theme before first paint (see src/client/features/theme/themes.ts).
+      (function () {
+        try {
+          var chrome = {
+            vinyl: ['#020618', '#f1f5f9'], couple: ['#101c12', '#c3e3c8'], ocean: ['#020618', '#f1f5f9'],
+            sunset: ['#0c0a09', '#f5f5f4'], neon: ['#09090b', '#f4f4f5'], forest: ['#0c0a09', '#f5f5f4'],
+            minimal: ['#0a0a0a', '#f5f5f5']
+          };
+          var t = localStorage.getItem('nnc_theme');
+          var m = localStorage.getItem('nnc_theme_mode');
+          if (!chrome[t]) t = 'vinyl';
+          if (m === 'system') m = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          if (m !== 'light') m = 'dark';
+          var h = document.documentElement;
+          h.setAttribute('data-theme', t);
+          h.setAttribute('data-mode', m);
+          h.classList.toggle('dark', m === 'dark');
+          h.style.colorScheme = m;
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', chrome[t][m === 'dark' ? 0 : 1]);
+        } catch (e) {}
+      })();
+    </script>
     <title>NgheNhacChung — Nghe Nhạc Đồng Bộ & Trò Chuyện Trực Tiếp</title>
   </head>
   <body class="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/30">

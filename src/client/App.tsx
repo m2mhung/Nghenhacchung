@@ -21,6 +21,7 @@ import {
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
 import { InstallAppControl } from './features/pwa';
+import { ThemePicker } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
@@ -311,7 +312,7 @@ export function App(): React.ReactElement {
               <Disc3 className="h-3 w-3 text-amber-400" />
               Studio Vinyl Lounge
             </span>
-            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[1.65rem]">
+            <h1 className="nnc-brand-title text-2xl font-bold tracking-tight text-white sm:text-[1.65rem]">
               Nghe Nhạc Chung
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
@@ -454,6 +455,7 @@ export function App(): React.ReactElement {
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <ThemePicker placement="up" />
                 <InstallAppControl />
                 <span className="text-[11px] text-slate-500">YouTube · SoundCloud · MP3 · Voice</span>
               </div>
@@ -504,7 +506,7 @@ export function App(): React.ReactElement {
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white">
+                <span className="nnc-brand-title text-base font-bold tracking-tight text-white">
                   Nghe Nhạc Chung
                 </span>
                 <span
@@ -599,6 +601,8 @@ export function App(): React.ReactElement {
                 <Pencil className="h-3 w-3 text-slate-400" />
               </button>
             )}
+
+            <ThemePicker />
 
             <InstallAppControl />
 

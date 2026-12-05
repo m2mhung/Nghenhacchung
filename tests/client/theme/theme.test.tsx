@@ -1,0 +1,93 @@
+import React from 'react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  MODE_STORAGE_KEY,
+  THEME_PRESETS,
+  THEME_STORAGE_KEY,
+  ThemePicker,
+  applyTheme,
+  readStoredTheme,
+  resolveThemeMode,
+} from '../../../src/client/features/theme';
+
+describe('theme presets', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.removeAttribute('data-mode');
+    document.head.innerHTML = '<meta name="theme-color" content="#000000" />';
+  });
+
+  it('every preset has CSS tokens in the generated stylesheet', () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../../../src/client/themes.generated.css'),
+      'utf8'
+    );
+    for (const preset of THEME_PRESETS) {
+      const selector = preset.id === 'vinyl' ? ':root, :root[data-theme="vinyl"]' : `:root[data-theme="${preset.id}"]`;
+      expect(css, preset.id).toContain(`${selector} {`);
+    }
+    expect(css).toContain(':root[data-mode="light"] {');
+  });
+
+  it('falls back to defaults for missing or invalid stored values', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'not-a-theme');
+    localStorage.setItem(MODE_STORAGE_KEY, 'purple');
+    expect(readStoredTheme()).toEqual({ themeId: 'vinyl', mode: 'dark' });
+  });
+
+  it('resolves the system mode from the OS preference', () => {
+    expect(resolveThemeMode('system', true)).toBe('dark');
+    expect(resolveThemeMode('system', false)).toBe('light');
+    expect(resolveThemeMode('light', true)).toBe('light');
+  });
+
+  it('applies data attributes, color-scheme and browser chrome colour', () => {
+    applyTheme('ocean', 'light');
+    const html = document.documentElement;
+    expect(html.dataset.theme).toBe('ocean');
+    expect(html.dataset.mode).toBe('light');
+    expect(html.classList.contains('dark')).toBe(false);
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#f1f5f9');
+  });
+
+  it('picker switches preset + mode and persists the choice', async () => {
+    const user = userEvent.setup();
+    render(<ThemePicker />);
+    await user.click(screen.getByTestId('theme-picker-btn'));
+    expect(screen.getByTestId('theme-picker-panel')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('theme-option-neon'));
+    expect(document.documentElement.dataset.theme).toBe('neon');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('neon');
+
+    await user.click(screen.getByTestId('theme-mode-light'));
+    expect(document.documentElement.dataset.mode).toBe('light');
+    expect(localStorage.getItem(MODE_STORAGE_KEY)).toBe('light');
+  });
+
+  it('couple theme opens in its designed light mode and loads its handwriting font', async () => {
+    const user = userEvent.setup();
+    render(<ThemePicker />);
+    await user.click(screen.getByTestId('theme-picker-btn'));
+    await user.click(screen.getByTestId('theme-option-couple'));
+    expect(document.documentElement.dataset.theme).toBe('couple');
+    expect(document.documentElement.dataset.mode).toBe('light');
+    expect(document.querySelector('link[data-nnc-theme-font="couple"]')).not.toBeNull();
+
+    await user.click(screen.getByTestId('theme-mode-dark'));
+    expect(document.documentElement.dataset.mode).toBe('dark');
+  });
+
+  it('closes on Escape', async () => {
+    const user = userEvent.setup();
+    render(<ThemePicker />);
+    await user.click(screen.getByTestId('theme-picker-btn'));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('theme-picker-panel')).toBeNull();
+  });
+});

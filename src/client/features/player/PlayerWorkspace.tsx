@@ -890,7 +890,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                       className="h-full w-full object-cover opacity-90"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle,_rgba(99,102,241,0.28)_0%,_rgba(15,23,42,0.95)_70%)]">
+                    <div className="flex h-full w-full items-center justify-center nnc-artwork-fallback">
                       <Music2 className="h-8 w-8 text-indigo-300" />
                     </div>
                   )}

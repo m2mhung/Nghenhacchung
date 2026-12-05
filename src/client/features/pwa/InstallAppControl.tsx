@@ -68,7 +68,7 @@ export function InstallAppControl({
             aria-label="Hướng dẫn cài đặt ứng dụng trên iPhone/iPad"
             data-testid="ios-install-guide"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-indigo-400/30 bg-[#0b0f1d] p-5 text-slate-100 shadow-2xl shadow-indigo-950/70"
+            className="w-full max-w-md rounded-2xl border border-indigo-400/30 bg-slate-900 p-5 text-slate-100 shadow-2xl shadow-indigo-950/70"
           >
             <div className="mb-3 flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
