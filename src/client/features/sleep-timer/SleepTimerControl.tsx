@@ -10,6 +10,7 @@ import {
   useSleepTimer,
 } from './SleepTimerContext.js';
 
+import { t } from '../../i18n/index.js';
 export interface SleepTimerControlProps {
   currentTrack?: TrackItem | null;
   className?: string;
@@ -105,7 +106,7 @@ export function SleepTimerControl({
           setValidationError(null);
           setIsOpen((prev) => !prev);
         }}
-        title="Hẹn giờ tự động tắt chương trình trên thiết bị của bạn (không làm dừng nhạc của bạn bè trong phòng)"
+        title={t('Hẹn giờ tự động tắt chương trình trên thiết bị của bạn (không làm dừng nhạc của bạn bè trong phòng)')}
         className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition sm:min-h-[40px] ${
           isActive
             ? 'border-indigo-400/60 bg-gradient-to-r from-indigo-500/25 via-violet-500/25 to-indigo-500/25 text-indigo-100 shadow-sm shadow-indigo-500/25 ring-1 ring-indigo-400/30 hover:border-indigo-300/75 hover:from-indigo-500/35 hover:to-violet-500/35'
@@ -117,17 +118,17 @@ export function SleepTimerControl({
             data-testid="sleep-timer-countdown"
             className="inline-flex items-center font-mono font-semibold text-indigo-100"
           >
-            {`🌙 ${mode === 'end-of-track' ? 'Hết bài' : formatSleepCountdownMmSs(remainingSec)}`}
+            {t(`🌙 ${mode === 'end-of-track' ? 'Hết bài' : formatSleepCountdownMmSs(remainingSec)}`)}
           </span>
         ) : (
-          <span>🌙 Hẹn giờ tắt</span>
+          <span>{t('🌙 Hẹn giờ tắt')}</span>
         )}
       </button>
 
       {isOpen && (
         <div
           role="dialog"
-          aria-label="Hẹn giờ tắt chương trình"
+          aria-label={t('Hẹn giờ tắt chương trình')}
           data-testid="sleep-timer-popover"
           className="fixed inset-x-3 bottom-4 z-50 rounded-2xl border border-indigo-500/35 bg-[#0b0f1d]/98 p-4 text-slate-100 shadow-2xl shadow-black/80 backdrop-blur-xl sm:absolute sm:inset-x-auto sm:left-0 sm:bottom-auto sm:top-full sm:mt-2 sm:w-80"
         >
@@ -138,18 +139,14 @@ export function SleepTimerControl({
                 <Moon className="h-4 w-4" aria-hidden="true" />
               </span>
               <div>
-                <h3 className="text-xs font-bold text-white sm:text-sm">
-                  🌙 Hẹn giờ tắt chương trình
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  Chỉ tắt trên máy bạn · Không làm dừng nhạc phòng
-                </p>
+                <h3 className="text-xs font-bold text-white sm:text-sm">{t('🌙 Hẹn giờ tắt chương trình')}</h3>
+                <p className="text-[11px] text-slate-400">{t('Chỉ tắt trên máy bạn · Không làm dừng nhạc phòng')}</p>
               </div>
             </div>
 
             <button
               type="button"
-              aria-label="Đóng bảng hẹn giờ"
+              aria-label={t('Đóng bảng hẹn giờ')}
               onClick={() => setIsOpen(false)}
               className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
             >
@@ -164,18 +161,17 @@ export function SleepTimerControl({
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-200">
                   <Clock className="h-3.5 w-3.5 text-indigo-300" aria-hidden="true" />
                   <span>
-                    {mode === 'end-of-track' ? 'Tắt khi hết bài hiện tại' : 'Tự động tắt sau'}
+                    {mode === 'end-of-track' ? t('Tắt khi hết bài hiện tại') : t('Tự động tắt sau')}
                   </span>
                 </span>
                 <span className="rounded-lg border border-indigo-400/30 bg-slate-950/80 px-2 py-0.5 font-mono text-xs font-bold text-amber-200">
-                  {mode === 'end-of-track' ? 'Hết bài' : formatSleepCountdownMmSs(remainingSec)}
+                  {mode === 'end-of-track' ? t('Hết bài') : formatSleepCountdownMmSs(remainingSec)}
                 </span>
               </div>
 
               {isFadingOut && (
                 <div className="space-y-1">
-                  <p className="text-[11px] text-indigo-200/90">
-                    Đang giảm dần âm lượng êm ái ({Math.round(sleepFadeFactor * 100)}%)...
+                  <p className="text-[11px] text-indigo-200/90">{t('Đang giảm dần âm lượng êm ái (')}{Math.round(sleepFadeFactor * 100)}%)...
                   </p>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                     <div
@@ -197,7 +193,7 @@ export function SleepTimerControl({
                   className="inline-flex min-h-[38px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-xl border border-indigo-400/35 bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/35"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>+5 phút</span>
+                  <span>{t('+5 phút')}</span>
                 </button>
 
                 <button
@@ -210,7 +206,7 @@ export function SleepTimerControl({
                   className="inline-flex min-h-[38px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Huỷ hẹn giờ</span>
+                  <span>{t('Huỷ hẹn giờ')}</span>
                 </button>
               </div>
             </div>
@@ -218,9 +214,7 @@ export function SleepTimerControl({
 
           {/* Quick Duration Presets */}
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Chọn nhanh thời gian
-            </p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('Chọn nhanh thời gian')}</p>
             <div className="grid grid-cols-5 gap-1.5">
               {SLEEP_PRESET_MINUTES.map((mins) => (
                 <button
@@ -250,10 +244,10 @@ export function SleepTimerControl({
             >
               <span className="inline-flex min-w-0 items-center gap-2">
                 <Music2 className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
-                <span className="truncate">Hết bài đang phát</span>
+                <span className="truncate">{t('Hết bài đang phát')}</span>
               </span>
               <span className="max-w-[9rem] truncate text-[11px] font-normal text-slate-400">
-                {currentTrack ? currentTrack.title : 'Bài kế tiếp'}
+                {currentTrack ? currentTrack.title : t('Bài kế tiếp')}
               </span>
             </button>
           </div>
@@ -263,9 +257,7 @@ export function SleepTimerControl({
             <label
               htmlFor="sleep-custom-minutes-input"
               className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
-            >
-              Tuỳ chỉnh số phút (tối đa {MAX_CUSTOM_SLEEP_MINUTES} phút)
-            </label>
+            >{t('Tuỳ chỉnh số phút (tối đa')}{' '}{MAX_CUSTOM_SLEEP_MINUTES}{' '}{t('phút)')}</label>
             <div className="flex items-center gap-2">
               <input
                 id="sleep-custom-minutes-input"
@@ -283,20 +275,18 @@ export function SleepTimerControl({
                   }
                 }}
                 placeholder="VD: 20"
-                aria-label="Số phút hẹn giờ tắt"
+                aria-label={t('Số phút hẹn giờ tắt')}
                 className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-700/85 bg-slate-950/90 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25"
               />
               <button
                 type="submit"
                 data-testid="sleep-custom-start-btn"
                 className="inline-flex min-h-[42px] shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-950/50 transition hover:from-indigo-400 hover:to-violet-500"
-              >
-                Bắt đầu
-              </button>
+              >{t('Bắt đầu')}</button>
             </div>
             {validationError && (
               <p role="alert" className="text-[11px] text-rose-300">
-                {validationError}
+                {t(validationError)}
               </p>
             )}
           </form>

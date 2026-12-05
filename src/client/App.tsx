@@ -5,6 +5,7 @@ import {
   Disc3,
   Headphones,
   LogOut,
+  MoreHorizontal,
   Music2,
   Pencil,
   Radio,
@@ -27,6 +28,7 @@ import { InviteQrButton } from './features/invite';
 import { ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
+import { LanguageSwitch, t, useLang } from './i18n/index.js';
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
 
 export function extractRoomCodeFromInput(raw: string): string {
@@ -110,6 +112,8 @@ function updateBrowserRoomQuery(nextRoomId: string | null): void {
 }
 
 export function App(): React.ReactElement {
+  // Re-render the whole tree (without remounting players) when the language changes.
+  useLang();
   const {
     socket,
     connected,
@@ -154,6 +158,7 @@ export function App(): React.ReactElement {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedToast, setCopiedToast] = useState<boolean>(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [editingName, setEditingName] = useState<boolean>(false);
   const [editNameValue, setEditNameValue] = useState<string>('');
   const [mobileTab, setMobileTab] = useState<'player' | 'comms'>('player');
@@ -413,12 +418,8 @@ export function App(): React.ReactElement {
               <Disc3 className="h-3 w-3 text-amber-400" />
               Studio Vinyl Lounge
             </span>
-            <h1 className="nnc-brand-title text-2xl font-bold tracking-tight text-white sm:text-[1.65rem]">
-              Nghe Nhạc Chung
-            </h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-              Không gian nghe nhạc đồng bộ thời gian thực, trò chuyện &amp; Voice Chat trực tiếp cùng bạn bè
-            </p>
+            <h1 className="nnc-brand-title text-2xl font-bold tracking-tight text-white sm:text-[1.65rem]">{t('Nghe Nhạc Chung')}</h1>
+            <p className="mt-1.5 text-sm leading-relaxed text-slate-400">{t('Không gian nghe nhạc đồng bộ thời gian thực, trò chuyện & Voice Chat trực tiếp cùng bạn bè')}</p>
           </div>
 
           <div className="space-y-5">
@@ -426,9 +427,7 @@ export function App(): React.ReactElement {
               <label
                 htmlFor="nickname-input"
                 className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
-              >
-                Biệt danh hiển thị
-              </label>
+              >{t('Biệt danh hiển thị')}</label>
               <input
                 id="nickname-input"
                 data-testid="nickname-input"
@@ -436,19 +435,20 @@ export function App(): React.ReactElement {
                 maxLength={32}
                 value={nicknameInput}
                 onChange={(e) => handleNicknameInputChange(e.target.value)}
-                placeholder="Nhập tên của bạn (vd: Minh, Lan...)"
+                placeholder={t('Nhập tên của bạn (vd: Minh, Lan...)')}
                 className="min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-slate-950/85 px-4 py-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30 sm:text-sm"
               />
             </div>
 
             <ThemeQuickPick />
+            <div className="-mt-2 flex justify-end">
+              <LanguageSwitch />
+            </div>
 
             {inviteRoomParam ? (
               <form onSubmit={handleJoinRoom} className="space-y-3.5">
                 <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-indigo-500/15 via-slate-900/90 to-amber-500/10 p-4">
-                  <p className="text-xs font-medium text-indigo-200/90">
-                    Lời mời tham gia phòng nghe nhạc trực tiếp
-                  </p>
+                  <p className="text-xs font-medium text-indigo-200/90">{t('Lời mời tham gia phòng nghe nhạc trực tiếp')}</p>
                   <div className="mt-1.5 flex items-center justify-between gap-2">
                     <span
                       data-testid="invited-room-code"
@@ -456,7 +456,7 @@ export function App(): React.ReactElement {
                     >
                       #{inviteRoomParam}
                     </span>
-                    <span className="text-[11px] text-slate-400">Sẵn sàng đồng bộ</span>
+                    <span className="text-[11px] text-slate-400">{t('Sẵn sàng đồng bộ')}</span>
                   </div>
                 </div>
 
@@ -470,8 +470,8 @@ export function App(): React.ReactElement {
                   <Music2 className="h-4 w-4 shrink-0" />
                   <span>
                     {submitting
-                      ? 'Đang kết nối vào phòng...'
-                      : `Vào phòng ${inviteRoomParam} & Bật âm thanh`}
+                      ? t('Đang kết nối vào phòng...')
+                      : t(`Vào phòng ${inviteRoomParam} & Bật âm thanh`)}
                   </span>
                 </button>
 
@@ -479,9 +479,7 @@ export function App(): React.ReactElement {
                   type="button"
                   onClick={handleSwitchFromInviteToCreate}
                   className="min-h-[44px] w-full cursor-pointer touch-manipulation py-1 text-center text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline sm:min-h-0"
-                >
-                  Hoặc tạo phòng mới / nhập mã phòng khác
-                </button>
+                >{t('Hoặc tạo phòng mới / nhập mã phòng khác')}</button>
               </form>
             ) : (
               <>
@@ -493,14 +491,12 @@ export function App(): React.ReactElement {
                   className="flex min-h-[44px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Sparkles className="h-4 w-4 shrink-0 text-amber-200" />
-                  <span>{submitting ? 'Đang khởi tạo...' : 'Tạo phòng nghe nhạc mới'}</span>
+                  <span>{submitting ? t('Đang khởi tạo...') : t('Tạo phòng nghe nhạc mới')}</span>
                 </button>
 
                 <div className="relative flex items-center py-0.5">
                   <div className="flex-grow border-t border-slate-800" />
-                  <span className="mx-3 flex-shrink text-xs text-slate-500">
-                    hoặc vào phòng có sẵn
-                  </span>
+                  <span className="mx-3 flex-shrink text-xs text-slate-500">{t('hoặc vào phòng có sẵn')}</span>
                   <div className="flex-grow border-t border-slate-800" />
                 </div>
 
@@ -511,8 +507,8 @@ export function App(): React.ReactElement {
                       type="text"
                       value={roomCodeInput}
                       onChange={(e) => setRoomCodeInput(e.target.value)}
-                      placeholder="Mã phòng hoặc dán link mời (?room=...)"
-                      aria-label="Mã phòng hoặc link mời"
+                      placeholder={t('Mã phòng hoặc dán link mời (?room=...)')}
+                      aria-label={t('Mã phòng hoặc link mời')}
                       className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25 sm:text-sm"
                     />
                     <button
@@ -521,13 +517,10 @@ export function App(): React.ReactElement {
                       disabled={submitting}
                       onClick={() => void unlockPlatformAudio()}
                       className="min-h-[44px] shrink-0 cursor-pointer touch-manipulation rounded-xl border border-slate-700 bg-slate-800/95 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-indigo-500/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      Vào phòng
-                    </button>
+                    >{t('Vào phòng')}</button>
                   </div>
                   {parsedPreviewCode && (
-                    <p className="px-1 text-xs text-indigo-300">
-                      Đã nhận diện mã phòng từ link mời:{' '}
+                    <p className="px-1 text-xs text-indigo-300">{t('Đã nhận diện mã phòng từ link mời:')}{' '}
                       <span className="font-mono font-semibold text-amber-300">
                         #{parsedPreviewCode}
                       </span>
@@ -542,7 +535,7 @@ export function App(): React.ReactElement {
                 role="alert"
                 className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
               >
-                {errorMsg}
+                {t(errorMsg)}
               </p>
             )}
 
@@ -554,7 +547,7 @@ export function App(): React.ReactElement {
                   }`}
                 />
                 <span>
-                  {connected ? 'Máy chủ đồng bộ sẵn sàng' : 'Đang kết nối máy chủ đồng bộ...'}
+                  {connected ? t('Máy chủ đồng bộ sẵn sàng') : t('Đang kết nối máy chủ đồng bộ...')}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -579,9 +572,7 @@ export function App(): React.ReactElement {
           className="flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur"
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-          <span>
-            Mất kết nối tạm thời — đang tự động kết nối lại phòng nghe và đồng bộ vị trí nhạc...
-          </span>
+          <span>{t('Mất kết nối tạm thời — đang tự động kết nối lại phòng nghe và đồng bộ vị trí nhạc...')}</span>
         </div>
       )}
 
@@ -594,7 +585,7 @@ export function App(): React.ReactElement {
           className="animate-studio-toast fixed top-16 right-4 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-semibold text-emerald-300 shadow-xl shadow-black/50 backdrop-blur-md sm:right-6"
         >
           <Check className="h-4 w-4 text-emerald-400" />
-          <span>Đã sao chép link mời!</span>
+          <span>{t('Đã sao chép link mời!')}</span>
         </div>
       )}
 
@@ -602,15 +593,13 @@ export function App(): React.ReactElement {
       <header className="sticky top-0 z-30 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           {/* Brand Logo & Room Code Badge */}
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-1 basis-0 items-center gap-3 sm:flex-none sm:basis-auto">
             <NowPlayingEmblem track={room.playback?.currentTrack} isPlaying={Boolean(room.playback?.isPlaying)} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="nnc-brand-title text-base font-bold tracking-tight text-white">
-                  Nghe Nhạc Chung
-                </span>
+                <span className="nnc-brand-title text-base font-bold tracking-tight text-white">{t('Nghe Nhạc Chung')}</span>
                 <span
-                  title="Mã phòng hiện tại"
+                  title={t('Mã phòng hiện tại')}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300"
                 >
                   <span className="text-indigo-300/80">#</span>
@@ -618,23 +607,58 @@ export function App(): React.ReactElement {
                 </span>
               </div>
               <p className="truncate text-xs text-slate-400">
-                {room.name || `Phòng nghe #${activeRoomId}`}
+                {room.name || t(`Phòng nghe #${activeRoomId}`)}
               </p>
             </div>
           </div>
 
-          {/* Listener Count, Inline Nickname Editor, Copy Invite & Leave Controls */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          {/* Listener Count, Inline Nickname Editor, Copy Invite & Leave Controls.
+              Phones: only the count, QR and a "⋯" toggle stay in the bar; the rest folds
+              into a panel (hidden with CSS, never unmounted, so open editors keep state). */}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:hidden">
             <div
-              title="Số người đang trực tuyến trong phòng"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200"
+              title={t('Số người đang trực tuyến trong phòng')}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 px-2.5 text-xs font-semibold text-white"
+            >
+              <Users className="h-3.5 w-3.5 text-emerald-400" />
+              <span data-testid="online-count-mobile">{room.participants.length}</span>
+            </div>
+            <InviteQrButton roomId={activeRoomId} roomName={room.name} compact />
+            <button
+              type="button"
+              data-testid="header-menu-btn"
+              aria-expanded={headerMenuOpen}
+              aria-controls="room-header-controls"
+              aria-label={headerMenuOpen ? t('Thu gọn') : t('Thêm tuỳ chọn')}
+              onClick={() => setHeaderMenuOpen((v) => !v)}
+              className={`inline-flex h-10 w-10 cursor-pointer touch-manipulation items-center justify-center rounded-xl border transition ${
+                headerMenuOpen
+                  ? 'border-indigo-500/60 bg-indigo-500/15 text-white'
+                  : 'border-slate-800 bg-slate-900/90 text-slate-300'
+              }`}
+            >
+              {headerMenuOpen ? <X className="h-4 w-4" /> : <MoreHorizontal className="h-4 w-4" />}
+            </button>
+          </div>
+
+          <div
+            id="room-header-controls"
+            data-testid="room-header-controls"
+            data-open={headerMenuOpen ? 'true' : 'false'}
+            className={`${
+              headerMenuOpen ? 'flex' : 'hidden'
+            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 sm:flex sm:w-auto sm:gap-2.5 sm:border-0 sm:pt-0`}
+          >
+            <div
+              title={t('Số người đang trực tuyến trong phòng')}
+              className="hidden items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 sm:inline-flex"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
               <Users className="h-3.5 w-3.5 text-emerald-400" />
               <span data-testid="online-count" className="font-semibold text-white">
                 {room.participants.length}
               </span>
-              <span className="text-slate-400">người đang nghe</span>
+              <span className="text-slate-400">{t('người đang nghe')}</span>
             </div>
 
             {editingName ? (
@@ -650,7 +674,7 @@ export function App(): React.ReactElement {
                       setEditingName(false);
                     }
                   }}
-                  aria-label="Đổi biệt danh hiển thị"
+                  aria-label={t('Đổi biệt danh hiển thị')}
                   className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:ring-2 focus:ring-indigo-500/30 sm:w-36"
                   autoFocus
                 />
@@ -658,13 +682,11 @@ export function App(): React.ReactElement {
                   type="submit"
                   data-testid="save-nickname-btn"
                   className="cursor-pointer rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-indigo-500"
-                >
-                  Lưu
-                </button>
+                >{t('Lưu')}</button>
                 <button
                   type="button"
                   onClick={() => setEditingName(false)}
-                  aria-label="Huỷ đổi tên"
+                  aria-label={t('Huỷ đổi tên')}
                   className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-400 transition hover:text-slate-200"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -678,10 +700,10 @@ export function App(): React.ReactElement {
                   setEditNameValue(nickname);
                   setEditingName(true);
                 }}
-                title="Nhấn để đổi biệt danh của bạn"
+                title={t('Nhấn để đổi biệt danh của bạn')}
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white sm:min-h-[36px]"
               >
-                <span className="hidden sm:inline text-slate-400">Bạn:</span>
+                <span className="hidden sm:inline text-slate-400">{t('Bạn:')}</span>
                 <strong className="max-w-[7.5rem] truncate font-semibold text-white">
                   {nickname}
                 </strong>
@@ -696,11 +718,13 @@ export function App(): React.ReactElement {
                         : 'border-slate-700 bg-slate-800 text-slate-300'
                   }`}
                 >
-                  {getParticipantRoleLabelVi(myRole)}
+                  {t(getParticipantRoleLabelVi(myRole))}
                 </span>
                 <Pencil className="h-3 w-3 text-slate-400" />
               </button>
             )}
+
+            <LanguageSwitch />
 
             <ThemePicker
               onToggleRoomTheme={setRoomThemeEnabled}
@@ -709,7 +733,7 @@ export function App(): React.ReactElement {
 
             <InstallAppControl />
 
-            <InviteQrButton roomId={activeRoomId} roomName={room.name} />
+            <InviteQrButton roomId={activeRoomId} roomName={room.name} className="hidden sm:inline-flex" />
 
             <button
               type="button"
@@ -720,12 +744,12 @@ export function App(): React.ReactElement {
               {copiedToast ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-300" />
-                  <span>Đã sao chép link mời!</span>
+                  <span>{t('Đã sao chép link mời!')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  <span>Sao chép link mời</span>
+                  <span>{t('Sao chép link mời')}</span>
                 </>
               )}
             </button>
@@ -737,7 +761,7 @@ export function App(): React.ReactElement {
               className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>Rời phòng</span>
+              <span>{t('Rời phòng')}</span>
             </button>
           </div>
         </div>
@@ -745,7 +769,7 @@ export function App(): React.ReactElement {
         {/* Mobile View Switcher (< 1024px) — toggles CSS display ONLY, never unmounts DOM */}
         <div
           role="tablist"
-          aria-label="Chuyển đổi chế độ xem trên di động"
+          aria-label={t('Chuyển đổi chế độ xem trên di động')}
           className="flex border-t border-slate-800/80 bg-slate-950/70 lg:hidden"
         >
           <button
@@ -760,7 +784,7 @@ export function App(): React.ReactElement {
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <span>🎵 Nghe nhạc</span>
+            <span>{t('🎵 Nghe nhạc')}</span>
             {room.queue.length > 0 && (
               <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
                 {room.queue.length}
@@ -779,12 +803,12 @@ export function App(): React.ReactElement {
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <span>💬 Trò chuyện &amp; Voice</span>
+            <span>{t('💬 Trò chuyện & Voice')}</span>
             {unreadChatCount > 0 && (
               <span
                 data-testid="mobile-comms-unread-badge"
                 data-unread-count={unreadChatCount}
-                aria-label={`${unreadChatCount} tin nhắn chưa đọc`}
+                aria-label={t(`${unreadChatCount} tin nhắn chưa đọc`)}
                 className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-bold leading-none text-white shadow-md shadow-rose-500/40 ring-2 ring-slate-950"
               >
                 {unreadChatCount > 99 ? '99+' : String(unreadChatCount)}
@@ -814,9 +838,7 @@ export function App(): React.ReactElement {
       {/* Subtle Studio Status Footer */}
       <footer className="border-t border-slate-900/90 bg-slate-950/60 px-4 py-2.5 text-center text-[11px] text-slate-500">
         <span className="inline-flex items-center gap-1.5">
-          <Radio className="h-3 w-3 text-indigo-400" />
-          Nghe Nhạc Chung · Đồng bộ thời gian thực &amp; P2P Voice Lounge
-        </span>
+          <Radio className="h-3 w-3 text-indigo-400" />{t('Nghe Nhạc Chung · Đồng bộ thời gian thực & P2P Voice Lounge')}</span>
       </footer>
     </div>
   );

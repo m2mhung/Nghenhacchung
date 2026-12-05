@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import qrcode from 'qrcode-generator';
 
+import { t } from '../../i18n/index.js';
 export interface QrCodeProps {
   value: string;
   /** Rendered size in CSS pixels. */
@@ -43,7 +44,7 @@ export function QrCode({ value, size = 232, margin = 2, className = '', title }:
   return (
     <svg
       role="img"
-      aria-label={title ?? 'Mã QR'}
+      aria-label={title ?? t('Mã QR')}
       data-testid="qr-code"
       data-qr-value={value}
       width={size}

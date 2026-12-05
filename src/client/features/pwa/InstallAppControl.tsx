@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import { usePwaInstall } from './usePwaInstall';
 
+import { t } from '../../i18n/index.js';
 export interface InstallAppControlProps {
   className?: string;
 }
@@ -50,11 +51,11 @@ export function InstallAppControl({
         onClick={() => {
           void triggerInstall();
         }}
-        title="Cài Nghe Nhạc Chung ra màn hình chính như ứng dụng độc lập"
+        title={t('Cài Nghe Nhạc Chung ra màn hình chính như ứng dụng độc lập')}
         className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-100 shadow-sm shadow-indigo-950/50 transition hover:border-indigo-300/60 hover:bg-indigo-500/25 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60"
       >
         <span aria-hidden="true">📲</span>
-        <span>Cài App</span>
+        <span>{t('Cài App')}</span>
       </button>
 
       {isIosGuideOpen && (
@@ -65,7 +66,7 @@ export function InstallAppControl({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Hướng dẫn cài đặt ứng dụng trên iPhone/iPad"
+            aria-label={t('Hướng dẫn cài đặt ứng dụng trên iPhone/iPad')}
             data-testid="ios-install-guide"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl border border-indigo-400/30 bg-slate-900 p-5 text-slate-100 shadow-2xl shadow-indigo-950/70"
@@ -76,17 +77,13 @@ export function InstallAppControl({
                   <Smartphone className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-white">
-                    Cài đặt ứng dụng Nghe Nhạc Chung
-                  </h3>
-                  <p className="text-xs text-indigo-300/90">
-                    Mở độc lập toàn màn hình trên iOS / iPadOS
-                  </p>
+                  <h3 className="text-sm font-bold text-white">{t('Cài đặt ứng dụng Nghe Nhạc Chung')}</h3>
+                  <p className="text-xs text-indigo-300/90">{t('Mở độc lập toàn màn hình trên iOS / iPadOS')}</p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="Đóng hướng dẫn"
+                aria-label={t('Đóng hướng dẫn')}
                 onClick={closeIosGuide}
                 className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
               >
@@ -95,7 +92,7 @@ export function InstallAppControl({
             </div>
 
             <p className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5 text-xs leading-relaxed text-slate-200">
-              {IOS_INSTALL_GUIDE_TEXT}
+              {t(IOS_INSTALL_GUIDE_TEXT)}
             </p>
 
             <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-slate-300">
@@ -105,11 +102,11 @@ export function InstallAppControl({
               </div>
               <div className="flex flex-col items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/50 p-2.5 text-center">
                 <PlusSquare className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                <span>2. Thêm vào MH chính</span>
+                <span>{t('2. Thêm vào MH chính')}</span>
               </div>
               <div className="flex flex-col items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/50 p-2.5 text-center">
                 <Smartphone className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                <span>3. Nhấn Thêm</span>
+                <span>{t('3. Nhấn Thêm')}</span>
               </div>
             </div>
 
@@ -119,9 +116,7 @@ export function InstallAppControl({
                 data-testid="ios-install-guide-close"
                 onClick={closeIosGuide}
                 className="rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-950/60 transition hover:bg-indigo-400 active:scale-[0.98]"
-              >
-                Đã hiểu
-              </button>
+              >{t('Đã hiểu')}</button>
             </div>
           </div>
         </div>

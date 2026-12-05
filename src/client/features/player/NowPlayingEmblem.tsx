@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Headphones, Music2 } from 'lucide-react';
 import type { TrackItem } from '../../../shared/types';
 
+import { t } from '../../i18n/index.js';
 export interface NowPlayingEmblemProps {
   track: TrackItem | null | undefined;
   isPlaying: boolean;
@@ -18,8 +19,8 @@ export function NowPlayingEmblem({ track, isPlaying, className = '' }: NowPlayin
   const [failedId, setFailedId] = useState<string | null>(null);
   const artwork = track?.thumbnailUrl && failedId !== track.id ? track.thumbnailUrl : null;
   const label = track
-    ? `${isPlaying ? 'Đang phát' : 'Tạm dừng'}: ${track.title}${track.artist ? ` — ${track.artist}` : ''}`
-    : 'Nghe Nhạc Chung';
+    ? `${isPlaying ? t('Đang phát') : t('Tạm dừng')}: ${track.title}${track.artist ? ` — ${track.artist}` : ''}`
+    : t('Nghe Nhạc Chung');
 
   return (
     <div

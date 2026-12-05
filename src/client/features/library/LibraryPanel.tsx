@@ -35,6 +35,7 @@ import type {
 } from './types.js';
 import { useMusicLibrary, type UseMusicLibraryResult } from './useMusicLibrary.js';
 
+import { t } from '../../i18n/index.js';
 export type LibraryTabId = 'saved' | 'playlists' | 'stats';
 
 export interface LibraryPanelProps {
@@ -419,7 +420,7 @@ function LibraryPanelView({
   return (
     <section
       data-testid="library-panel"
-      aria-label="Thư viện nhạc, Playlist và Thống kê lượt nghe"
+      aria-label={t('Thư viện nhạc, Playlist và Thống kê lượt nghe')}
       className="rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 p-5 shadow-xl"
     >
       {/* Header + Quick Save Current Track */}
@@ -429,12 +430,9 @@ function LibraryPanelView({
             <Library className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold tracking-tight text-white sm:text-base">
-              Thư viện cá nhân & Playlist
-            </h3>
+            <h3 className="text-sm font-bold tracking-tight text-white sm:text-base">{t('Thư viện cá nhân & Playlist')}</h3>
             <p className="text-xs text-slate-400">
-              {library.savedTracks.length} bài đã lưu • {library.playlists.length} playlist • Tự lưu bền vững trên trình duyệt
-            </p>
+              {library.savedTracks.length}{' '}{t('bài đã lưu •')}{' '}{library.playlists.length}{' '}{t('playlist • Tự lưu bền vững trên trình duyệt')}</p>
           </div>
         </div>
 
@@ -451,7 +449,7 @@ function LibraryPanelView({
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
-            {isCurrentTrackSaved ? 'Đã lưu bài đang phát' : 'Lưu bài đang phát'}
+            {isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
           </button>
         )}
       </div>
@@ -459,7 +457,7 @@ function LibraryPanelView({
       {/* Tab Navigation */}
       <div
         role="tablist"
-        aria-label="Chế độ xem thư viện"
+        aria-label={t('Chế độ xem thư viện')}
         className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3"
       >
         <button
@@ -478,7 +476,7 @@ function LibraryPanelView({
           }`}
         >
           <Music2 className="h-3.5 w-3.5" />
-          <span>Thư viện đã lưu</span>
+          <span>{t('Thư viện đã lưu')}</span>
           <span className="rounded-full bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
             {library.savedTracks.length}
           </span>
@@ -500,7 +498,7 @@ function LibraryPanelView({
           }`}
         >
           <ListMusic className="h-3.5 w-3.5" />
-          <span>Danh sách phát (Playlist)</span>
+          <span>{t('Danh sách phát (Playlist)')}</span>
           <span className="rounded-full bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
             {library.playlists.length}
           </span>
@@ -522,7 +520,7 @@ function LibraryPanelView({
           }`}
         >
           <BarChart3 className="h-3.5 w-3.5" />
-          <span>Top nghe nhiều & Lịch sử</span>
+          <span>{t('Top nghe nhiều & Lịch sử')}</span>
         </button>
       </div>
 
@@ -537,7 +535,7 @@ function LibraryPanelView({
               : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
           }`}
         >
-          {notice.text}
+          {t(notice.text)}
         </div>
       )}
 
@@ -547,12 +545,8 @@ function LibraryPanelView({
           {library.savedTracks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-8 text-center">
               <Music2 className="mx-auto h-7 w-7 text-slate-600" />
-              <p className="mt-2 text-sm font-medium text-slate-300">
-                Thư viện của bạn chưa có bài hát nào
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Mọi bài nhạc đã phát trong phòng sẽ tự động lưu lại kèm số lần nghe để mở lại bất cứ lúc nào.
-              </p>
+              <p className="mt-2 text-sm font-medium text-slate-300">{t('Thư viện của bạn chưa có bài hát nào')}</p>
+              <p className="mt-1 text-xs text-slate-500">{t('Mọi bài nhạc đã phát trong phòng sẽ tự động lưu lại kèm số lần nghe để mở lại bất cứ lúc nào.')}</p>
             </div>
           ) : (
             <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
@@ -570,7 +564,7 @@ function LibraryPanelView({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
-                            {getSourceLabelVi(track.sourceType)}
+                            {t(getSourceLabelVi(track.sourceType))}
                           </span>
                           <span
                             data-testid="play-count-badge"
@@ -603,27 +597,21 @@ function LibraryPanelView({
                           disabled={!canControlPlayback}
                           onClick={() => onPlayTrack?.(track)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          ▶ Phát ngay
-                        </button>
+                        >{t('▶ Phát ngay')}</button>
                         <button
                           type="button"
                           disabled={!canControlPlayback}
                           onClick={() => onQueueTrack?.(track)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          + Hàng chờ
-                        </button>
+                        >{t('+ Hàng chờ')}</button>
                         <button
                           type="button"
                           onClick={() => handleQuickAddToPlaylistClick(track)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition hover:border-amber-500/50 hover:bg-slate-800"
-                        >
-                          + Vào Playlist
-                        </button>
+                        >{t('+ Vào Playlist')}</button>
                         <button
                           type="button"
-                          aria-label={`Xoá ${track.title} khỏi thư viện`}
+                          aria-label={t(`Xoá ${track.title} khỏi thư viện`)}
                           onClick={() => library.removeSavedTrack(track.trackKey)}
                           className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
                         >
@@ -634,7 +622,7 @@ function LibraryPanelView({
 
                     {isMenuOpen && library.playlists.length > 1 && (
                       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
-                        <span className="text-[11px] text-slate-400">Chọn playlist:</span>
+                        <span className="text-[11px] text-slate-400">{t('Chọn playlist:')}</span>
                         {library.playlists.map((pl) => (
                           <button
                             key={pl.id}
@@ -669,7 +657,7 @@ function LibraryPanelView({
                 data-testid="create-playlist-input"
                 value={newPlaylistName}
                 onChange={(e) => setNewPlaylistName(e.target.value)}
-                placeholder="Tên playlist mới (VD: Lofi Đêm Mưa)..."
+                placeholder={t('Tên playlist mới (VD: Lofi Đêm Mưa)...')}
                 className="min-w-0 flex-1 rounded-xl border border-slate-700/90 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
               />
               <button
@@ -677,9 +665,7 @@ function LibraryPanelView({
                 data-testid="create-playlist-btn"
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
               >
-                <FolderPlus className="h-3.5 w-3.5" />
-                Tạo Playlist
-              </button>
+                <FolderPlus className="h-3.5 w-3.5" />{t('Tạo Playlist')}</button>
             </form>
 
             {/* Shuffle & Loop Mode Controls */}
@@ -696,7 +682,7 @@ function LibraryPanelView({
                 }`}
               >
                 <Shuffle className="h-3.5 w-3.5" />
-                {library.playbackMode.shuffle ? 'Trộn bài' : 'Tuần tự'}
+                {library.playbackMode.shuffle ? t('Trộn bài') : t('Tuần tự')}
               </button>
 
               <button
@@ -711,7 +697,7 @@ function LibraryPanelView({
                 }`}
               >
                 <LoopIcon className="h-3.5 w-3.5" />
-                {getLoopModeLabelVi(library.playbackMode.loopMode)}
+                {t(getLoopModeLabelVi(library.playbackMode.loopMode))}
               </button>
             </div>
           </div>
@@ -752,12 +738,10 @@ function LibraryPanelView({
                       onClick={handlePlayAllPlaylist}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <Play className="h-3.5 w-3.5" />
-                      Phát cả Playlist
-                    </button>
+                      <Play className="h-3.5 w-3.5" />{t('Phát cả Playlist')}</button>
                     <button
                       type="button"
-                      aria-label={`Xoá playlist ${activePlaylist.name}`}
+                      aria-label={t(`Xoá playlist ${activePlaylist.name}`)}
                       onClick={() => library.deletePlaylist(activePlaylist.id)}
                       className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
                     >
@@ -769,8 +753,7 @@ function LibraryPanelView({
 
               {activePlaylistTracks.length === 0 ? (
                 <p className="py-5 text-center text-xs text-slate-400">
-                  Playlist &ldquo;{activePlaylist?.name}&rdquo; chưa có bài hát. Hãy thêm từ Thư viện hoặc dán danh sách link bên dưới!
-                </p>
+                  {t('Playlist “{name}” chưa có bài hát. Hãy thêm từ Thư viện hoặc dán danh sách link bên dưới!', { name: activePlaylist?.name ?? '' })}</p>
               ) : (
                 <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto pr-1">
                   {activePlaylistTracks.map((track, idx) => (
@@ -788,7 +771,7 @@ function LibraryPanelView({
                             {track.title}
                           </p>
                           <p className="truncate text-[11px] text-slate-400">
-                            {track.artist ?? getSourceLabelVi(track.sourceType)} •{' '}
+                            {track.artist ?? t(getSourceLabelVi(track.sourceType))} •{' '}
                             {formatPlayCountBadge(track.playCount)}
                           </p>
                         </div>
@@ -800,13 +783,11 @@ function LibraryPanelView({
                           disabled={!canControlPlayback}
                           onClick={() => onPlayTrack?.(track)}
                           className="cursor-pointer rounded-md bg-indigo-600/90 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                        >
-                          ▶ Phát
-                        </button>
+                        >{t('▶ Phát')}</button>
                         {activePlaylist && (
                           <button
                             type="button"
-                            aria-label={`Gỡ ${track.title} khỏi playlist`}
+                            aria-label={t(`Gỡ ${track.title} khỏi playlist`)}
                             onClick={() =>
                               library.removeTrackFromPlaylist(
                                 activePlaylist.id,
@@ -826,18 +807,14 @@ function LibraryPanelView({
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-4">
-              <p className="text-xs text-slate-400">
-                Tạo một Playlist mới hoặc dán thẳng link YouTube Playlist bên dưới để nạp hàng loạt bài hát.
-              </p>
+              <p className="text-xs text-slate-400">{t('Tạo một Playlist mới hoặc dán thẳng link YouTube Playlist bên dưới để nạp hàng loạt bài hát.')}</p>
               <button
                 type="button"
                 data-testid="play-all-playlist-btn"
                 disabled
                 className="inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-500 opacity-60"
               >
-                <Play className="h-3.5 w-3.5" />
-                Phát cả Playlist
-              </button>
+                <Play className="h-3.5 w-3.5" />{t('Phát cả Playlist')}</button>
             </div>
           )}
 
@@ -850,9 +827,7 @@ function LibraryPanelView({
               htmlFor="nnc-batch-links-textarea"
               className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-200"
             >
-              <Plus className="h-3.5 w-3.5 text-indigo-400" />
-              Nhập hàng loạt link nhạc / YouTube Playlist (?list=...) / SoundCloud Set
-            </label>
+              <Plus className="h-3.5 w-3.5 text-indigo-400" />{t('Nhập hàng loạt link nhạc / YouTube Playlist (?list=...) / SoundCloud Set')}</label>
             <textarea
               id="nnc-batch-links-textarea"
               rows={3}
@@ -860,15 +835,15 @@ function LibraryPanelView({
               value={batchLinksInput}
               onChange={(e) => setBatchLinksInput(e.target.value)}
               placeholder={
-                'Dán link YouTube Playlist (https://www.youtube.com/playlist?list=PL...) hoặc nhiều link bài hát (mỗi dòng 1 link, tối đa 50 bài)...'
+                t('Dán link YouTube Playlist (https://www.youtube.com/playlist?list=PL...) hoặc nhiều link bài hát (mỗi dòng 1 link, tối đa 50 bài)...')
               }
               className="w-full rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
             />
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="text-[11px] text-slate-400">
                 {activePlaylist
-                  ? `Sẽ lưu vào thư viện & thêm vào playlist "${activePlaylist.name}"`
-                  : 'Tự động tạo playlist mới từ tiêu đề danh sách phát'}
+                  ? t(`Sẽ lưu vào thư viện & thêm vào playlist "${activePlaylist.name}"`)
+                  : t('Tự động tạo playlist mới từ tiêu đề danh sách phát')}
               </span>
               <button
                 type="submit"
@@ -878,14 +853,10 @@ function LibraryPanelView({
               >
                 {isImportingBatch ? (
                   <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Đang giải mã...
-                  </>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />{t('Đang giải mã...')}</>
                 ) : (
                   <>
-                    <Plus className="h-3.5 w-3.5" />
-                    Nhập danh sách nhạc
-                  </>
+                    <Plus className="h-3.5 w-3.5" />{t('Nhập danh sách nhạc')}</>
                 )}
               </button>
             </div>
@@ -901,15 +872,11 @@ function LibraryPanelView({
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3.5">
               <div className="mb-2.5 flex items-center gap-2">
                 <Trophy className="h-4 w-4 text-amber-400" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Bảng xếp hạng nghe nhiều nhất
-                </h4>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">{t('Bảng xếp hạng nghe nhiều nhất')}</h4>
               </div>
 
               {topPlayedTracks.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">
-                  Chưa có thống kê lượt nghe. Hãy phát một bài nhạc để bắt đầu đếm!
-                </p>
+                <p className="py-6 text-center text-xs text-slate-500">{t('Chưa có thống kê lượt nghe. Hãy phát một bài nhạc để bắt đầu đếm!')}</p>
               ) : (
                 <ol className="max-h-60 space-y-2 overflow-y-auto pr-1">
                   {topPlayedTracks.map((track, idx) => {
@@ -940,7 +907,7 @@ function LibraryPanelView({
                               {track.title}
                             </p>
                             <p className="truncate text-[11px] text-slate-400">
-                              {track.artist ?? getSourceLabelVi(track.sourceType)}
+                              {track.artist ?? t(getSourceLabelVi(track.sourceType))}
                             </p>
                           </div>
                         </div>
@@ -972,15 +939,12 @@ function LibraryPanelView({
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3.5">
               <div className="mb-2.5 flex items-center gap-2">
                 <History className="h-4 w-4 text-indigo-400" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Lịch sử phát gần đây ({library.recentHistory.length})
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">{t('Lịch sử phát gần đây (')}{library.recentHistory.length})
                 </h4>
               </div>
 
               {library.recentHistory.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">
-                  Lịch sử phòng nghe sẽ hiển thị tại đây kèm tên người chọn bài.
-                </p>
+                <p className="py-6 text-center text-xs text-slate-500">{t('Lịch sử phòng nghe sẽ hiển thị tại đây kèm tên người chọn bài.')}</p>
               ) : (
                 <ul className="max-h-60 space-y-2 overflow-y-auto pr-1">
                   {library.recentHistory.map((item, idx) => (
@@ -1009,9 +973,7 @@ function LibraryPanelView({
                           }
                         }}
                         className="shrink-0 cursor-pointer rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-indigo-500/50 hover:text-white disabled:opacity-50"
-                      >
-                        ▶ Phát lại
-                      </button>
+                      >{t('▶ Phát lại')}</button>
                     </li>
                   ))}
                 </ul>
@@ -1022,12 +984,8 @@ function LibraryPanelView({
           {/* JSON Backup Export / Import Footer */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-slate-950/80 px-4 py-3">
             <div>
-              <p className="text-xs font-semibold text-slate-200">
-                Sao lưu & Khôi phục thư viện (JSON)
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Mang toàn bộ bài hát đã lưu, playlist và thống kê lượt nghe sang thiết bị khác.
-              </p>
+              <p className="text-xs font-semibold text-slate-200">{t('Sao lưu & Khôi phục thư viện (JSON)')}</p>
+              <p className="text-[11px] text-slate-400">{t('Mang toàn bộ bài hát đã lưu, playlist và thống kê lượt nghe sang thiết bị khác.')}</p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1037,13 +995,11 @@ function LibraryPanelView({
                 onClick={handleExportJson}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
               >
-                <Download className="h-3.5 w-3.5" />
-                Xuất JSON
-              </button>
+                <Download className="h-3.5 w-3.5" />{t('Xuất JSON')}</button>
 
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25">
                 <Upload className="h-3.5 w-3.5" />
-                <span>Nhập JSON</span>
+                <span>{t('Nhập JSON')}</span>
                 <input
                   type="file"
                   accept=".json,application/json"

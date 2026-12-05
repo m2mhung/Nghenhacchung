@@ -52,6 +52,7 @@ import {
 import { SleepTimerControl, useSleepTimer } from '../sleep-timer/index.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
 
+import { t } from '../../i18n/index.js';
 export interface PlayerWorkspaceProps {
   adapterFactory?: AdapterFactory;
 }
@@ -645,7 +646,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
   return (
     <section
-      aria-label="Không gian phát nhạc đồng bộ"
+      aria-label={t('Không gian phát nhạc đồng bộ')}
       className="flex flex-col gap-5 rounded-2xl border border-slate-800/80 bg-slate-900/75 p-5 shadow-xl backdrop-blur sm:p-6"
     >
       {/* Header & Live Sync Pill */}
@@ -655,10 +656,8 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             <Disc3 className={`h-5 w-5 ${isPlaying ? 'animate-spin-vinyl' : ''}`} />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-100">Trình phát nhạc đồng bộ</h2>
-            <p className="text-xs text-slate-400">
-              Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên
-            </p>
+            <h2 className="text-base font-semibold text-slate-100">{t('Trình phát nhạc đồng bộ')}</h2>
+            <p className="text-xs text-slate-400">{t('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')}</p>
           </div>
         </div>
 
@@ -669,7 +668,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               data-testid="toggle-room-lock-btn"
               data-control-mode={controlMode}
               onClick={() => void handleToggleRoomLock()}
-              title="Chủ phòng: Chuyển đổi quyền chọn bài & điều khiển nhạc trong phòng"
+              title={t('Chủ phòng: Chuyển đổi quyền chọn bài & điều khiển nhạc trong phòng')}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                 controlMode === 'host-dj-only'
                   ? 'border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
@@ -681,7 +680,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               ) : (
                 <Unlock className="h-3.5 w-3.5 text-indigo-300" />
               )}
-              <span>{getControlModeLabelVi(controlMode)}</span>
+              <span>{t(getControlModeLabelVi(controlMode))}</span>
             </button>
           ) : (
             <span
@@ -698,7 +697,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               ) : (
                 <Unlock className="h-3 w-3 text-slate-400" />
               )}
-              <span>{getControlModeLabelVi(controlMode)}</span>
+              <span>{t(getControlModeLabelVi(controlMode))}</span>
             </span>
           )}
 
@@ -716,9 +715,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               data-testid="resync-indicator"
               className="inline-flex items-center gap-1 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200"
             >
-              <RefreshCw className="h-3 w-3 animate-spin" />
-              Đã đồng bộ lại
-            </span>
+              <RefreshCw className="h-3 w-3 animate-spin" />{t('Đã đồng bộ lại')}</span>
           )}
           <SleepTimerControl currentTrack={currentTrack} />
           <span
@@ -726,8 +723,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             data-playback-rate={effectivePlaybackRate}
             className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300"
           >
-            <Radio className="h-3.5 w-3.5" />
-            Đồng bộ trực tiếp · RTT {rttMs}ms
+            <Radio className="h-3.5 w-3.5" />{t('Đồng bộ trực tiếp · RTT')}{' '}{rttMs}ms
           </span>
         </div>
       </div>
@@ -739,21 +735,15 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-gradient-to-r from-amber-500/20 via-indigo-500/20 to-violet-500/20 p-4 shadow-lg sm:flex-row"
         >
           <div className="text-center sm:text-left">
-            <p className="text-sm font-semibold text-amber-200">
-              Trình duyệt đang tạm khóa tự động phát âm thanh
-            </p>
-            <p className="mt-0.5 text-xs text-slate-300">
-              Nhấn nút bên dưới để mở khóa loa và nhảy tới đúng giây nhạc cả phòng đang nghe.
-            </p>
+            <p className="text-sm font-semibold text-amber-200">{t('Trình duyệt đang tạm khóa tự động phát âm thanh')}</p>
+            <p className="mt-0.5 text-xs text-slate-300">{t('Nhấn nút bên dưới để mở khóa loa và nhảy tới đúng giây nhạc cả phòng đang nghe.')}</p>
           </div>
           <button
             type="button"
             data-testid="unlock-audio-btn"
             onClick={() => void unlockAudio()}
             className="min-h-[44px] w-full shrink-0 cursor-pointer touch-manipulation rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-md transition hover:bg-amber-300 sm:w-auto"
-          >
-            🔊 Nhấn để bật âm thanh &amp; đồng bộ ngay
-          </button>
+          >{t('🔊 Nhấn để bật âm thanh & đồng bộ ngay')}</button>
         </div>
       )}
 
@@ -765,9 +755,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
           >
             <Lock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-            <span>
-              Phòng đang ở chế độ <strong>Chỉ Chủ phòng &amp; DJ điều khiển</strong>. Bạn vẫn nghe nhạc đồng bộ, lưu bài vào thư viện và trò chuyện bình thường!
-            </span>
+            <span>{t('Phòng đang ở chế độ')}{' '}<strong>{t('Chỉ Chủ phòng & DJ điều khiển')}</strong>{t('. Bạn vẫn nghe nhạc đồng bộ, lưu bài vào thư viện và trò chuyện bình thường!')}</span>
           </div>
         )}
 
@@ -785,8 +773,8 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   submitMusicUrl(urlInput, !currentTrack);
                 }
               }}
-              placeholder="Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng..."
-              aria-label="Đường dẫn bài nhạc hoặc danh sách phát"
+              placeholder={t('Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng...')}
+              aria-label={t('Đường dẫn bài nhạc hoặc danh sách phát')}
               className="min-h-[44px] min-w-0 flex-1 resize-y rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm"
             />
 
@@ -802,9 +790,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Play className="h-3.5 w-3.5 fill-current" />
-                )}
-                Phát ngay
-              </button>
+                )}{t('Phát ngay')}</button>
 
               <button
                 type="button"
@@ -813,9 +799,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 onClick={() => submitMusicUrl(urlInput, false)}
                 className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
               >
-                <Plus className="h-3.5 w-3.5" />
-                Thêm vào hàng chờ
-              </button>
+                <Plus className="h-3.5 w-3.5" />{t('Thêm vào hàng chờ')}</button>
 
               <input
                 ref={fileInputRef}
@@ -840,7 +824,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 ) : (
                   <Upload className="h-3.5 w-3.5 text-indigo-400" />
                 )}
-                {uploadingFile ? 'Đang tải...' : 'Tải file nhạc'}
+                {uploadingFile ? t('Đang tải...') : t('Tải file nhạc')}
               </button>
             </div>
           </div>
@@ -850,9 +834,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         {demoTracks.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-              <Sparkles className="h-3 w-3 text-indigo-400" />
-              Thử nhanh nhạc mẫu:
-            </span>
+              <Sparkles className="h-3 w-3 text-indigo-400" />{t('Thử nhanh nhạc mẫu:')}</span>
             {demoTracks.map((demo, idx) => (
               <button
                 key={demo.url}
@@ -877,7 +859,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-200'
             }`}
           >
-            {feedback ? feedback.text : adapterError}
+            {t(feedback ? feedback.text : adapterError ?? '')}
           </div>
         )}
       </div>
@@ -935,14 +917,10 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     >
                       {showYouTubeVideo ? (
                         <>
-                          <EyeOff className="h-3 w-3" />
-                          Ẩn video
-                        </>
+                          <EyeOff className="h-3 w-3" />{t('Ẩn video')}</>
                       ) : (
                         <>
-                          <Eye className="h-3 w-3" />
-                          Hiện video
-                        </>
+                          <Eye className="h-3 w-3" />{t('Hiện video')}</>
                       )}
                     </button>
                   )}
@@ -964,7 +942,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     data-testid="last-action-note"
                     className="mt-2 inline-block rounded-lg bg-slate-900/90 px-2.5 py-1 text-xs text-slate-300 ring-1 ring-slate-800"
                   >
-                    {playback.lastAction}
+                    {t(playback.lastAction)}
                   </p>
                 )}
               </div>
@@ -983,8 +961,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     <span className="h-3 w-1 animate-pulse rounded-full bg-emerald-400" />
                     <span className="h-4 w-1 animate-bounce rounded-full bg-emerald-300" />
                   </div>
-                  <span className="font-medium">
-                    Đang nghe phát trực tiếp âm thanh Tab từ {currentTrack.addedBy}
+                  <span className="font-medium">{t('Đang nghe phát trực tiếp âm thanh Tab từ')}{' '}{currentTrack.addedBy}
                   </span>
                 </div>
                 <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
@@ -998,13 +975,8 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/90 text-slate-400">
               <Disc3 className="h-7 w-7" />
             </div>
-            <p className="text-sm font-medium text-slate-200">
-              Chưa có bài nhạc nào đang phát trong phòng
-            </p>
-            <p className="mt-1 max-w-md text-xs text-slate-400">
-              Dán link YouTube, SoundCloud, MP3/WAV, tải tệp nhạc lên hoặc bấm nhạc mẫu phía trên để
-              cả phòng cùng nghe đồng bộ ngay lập tức.
-            </p>
+            <p className="text-sm font-medium text-slate-200">{t('Chưa có bài nhạc nào đang phát trong phòng')}</p>
+            <p className="mt-1 max-w-md text-xs text-slate-400">{t('Dán link YouTube, SoundCloud, MP3/WAV, tải tệp nhạc lên hoặc bấm nhạc mẫu phía trên để cả phòng cùng nghe đồng bộ ngay lập tức.')}</p>
           </div>
         )}
 
@@ -1025,7 +997,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             <input
               type="range"
               data-testid="seek-slider"
-              aria-label="Thanh tua thời gian bài hát"
+              aria-label={t('Thanh tua thời gian bài hát')}
               min={0}
               max={sliderMaxSec}
               step={0.1}
@@ -1052,18 +1024,18 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   !(autoplayBlocked && isPlaying)
                 }
                 onClick={handlePlayPauseToggle}
-                aria-label={isPlaying ? 'Tạm dừng' : 'Phát nhạc'}
+                aria-label={isPlaying ? t('Tạm dừng') : t('Phát nhạc')}
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isPlaying ? (
                   <>
                     <Pause className="h-4 w-4 fill-current" />
-                    <span>Tạm dừng</span>
+                    <span>{t('Tạm dừng')}</span>
                   </>
                 ) : (
                   <>
                     <Play className="h-4 w-4 fill-current" />
-                    <span>Phát</span>
+                    <span>{t('Phát')}</span>
                   </>
                 )}
               </button>
@@ -1073,11 +1045,11 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 data-testid="skip-next-btn"
                 disabled={(!currentTrack && queue.length === 0) || !canControl}
                 onClick={handleSkipNext}
-                aria-label="Chuyển bài tiếp theo"
+                aria-label={t('Chuyển bài tiếp theo')}
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <SkipForward className="h-4 w-4" />
-                <span>Bài tiếp</span>
+                <span>{t('Bài tiếp')}</span>
               </button>
             </div>
 
@@ -1087,16 +1059,14 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 <span
                   data-testid="ducking-active-badge"
                   className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300"
-                >
-                  Tự giảm nhạc khi nói
-                </span>
+                >{t('Tự giảm nhạc khi nói')}</span>
               )}
 
               <button
                 type="button"
                 data-testid="music-mute-btn"
                 onClick={toggleMute}
-                aria-label={isMuted || volumePercent === 0 ? 'Bật tiếng nhạc' : 'Tắt tiếng nhạc'}
+                aria-label={isMuted || volumePercent === 0 ? t('Bật tiếng nhạc') : t('Tắt tiếng nhạc')}
                 className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 transition hover:border-slate-700 hover:text-white"
               >
                 {isMuted || volumePercent === 0 ? (
@@ -1109,7 +1079,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <input
                 type="range"
                 data-testid="music-volume-slider"
-                aria-label="Âm lượng nhạc cục bộ"
+                aria-label={t('Âm lượng nhạc cục bộ')}
                 min={0}
                 max={100}
                 step={1}
@@ -1129,9 +1099,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <ListMusic className="h-4 w-4 text-indigo-400" />
-            Hàng chờ tiếp theo ({queue.length} bài)
-          </h3>
+            <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
         </div>
 
         <div
@@ -1139,9 +1107,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           className="flex flex-col gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/50 p-3"
         >
           {queue.length === 0 ? (
-            <p className="py-4 text-center text-xs text-slate-500">
-              Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!
-            </p>
+            <p className="py-4 text-center text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
           ) : (
             queue.map((item, idx) => (
               <div
@@ -1183,9 +1149,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     onClick={() => handlePlayQueuedTrack(item.id)}
                     className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
-                    <Play className="h-3 w-3 fill-current" />
-                    Phát bài này
-                  </button>
+                    <Play className="h-3 w-3 fill-current" />{t('Phát bài này')}</button>
                   <button
                     type="button"
                     disabled={!canControl}
@@ -1193,9 +1157,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     onClick={() => handleRemoveQueuedTrack(item.id)}
                     className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
-                    <Trash2 className="h-3 w-3" />
-                    Xoá
-                  </button>
+                    <Trash2 className="h-3 w-3" />{t('Xoá')}</button>
                 </div>
               </div>
             ))
@@ -1206,7 +1168,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       {/* Persistent Music Library, Custom Playlists (Shuffle/Loop) & Play-Count Stats */}
       <LibraryPanel
         library={library}
-        currentUserName={nickname?.trim() || 'Bạn'}
+        currentUserName={nickname?.trim() || t('Bạn')}
         currentTrack={currentTrack}
         canControlPlayback={canControl}
         onPlayTrack={handlePlayLibraryTrack}

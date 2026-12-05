@@ -3,6 +3,7 @@ import { Monitor, Moon, Sun } from 'lucide-react';
 import { THEME_PRESETS, getThemePreset, type ThemeModePreference } from './themes';
 import { useTheme } from './useTheme';
 
+import { t } from '../../i18n/index.js';
 const MODE_OPTIONS: { value: ThemeModePreference; label: string; Icon: typeof Sun }[] = [
   { value: 'dark', label: 'Tối', Icon: Moon },
   { value: 'light', label: 'Sáng', Icon: Sun },
@@ -20,16 +21,14 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
   return (
     <section
       data-testid="theme-quick-pick"
-      aria-label="Chọn giao diện"
+      aria-label={t('Chọn giao diện')}
       className={`rounded-2xl border border-slate-800/90 bg-slate-950/50 p-3 ${className}`.trim()}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-          Giao diện
-        </span>
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">{t('Giao diện')}</span>
         <div
           role="radiogroup"
-          aria-label="Chế độ sáng tối"
+          aria-label={t('Chế độ sáng tối')}
           className="inline-flex rounded-lg border border-slate-800 bg-slate-900/80 p-0.5"
         >
           {MODE_OPTIONS.map(({ value, label, Icon }) => {
@@ -40,8 +39,8 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={label}
-                title={label}
+                aria-label={t(label)}
+                title={t(label)}
                 data-testid={`quick-mode-${value}`}
                 onClick={() => setModePreference(value)}
                 className={`inline-flex h-8 w-9 cursor-pointer touch-manipulation items-center justify-center rounded-md transition ${
@@ -59,7 +58,7 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
 
       <ul
         role="radiogroup"
-        aria-label="Bộ màu"
+        aria-label={t('Bộ màu')}
         className="-mx-1 flex snap-x gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]"
       >
         {THEME_PRESETS.map((preset) => {
@@ -71,7 +70,7 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
                 role="radio"
                 aria-checked={selected}
                 data-testid={`quick-theme-${preset.id}`}
-                title={preset.description}
+                title={t(preset.description)}
                 onClick={() => setThemeId(preset.id)}
                 className={`flex w-[4.5rem] cursor-pointer touch-manipulation flex-col items-center gap-1.5 rounded-xl border px-1 py-2 transition ${
                   selected
@@ -93,14 +92,14 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
                     selected ? 'text-slate-100' : 'text-slate-400'
                   }`}
                 >
-                  {preset.name}
+                  {t(preset.name)}
                 </span>
               </button>
             </li>
           );
         })}
       </ul>
-      <p className="mt-1 text-[11px] leading-snug text-slate-500">{active.description}.</p>
+      <p className="mt-1 text-[11px] leading-snug text-slate-500">{t(active.description)}.</p>
     </section>
   );
 }

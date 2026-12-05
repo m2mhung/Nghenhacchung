@@ -12,6 +12,7 @@ import { useTabAudioShare } from './useTabAudioShare.js';
 import { useVoiceChat } from './useVoiceChat.js';
 import { VoiceChatBar } from './VoiceChatBar.js';
 
+import { t } from '../../i18n/index.js';
 const REACTION_TTL_MS = 2500;
 const MAX_LOCAL_MESSAGE_BUFFER = 100;
 
@@ -182,7 +183,7 @@ export function CommsPanel(): React.ReactElement {
 
   return (
     <aside
-      aria-label="Giao tiếp phòng nghe nhạc"
+      aria-label={t('Giao tiếp phòng nghe nhạc')}
       className="relative flex h-full flex-col gap-3.5 overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 shadow-xl backdrop-blur sm:p-5"
     >
       {/* Floating Emoji Reactions Overlay */}
@@ -192,11 +193,11 @@ export function CommsPanel(): React.ReactElement {
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Mic className="h-4 w-4 text-emerald-400" />
-          <span>Voice Chat &amp; Chắt chít</span>
+          <span>{t('Voice Chat & Chắt chít')}</span>
         </div>
         <span className="inline-flex items-center gap-1 text-xs text-slate-400">
           <Users className="h-3.5 w-3.5 text-indigo-400" />
-          <span>{participants.length} thành viên</span>
+          <span>{participants.length}{' '}{t('thành viên')}</span>
         </span>
       </div>
 
@@ -238,7 +239,7 @@ export function CommsPanel(): React.ReactElement {
             : p.isSharingTabAudio;
 
           const effectiveRole = resolveEffectiveParticipantRole(room, p);
-          const roleLabel = getParticipantRoleLabelVi(effectiveRole);
+          const roleLabel = t(getParticipantRoleLabelVi(effectiveRole));
 
           return (
             <span
@@ -297,8 +298,8 @@ export function CommsPanel(): React.ReactElement {
                   }
                   title={
                     effectiveRole === 'dj'
-                      ? `Thu hồi quyền DJ của ${p.nickname}`
-                      : `Cấp quyền DJ cho ${p.nickname}`
+                      ? t(`Thu hồi quyền DJ của ${p.nickname}`)
+                      : t(`Cấp quyền DJ cho ${p.nickname}`)
                   }
                   className={`cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
                     effectiveRole === 'dj'
@@ -306,32 +307,32 @@ export function CommsPanel(): React.ReactElement {
                       : 'border border-indigo-500/40 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/35'
                   }`}
                 >
-                  {effectiveRole === 'dj' ? 'Huỷ DJ' : '+ DJ'}
+                  {effectiveRole === 'dj' ? t('Huỷ DJ') : '+ DJ'}
                 </button>
               )}
 
               {effectiveInVoice && !effectiveMuted && (
                 <Mic
-                  aria-label="Đang bật mic"
+                  aria-label={t('Đang bật mic')}
                   className="h-3 w-3 text-emerald-400"
                 />
               )}
 
               {effectiveMuted && (
                 <span
-                  title="Đã tắt mic"
-                  aria-label={`${p.nickname} đã tắt mic`}
+                  title={t('Đã tắt mic')}
+                  aria-label={t(`${p.nickname} đã tắt mic`)}
                   className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-medium text-amber-300"
                 >
                   <MicOff className="h-2.5 w-2.5" />
-                  <span>Tắt mic</span>
+                  <span>{t('Tắt mic')}</span>
                 </span>
               )}
 
               {effectiveDeafened && (
                 <span
-                  title="Đã tắt loa Voice"
-                  aria-label={`${p.nickname} đã tắt loa Voice`}
+                  title={t('Đã tắt loa Voice')}
+                  aria-label={t(`${p.nickname} đã tắt loa Voice`)}
                   className="inline-flex items-center"
                 >
                   <VolumeX className="h-3 w-3 text-rose-400" />
@@ -340,7 +341,7 @@ export function CommsPanel(): React.ReactElement {
 
               {isSharingTab && (
                 <span
-                  title="Đang phát âm thanh Tab"
+                  title={t('Đang phát âm thanh Tab')}
                   className="inline-flex items-center gap-0.5 rounded bg-indigo-500/20 px-1 py-0.5 text-[10px] font-medium text-indigo-300"
                 >
                   <Radio className="h-2.5 w-2.5" />

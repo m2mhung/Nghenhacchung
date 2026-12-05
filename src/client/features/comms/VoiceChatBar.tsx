@@ -21,6 +21,7 @@ import {
 } from '../../lib/platformAudio.js';
 import type { VoicePeerConnectionStatus } from './useVoiceChat.js';
 
+import { t } from '../../i18n/index.js';
 export interface VoiceChatBarProps {
   inVoice: boolean;
   isJoining: boolean;
@@ -101,7 +102,7 @@ export function VoiceChatBar({
     <section
       data-testid="voice-status-bar"
       data-voice-connected-peers={connectedCount}
-      aria-label="Điều khiển Voice Chat và chia sẻ âm thanh Tab"
+      aria-label={t('Điều khiển Voice Chat và chia sẻ âm thanh Tab')}
       className="flex flex-col gap-3 rounded-xl border border-slate-800/90 bg-slate-950/65 p-3.5"
     >
       {/* Hidden WebRTC Audio Mounts */}
@@ -129,7 +130,7 @@ export function VoiceChatBar({
             className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
           >
             <PhoneCall className="h-4 w-4" />
-            <span>{isJoining ? 'Đang kết nối micro...' : 'Tham gia Voice Chat'}</span>
+            <span>{isJoining ? t('Đang kết nối micro...') : 'Tham gia Voice Chat'}</span>
           </button>
         ) : (
           <div className="flex w-full flex-col gap-2.5">
@@ -139,15 +140,13 @@ export function VoiceChatBar({
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                   <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
                 </span>
-                <span className="text-xs font-semibold text-emerald-300">
-                  Voice trực tiếp
-                  {connectedCount > 0
-                    ? ` · ${connectedCount} peer đã kết nối`
+                <span className="text-xs font-semibold text-emerald-300">{t('Voice trực tiếp')}{connectedCount > 0
+                    ? t(` · ${connectedCount} peer đã kết nối`)
                     : connectingCount > 0
-                      ? ` · Đang ghép nối (${connectingCount})...`
+                      ? t(` · Đang ghép nối (${connectingCount})...`)
                       : failedCount > 0
-                        ? ' · Lỗi kết nối P2P'
-                        : ' · Sẵn sàng'}
+                        ? t(' · Lỗi kết nối P2P')
+                        : t(' · Sẵn sàng')}
                 </span>
               </div>
 
@@ -158,7 +157,7 @@ export function VoiceChatBar({
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[36px]"
               >
                 <PhoneOff className="h-3.5 w-3.5" />
-                <span>Rời Voice</span>
+                <span>{t('Rời Voice')}</span>
               </button>
             </div>
 
@@ -177,12 +176,12 @@ export function VoiceChatBar({
                 {isMuted ? (
                   <>
                     <MicOff className="h-3.5 w-3.5 text-amber-400" />
-                    <span>Đã tắt Mic</span>
+                    <span>{t('Đã tắt Mic')}</span>
                   </>
                 ) : (
                   <>
                     <Mic className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Mic đang bật</span>
+                    <span>{t('Mic đang bật')}</span>
                   </>
                 )}
               </button>
@@ -201,7 +200,7 @@ export function VoiceChatBar({
                 {isDeafened ? (
                   <>
                     <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                    <span>Đã tắt loa Voice</span>
+                    <span>{t('Đã tắt loa Voice')}</span>
                   </>
                 ) : (
                   <>
@@ -224,11 +223,11 @@ export function VoiceChatBar({
         >
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span>{errorMessage}</span>
+            <span>{t(errorMessage)}</span>
           </div>
           <button
             type="button"
-            aria-label="Đóng thông báo lỗi micro"
+            aria-label={t('Đóng thông báo lỗi micro')}
             onClick={onClearError}
             className="cursor-pointer text-rose-300 hover:text-white"
           >
@@ -241,11 +240,11 @@ export function VoiceChatBar({
       <div className="flex flex-col gap-2 border-t border-slate-800/80 pt-2.5">
         <div className="flex items-center gap-2.5 text-xs text-slate-300">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-          <span className="shrink-0 text-slate-400">Âm lượng Voice</span>
+          <span className="shrink-0 text-slate-400">{t('Âm lượng Voice')}</span>
           <input
             type="range"
             data-testid="voice-volume-slider"
-            aria-label="Âm lượng Voice Chat"
+            aria-label={t('Âm lượng Voice Chat')}
             min={0}
             max={100}
             step={1}
@@ -278,11 +277,9 @@ export function VoiceChatBar({
                 }`}
               />
             </span>
-            <span>Tự giảm nhạc khi nói</span>
+            <span>{t('Tự giảm nhạc khi nói')}</span>
             {isDuckingActive && (
-              <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                Đang giảm nhạc
-              </span>
+              <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">{t('Đang giảm nhạc')}</span>
             )}
           </button>
 
@@ -303,12 +300,12 @@ export function VoiceChatBar({
               {isSharingLocalTab ? (
                 <>
                   <Square className="h-3 w-3 fill-current" />
-                  <span>Dừng chia sẻ Tab</span>
+                  <span>{t('Dừng chia sẻ Tab')}</span>
                 </>
               ) : (
                 <>
                   <ScreenShare className="h-3.5 w-3.5" />
-                  <span>{isStartingShare ? 'Đang chọn Tab...' : 'Chia sẻ âm thanh Tab'}</span>
+                  <span>{isStartingShare ? t('Đang chọn Tab...') : t('Chia sẻ âm thanh Tab')}</span>
                 </>
               )}
             </button>
@@ -319,9 +316,7 @@ export function VoiceChatBar({
           <p
             data-testid="mobile-tab-audio-note"
             className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
-          >
-            Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc &amp; Voice/Text chat.
-          </p>
+          >{t('Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc & Voice/Text chat.')}</p>
         )}
       </div>
 
@@ -334,8 +329,8 @@ export function VoiceChatBar({
           <Radio className="h-3.5 w-3.5 shrink-0 animate-pulse text-indigo-400" />
           <span className="truncate">
             {isSharingLocalTab
-              ? `Bạn đang phát trực tiếp: ${activeStreamTitle ?? 'Âm thanh Tab'}`
-              : `Đang nghe Tab trực tiếp từ ${activeStreamerName ?? 'bạn cùng phòng'}`}
+              ? t(`Bạn đang phát trực tiếp: ${activeStreamTitle ?? 'Âm thanh Tab'}`)
+              : t(`Đang nghe Tab trực tiếp từ ${activeStreamerName ?? 'bạn cùng phòng'}`)}
           </span>
         </div>
       )}
@@ -353,7 +348,7 @@ export function VoiceChatBar({
           </div>
           <button
             type="button"
-            aria-label="Đóng hướng dẫn chia sẻ Tab"
+            aria-label={t('Đóng hướng dẫn chia sẻ Tab')}
             onClick={onClearTabHint}
             className="cursor-pointer text-amber-300 hover:text-white"
           >
