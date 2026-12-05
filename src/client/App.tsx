@@ -16,6 +16,7 @@ import {
 import { useRoom } from './context/RoomContext';
 import type { ChatMessage } from '../shared/types';
 import { PlayerWorkspace } from './features/player/PlayerWorkspace';
+import { NowPlayingEmblem } from './features/player/NowPlayingEmblem';
 import {
   getParticipantRoleLabelVi,
   resolveEffectiveParticipantRole,
@@ -602,9 +603,7 @@ export function App(): React.ReactElement {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           {/* Brand Logo & Room Code Badge */}
           <div className="flex min-w-0 items-center gap-3">
-            <div className="studio-vinyl-emblem flex h-10 w-10 shrink-0 items-center justify-center rounded-full">
-              <Headphones className="h-5 w-5 text-white" />
-            </div>
+            <NowPlayingEmblem track={room.playback?.currentTrack} isPlaying={Boolean(room.playback?.isPlaying)} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="nnc-brand-title text-base font-bold tracking-tight text-white">

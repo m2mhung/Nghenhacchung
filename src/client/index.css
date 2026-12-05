@@ -72,6 +72,18 @@ body {
   animation: spin-slow 12s linear infinite;
 }
 
+.nnc-emblem-spin {
+  animation: spin-slow 9s linear infinite;
+}
+.nnc-emblem-spin[data-playing='false'] {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nnc-emblem-spin {
+    animation: none;
+  }
+}
+
 .animate-float-reaction {
   animation: float-up-reaction 2.4s ease-out forwards;
 }
