@@ -5,7 +5,8 @@ import { QrCode } from './QrCode';
 
 import { t } from '../../i18n/index.js';
 export function buildInviteUrl(roomId: string, origin: string = window.location.origin): string {
-  return `${origin}/?room=${encodeURIComponent(roomId)}`;
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  return `${cleanOrigin}/${encodeURIComponent(roomId)}`;
 }
 
 export interface InviteQrButtonProps {

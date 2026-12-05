@@ -14,7 +14,7 @@ export interface QrCodeProps {
 
 /** Build one SVG path ("M x y h1 v1 h-1 z" per dark module run) for a QR value. */
 export function buildQrPath(value: string): { count: number; path: string } {
-  const qr = qrcode(0, 'M');
+  const qr = qrcode(0, 'L');
   qr.addData(value, 'Byte');
   qr.make();
   const count = qr.getModuleCount();

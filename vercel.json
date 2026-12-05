@@ -5,7 +5,7 @@
   "outputDirectory": "dist/client",
   "rewrites": [
     {
-      "source": "/((?!api/|demo-tracks/|assets/).*)",
+      "source": "/((?!api/|demo-tracks/|assets/|icons/|sw\\.js$|manifest\\.webmanifest$|.*\\.wav$).*)",
       "destination": "/index.html"
     }
   ]

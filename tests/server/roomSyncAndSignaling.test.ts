@@ -4,6 +4,11 @@ import path from 'node:path';
 import { io as createClient, type Socket as ClientSocket } from 'socket.io-client';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createAppServer, type AppServerInstance } from '../../src/server/index.js';
+import {
+  generateShortRoomId,
+  sanitizeRoomId,
+  SHORT_ROOM_ID_REGEX,
+} from '../../src/server/roomStore.js';
 import type {
   ChatMessage,
   ClientToServerEvents,
@@ -54,9 +59,27 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
 
   beforeAll(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nnc-room-test-'));
+    const clientDistDir = path.join(tempDir, 'client-dist');
+    fs.mkdirSync(path.join(clientDistDir, 'assets'), { recursive: true });
+    fs.mkdirSync(path.join(clientDistDir, 'icons'), { recursive: true });
+    fs.writeFileSync(
+      path.join(clientDistDir, 'index.html'),
+      '<!doctype html><html><body><div id="root">SPA Shell</div></body></html>',
+      'utf8'
+    );
+    fs.writeFileSync(path.join(clientDistDir, 'sw.js'), '/* test sw */', 'utf8');
+    fs.writeFileSync(
+      path.join(clientDistDir, 'manifest.webmanifest'),
+      JSON.stringify({ short_name: 'NgheNhacChung' }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(clientDistDir, 'assets', 'app.js'), 'console.log("ok");', 'utf8');
+    fs.writeFileSync(path.join(clientDistDir, 'icons', 'icon-192.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
     server = createAppServer({
       demoTracksDir: path.join(tempDir, 'demo-tracks'),
       uploadsDir: path.join(tempDir, 'uploads'),
+      clientDistDir,
       linkResolverOptions: {
         // Offline deterministic mock oEmbed in tests
         fetchFn: async () =>
@@ -121,6 +144,16 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     expect(headerBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
 
     // Create room via POST /api/rooms & fetch via GET /api/rooms/:roomId
+    for (let i = 0; i < 64; i += 1) {
+      const sampleId = generateShortRoomId();
+      expect(sampleId).toMatch(SHORT_ROOM_ID_REGEX);
+      expect(sampleId).not.toMatch(/[0o1il]/);
+    }
+    expect(sanitizeRoomId()).toMatch(SHORT_ROOM_ID_REGEX);
+    expect(sanitizeRoomId('!')).toMatch(SHORT_ROOM_ID_REGEX);
+    expect(sanitizeRoomId('phong-ab12cd')).toBe('phong-ab12cd');
+    expect(sanitizeRoomId('r-7k2')).toBe('r-7k2');
+
     const createRes = await fetch(`${baseUrl}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -129,13 +162,54 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as { ok: boolean; roomId: string };
     expect(created.ok).toBe(true);
-    expect(created.roomId).toMatch(/^phong-/);
+    expect(created.roomId).toMatch(SHORT_ROOM_ID_REGEX);
+
+    const legacyCreateRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: 'phong-legacy-99', nickname: 'Lan' }),
+    });
+    expect(legacyCreateRes.status).toBe(201);
+    const legacyCreated = (await legacyCreateRes.json()) as { ok: boolean; roomId: string };
+    expect(legacyCreated.roomId).toBe('phong-legacy-99');
 
     const getRoomRes = await fetch(`${baseUrl}/api/rooms/${created.roomId}`);
     expect(getRoomRes.status).toBe(200);
 
     const notFoundRes = await fetch(`${baseUrl}/api/rooms/khong-ton-tai-999`);
     expect(notFoundRes.status).toBe(404);
+
+    // Safe SPA fallback: GET /r-7k2 and GET /phong-ab12cd serve index.html while static/API/wav paths never get rewritten to HTML
+    const shortSpaRes = await fetch(`${baseUrl}/r-7k2`);
+    expect(shortSpaRes.status).toBe(200);
+    expect(shortSpaRes.headers.get('content-type')).toContain('text/html');
+    expect(await shortSpaRes.text()).toContain('SPA Shell');
+
+    const legacySpaRes = await fetch(`${baseUrl}/phong-ab12cd`);
+    expect(legacySpaRes.status).toBe(200);
+    expect(legacySpaRes.headers.get('content-type')).toContain('text/html');
+
+    const swRes = await fetch(`${baseUrl}/sw.js`);
+    expect(swRes.status).toBe(200);
+    expect(await swRes.text()).toBe('/* test sw */');
+
+    const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
+    expect(manifestRes.status).toBe(200);
+    expect(await manifestRes.text()).toContain('NgheNhacChung');
+
+    for (const missingPath of [
+      '/api/does-not-exist',
+      '/demo-tracks/missing.wav',
+      '/uploads/missing.mp3',
+      '/assets/missing-chunk.js',
+      '/icons/missing-icon.png',
+      '/custom-track.wav',
+    ]) {
+      const res404 = await fetch(`${baseUrl}${missingPath}`);
+      expect(res404.status, `Expected 404 for ${missingPath}`).toBe(404);
+      const body404 = await res404.text();
+      expect(body404).not.toContain('SPA Shell');
+    }
 
     // Upload local WAV file via POST /api/rooms/:roomId/upload
     const form = new FormData();

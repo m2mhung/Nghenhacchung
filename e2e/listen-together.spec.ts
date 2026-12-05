@@ -387,7 +387,7 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
   attachErrorWatchers(androidPage, 'MobileAndroid:Hai');
 
   try {
-    // 1. Desktop Host creates room; Mobile iPhone Guest joins via ?room=<roomId> invite link
+    // 1. Desktop Host creates short r-xxx room; verifies QR modal short URL; Mobile iPhone Guest joins via /r-xxx short path link
     await hostPage.goto(`${resolvedBaseUrl}/`, { waitUntil: 'domcontentloaded' });
     await expect(hostPage.getByTestId('nickname-input')).toBeVisible();
     await expect(hostPage.getByText('Máy chủ đồng bộ sẵn sàng')).toBeVisible();
@@ -397,8 +397,9 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
     await expect(hostPage.getByTestId('active-room-id')).toBeVisible();
 
     const roomId = (await hostPage.getByTestId('active-room-id').innerText()).trim();
-    expect(roomId.length).toBeGreaterThan(2);
+    expect(roomId).toMatch(/^r-[2-9a-hj-km-np-z]{3}$/);
     await expect(hostPage.getByTestId('online-count')).toHaveText('1');
+    expect(new URL(hostPage.url()).pathname).toBe(`/${roomId}`);
 
     // Verify Desktop 2-column layout & Desktop Tab Audio Share capability
     await expect(hostPage.getByTestId('mobile-tab-player')).toBeHidden();
@@ -407,14 +408,26 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
     await expect(hostPage.getByTestId('share-tab-audio-btn')).toBeVisible();
     await expect(hostPage.getByTestId('mobile-tab-audio-note')).toHaveCount(0);
 
+    // Open QR modal (invite-qr-btn) -> verify short path URL in [data-testid="qr-code"] data-qr-value
+    const shortInviteUrl = `${resolvedBaseUrl}/${encodeURIComponent(roomId)}`;
+    await hostPage.getByTestId('invite-qr-btn').click();
+    await expect(hostPage.getByTestId('invite-qr-dialog')).toBeVisible();
+    await expect(hostPage.getByTestId('invite-qr-room-code')).toHaveText(roomId);
+    await expect(hostPage.getByTestId('qr-code')).toHaveAttribute('data-qr-value', shortInviteUrl);
+    const shortQrDialogPng = path.join(screenshotDir, '08-short-room-qr-dialog.png');
+    await hostPage.screenshot({ path: shortQrDialogPng, fullPage: false });
+    await hostPage.getByTestId('invite-qr-close').click();
+    await expect(hostPage.getByTestId('invite-qr-dialog')).toHaveCount(0);
+
     await hostPage.getByTestId('copy-invite-btn').click();
     await expect(hostPage.getByTestId('copy-invite-toast')).toBeVisible();
 
-    // Mobile iPhone Guest joins via ?room=<roomId> using touch tap (unlocking mobile AudioContext)
-    const inviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
-    await mobilePage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    // Mobile iPhone Guest joins via ultra-short /r-xxx path URL using touch tap (unlocking mobile AudioContext)
+    await mobilePage.goto(shortInviteUrl, { waitUntil: 'domcontentloaded' });
     await expect(mobilePage.getByTestId('invited-room-code')).toContainText(`#${roomId}`);
     await expect(mobilePage.getByText('Máy chủ đồng bộ sẵn sàng')).toBeVisible();
+    const shortLandingPng = path.join(screenshotDir, '09-short-url-invite-landing.png');
+    await mobilePage.screenshot({ path: shortLandingPng, fullPage: false });
 
     await mobilePage.getByTestId('nickname-input').fill('Lan iPhone');
     await mobilePage.getByTestId('join-room-submit').tap();
@@ -629,16 +642,18 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
       mobilePage.screenshot({ path: mobileCommsPng, fullPage: true }),
     ]);
 
-    // 5. Android Pixel 7 Chrome Guest (412x915) live mid-song join & one-tap unlock verification
+    // 5. Android Pixel 7 Chrome Guest (412x915) live mid-song join via legacy ?room=<roomId> URL (verifying backward compatibility!)
     if ((await readMusicAudioState(hostPage)).currentTime > 10.5) {
       await seekRangeSlider(hostPage, 2.0);
     }
 
-    await androidPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    const legacyInviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
+    await androidPage.goto(legacyInviteUrl, { waitUntil: 'domcontentloaded' });
     await androidPage.getByTestId('nickname-input').fill('Hải Android');
     await androidPage.getByTestId('join-room-submit').tap();
 
     await expect(androidPage.getByTestId('active-room-id')).toHaveText(roomId);
+    expect(new URL(androidPage.url()).pathname).toBe(`/${roomId}`);
     await expect(hostPage.getByTestId('online-count')).toHaveText('3');
     await expect(androidPage.getByTestId('online-count')).toHaveText('3');
 
@@ -848,10 +863,20 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
   const expectedChunks = Math.ceil(uploadedWavBytes.byteLength / (64 * 1024));
 
   try {
-    const p2pRoomId = `phong-p2p-${Date.now().toString(36).slice(-5)}`;
-    const p2pRoomUrl = `${resolvedServerlessUrl}/?room=${encodeURIComponent(
+    const statelessRoomRes = await fetch(`${resolvedServerlessUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Minh P2P' }),
+    });
+    expect(statelessRoomRes.status).toBe(201);
+    const statelessRoomJson = (await statelessRoomRes.json()) as { ok: boolean; roomId: string };
+    expect(statelessRoomJson.ok).toBe(true);
+    expect(statelessRoomJson.roomId).toMatch(/^r-[2-9a-hj-km-np-z]{3}$/);
+
+    const p2pRoomId = statelessRoomJson.roomId;
+    const p2pRoomUrl = `${resolvedServerlessUrl}/${encodeURIComponent(
       p2pRoomId
-    )}&transport=p2p-local`;
+    )}?transport=p2p-local`;
 
     // 1. Peer 1 joins -> claims P2P Host Coordinator role
     await p2pHostPage.goto(p2pRoomUrl, { waitUntil: 'domcontentloaded' });
@@ -1233,22 +1258,24 @@ test('Scenario 3 — Full M5 N-User (Host Minh, DJ Lan, Mobile Member Hùng): 3-
     await minhPage.getByTestId('create-room-btn').click();
     await expect(minhPage.getByTestId('active-room-id')).toBeVisible();
     const roomId = (await minhPage.getByTestId('active-room-id').innerText()).trim();
-    const inviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
+    expect(roomId).toMatch(/^r-[2-9a-hj-km-np-z]{3}$/);
+    const shortInviteUrl = `${resolvedBaseUrl}/${encodeURIComponent(roomId)}`;
+    const legacyInviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
 
     await expect(minhPage.getByTestId('my-role-badge')).toHaveText('Chủ phòng');
     await expect(minhPage.getByTestId('toggle-room-lock-btn')).toContainText(
       'Mọi thành viên được chọn bài'
     );
 
-    // Lan joins room
-    await lanPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    // Lan joins room via short /r-xxx URL
+    await lanPage.goto(shortInviteUrl, { waitUntil: 'domcontentloaded' });
     await lanPage.getByTestId('nickname-input').fill('Lan');
     await lanPage.getByTestId('join-room-submit').click();
     await expect(lanPage.getByTestId('active-room-id')).toHaveText(roomId);
     await expect(lanPage.getByTestId('my-role-badge')).toHaveText('Thành viên');
 
-    // Mobile Member Hùng verifies PWA Install control on iOS Safari UA, then joins room
-    await hungPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    // Mobile Member Hùng verifies PWA Install control on iOS Safari UA, then joins room via legacy ?room= URL
+    await hungPage.goto(legacyInviteUrl, { waitUntil: 'domcontentloaded' });
     await expect(hungPage.getByTestId('pwa-install-btn')).toBeVisible();
     await hungPage.getByTestId('pwa-install-btn').tap();
     await expect(hungPage.getByTestId('ios-install-guide')).toBeVisible();

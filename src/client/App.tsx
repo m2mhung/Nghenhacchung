@@ -24,13 +24,71 @@ import {
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
 import { InstallAppControl } from './features/pwa';
-import { InviteQrButton } from './features/invite';
+import { InviteQrButton, buildInviteUrl } from './features/invite';
 import { ThemeFx, ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 import { LanguageSwitch, t, useLang } from './i18n/index.js';
 import { AccountButton, useAccount } from './features/account/index.js';
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
+
+const RESERVED_PATH_SEGMENTS = new Set([
+  'api',
+  'assets',
+  'demo-tracks',
+  'icons',
+  'uploads',
+  'socket.io',
+  'sw.js',
+  'manifest.webmanifest',
+  'index.html',
+  'favicon.ico',
+  'robots.txt',
+]);
+
+export function readInviteRoomFromSearch(search: string): string {
+  try {
+    const params = new URLSearchParams(search);
+    return params.get('room')?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function readInviteRoomFromPathname(pathname: string): string {
+  if (!pathname || typeof pathname !== 'string') return '';
+  const match = /^\/([^/]+)\/?$/.exec(pathname.trim());
+  if (!match) return '';
+  const rawSeg = match[1];
+  if (!rawSeg || rawSeg.includes('.') || RESERVED_PATH_SEGMENTS.has(rawSeg.toLowerCase())) {
+    return '';
+  }
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(rawSeg).trim();
+  } catch {
+    return '';
+  }
+  if (
+    !decoded ||
+    decoded.includes('/') ||
+    decoded.includes('.') ||
+    RESERVED_PATH_SEGMENTS.has(decoded.toLowerCase())
+  ) {
+    return '';
+  }
+  return /^[a-z0-9][a-z0-9-_]{1,47}$/i.test(decoded) ? decoded : '';
+}
+
+export function readInviteRoomFromLocation(
+  loc?: { pathname?: string; search?: string }
+): string {
+  const target = loc ?? (typeof window !== 'undefined' ? window.location : undefined);
+  if (!target) return '';
+  const fromSearch = readInviteRoomFromSearch(target.search ?? '');
+  if (fromSearch) return fromSearch;
+  return readInviteRoomFromPathname(target.pathname ?? '');
+}
 
 export function extractRoomCodeFromInput(raw: string): string {
   const trimmed = raw.trim();
@@ -43,14 +101,26 @@ export function extractRoomCodeFromInput(raw: string): string {
       if (fromQuery && fromQuery.trim()) {
         return fromQuery.trim();
       }
+      const fromPath = readInviteRoomFromPathname(parsed.pathname);
+      if (fromPath) {
+        return fromPath;
+      }
+      const lastSeg = parsed.pathname.split('/').filter(Boolean).pop();
+      if (lastSeg) {
+        const fallbackPath = readInviteRoomFromPathname(`/${lastSeg}`);
+        if (fallbackPath) return fallbackPath;
+      }
+      return '';
     } catch {
       // fall through
     }
   }
 
   if (
-    /^https?:\/\//i.test(trimmed) ||
-    (/[/?&]room=/i.test(trimmed) && !/\s/.test(trimmed))
+    !/\s/.test(trimmed) &&
+    (/^https?:\/\//i.test(trimmed) ||
+      trimmed.includes('/') ||
+      /[?&]room=/i.test(trimmed))
   ) {
     try {
       const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
@@ -59,25 +129,22 @@ export function extractRoomCodeFromInput(raw: string): string {
       if (fromQuery && fromQuery.trim()) {
         return fromQuery.trim();
       }
-      if (/^https?:\/\//i.test(trimmed)) {
-        const lastSeg = parsed.pathname.split('/').filter(Boolean).pop();
-        return lastSeg ? decodeURIComponent(lastSeg).trim() : '';
+      const fromPath = readInviteRoomFromPathname(parsed.pathname);
+      if (fromPath) {
+        return fromPath;
       }
+      const lastSeg = parsed.pathname.split('/').filter(Boolean).pop();
+      if (lastSeg) {
+        const fallbackPath = readInviteRoomFromPathname(`/${lastSeg}`);
+        if (fallbackPath) return fallbackPath;
+      }
+      return '';
     } catch {
       // fall through to plain room code
     }
   }
 
   return trimmed.replace(/^#+/, '').trim();
-}
-
-export function readInviteRoomFromSearch(search: string): string {
-  try {
-    const params = new URLSearchParams(search);
-    return params.get('room')?.trim() ?? '';
-  } catch {
-    return '';
-  }
 }
 
 function readStoredNickname(): string {
@@ -96,17 +163,21 @@ function writeStoredNickname(value: string): void {
   }
 }
 
-function updateBrowserRoomQuery(nextRoomId: string | null): void {
+export function updateBrowserRoomUrl(nextRoomId: string | null): void {
   try {
     const url = new URL(window.location.href);
+    const before = url.toString();
     if (nextRoomId) {
-      if (url.searchParams.get('room') === nextRoomId) return;
-      url.searchParams.set('room', nextRoomId);
+      url.pathname = `/${encodeURIComponent(nextRoomId)}`;
+      url.searchParams.delete('room');
     } else {
-      if (!url.searchParams.has('room')) return;
+      url.pathname = '/';
       url.searchParams.delete('room');
     }
-    window.history.replaceState({}, '', url.toString());
+    const after = url.toString();
+    if (after !== before) {
+      window.history.replaceState({}, '', after);
+    }
   } catch {
     // ignore URL errors in synthetic environments
   }
@@ -148,7 +219,7 @@ export function App(): React.ReactElement {
   });
 
   const [inviteRoomParam, setInviteRoomParam] = useState<string>(() =>
-    readInviteRoomFromSearch(window.location.search)
+    readInviteRoomFromLocation(window.location)
   );
   const [nicknameInput, setNicknameInput] = useState<string>(
     () => nickname || readStoredNickname()
@@ -162,7 +233,7 @@ export function App(): React.ReactElement {
   }, [accountName]);
 
   const [roomCodeInput, setRoomCodeInput] = useState<string>(() =>
-    readInviteRoomFromSearch(window.location.search)
+    readInviteRoomFromLocation(window.location)
   );
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -257,26 +328,26 @@ export function App(): React.ReactElement {
     }
   }, [nickname, nicknameInput]);
 
-  // Keep ?room=<roomId> synced when inside a room and clear ?room= on leave
+  // Keep /<roomId> synced when inside a room and reset to / on leave
   useEffect(() => {
     if (room && activeRoomId) {
       wasInRoomRef.current = true;
-      updateBrowserRoomQuery(activeRoomId);
+      updateBrowserRoomUrl(activeRoomId);
     } else if (wasInRoomRef.current) {
       wasInRoomRef.current = false;
       setInviteRoomParam('');
       setRoomCodeInput('');
       setEditingName(false);
       setCopiedToast(false);
-      updateBrowserRoomQuery(null);
+      updateBrowserRoomUrl(null);
     }
   }, [room, activeRoomId]);
 
-  // Sync invite query parameter on browser navigation while on landing screen
+  // Sync invite location parameter on browser navigation while on landing screen
   useEffect(() => {
     if (isInsideRoom) return;
     const handlePopState = () => {
-      const nextInvite = readInviteRoomFromSearch(window.location.search);
+      const nextInvite = readInviteRoomFromLocation(window.location);
       setInviteRoomParam(nextInvite);
       setRoomCodeInput(nextInvite);
     };
@@ -346,12 +417,12 @@ export function App(): React.ReactElement {
     setErrorMsg(null);
     setInviteRoomParam('');
     setRoomCodeInput('');
-    updateBrowserRoomQuery(null);
+    updateBrowserRoomUrl(null);
   };
 
   const handleCopyInviteLink = async () => {
     if (!activeRoomId) return;
-    const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(activeRoomId)}`;
+    const inviteUrl = buildInviteUrl(activeRoomId, window.location.origin);
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(inviteUrl);
@@ -379,7 +450,7 @@ export function App(): React.ReactElement {
     setEditingName(false);
     setCopiedToast(false);
     leaveRoom();
-    updateBrowserRoomQuery(null);
+    updateBrowserRoomUrl(null);
   };
 
   const handleSelectCommsTab = () => {
@@ -519,7 +590,7 @@ export function App(): React.ReactElement {
                       type="text"
                       value={roomCodeInput}
                       onChange={(e) => setRoomCodeInput(e.target.value)}
-                      placeholder={t('Mã phòng hoặc dán link mời (?room=...)')}
+                      placeholder={t('Mã phòng (vd: r-7k2) hoặc dán link mời')}
                       aria-label={t('Mã phòng hoặc link mời')}
                       className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25 sm:text-sm"
                     />

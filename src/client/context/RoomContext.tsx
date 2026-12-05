@@ -287,12 +287,18 @@ export function RoomProvider({
   const syncUrlRoomParam = useCallback((nextRoomId: string | null) => {
     try {
       const url = new URL(window.location.href);
+      const before = url.toString();
       if (nextRoomId) {
-        url.searchParams.set('room', nextRoomId);
+        url.pathname = `/${encodeURIComponent(nextRoomId)}`;
+        url.searchParams.delete('room');
       } else {
+        url.pathname = '/';
         url.searchParams.delete('room');
       }
-      window.history.replaceState({}, '', url.toString());
+      const after = url.toString();
+      if (after !== before) {
+        window.history.replaceState({}, '', after);
+      }
     } catch {
       // ignore URL replace errors in synthetic test environments
     }

@@ -61,13 +61,17 @@ export function verifyVercelDeployReadiness(rootDir: string): VercelReadinessSum
     );
   }
 
-  const hasSpaRewrite = Array.isArray(vercelConfig.rewrites) &&
+  const expectedRewriteSource =
+    '/((?!api/|demo-tracks/|assets/|icons/|sw\\.js$|manifest\\.webmanifest$|.*\\.wav$).*)';
+  const hasSpaRewrite =
+    Array.isArray(vercelConfig.rewrites) &&
     vercelConfig.rewrites.some(
-      (r) =>
-        r.source === '/((?!api/|demo-tracks/|assets/).*)' && r.destination === '/index.html'
+      (r) => r.source === expectedRewriteSource && r.destination === '/index.html'
     );
   if (!hasSpaRewrite) {
-    throw new Error('vercel.json is missing required SPA rewrite rule excluding /api/, /demo-tracks/, /assets/.');
+    throw new Error(
+      'vercel.json is missing required SPA rewrite rule excluding /api/, /demo-tracks/, /assets/, /icons/, /sw.js, /manifest.webmanifest, and /*.wav.'
+    );
   }
 
   const verifiedApiFiles: string[] = [];
@@ -344,7 +348,7 @@ export function createVercelStatelessServer(options: {
           return;
         }
 
-        if (pathname.startsWith('/api/')) {
+        if (pathname === '/api' || pathname.startsWith('/api/')) {
           res.statusCode = 404;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.end(JSON.stringify({ ok: false, error: 'Stateless Vercel endpoint not found.' }));
@@ -364,11 +368,24 @@ export function createVercelStatelessServer(options: {
           return;
         }
 
-        // vercel.json SPA rewrite: /((?!api/|demo-tracks/|assets/).*) -> /index.html
+        // vercel.json SPA rewrite: /((?!api/|demo-tracks/|assets/|icons/|sw\.js$|manifest\.webmanifest$|.*\.wav$).*) -> /index.html
+        const lowerPathname = pathname.toLowerCase();
         if (
-          !pathname.startsWith('/api/') &&
-          !pathname.startsWith('/demo-tracks/') &&
-          !pathname.startsWith('/assets/')
+          lowerPathname !== '/api' &&
+          !lowerPathname.startsWith('/api/') &&
+          lowerPathname !== '/socket.io' &&
+          !lowerPathname.startsWith('/socket.io/') &&
+          lowerPathname !== '/demo-tracks' &&
+          !lowerPathname.startsWith('/demo-tracks/') &&
+          lowerPathname !== '/uploads' &&
+          !lowerPathname.startsWith('/uploads/') &&
+          lowerPathname !== '/assets' &&
+          !lowerPathname.startsWith('/assets/') &&
+          lowerPathname !== '/icons' &&
+          !lowerPathname.startsWith('/icons/') &&
+          lowerPathname !== '/sw.js' &&
+          lowerPathname !== '/manifest.webmanifest' &&
+          !lowerPathname.endsWith('.wav')
         ) {
           const indexHtml = path.join(clientDistDir, 'index.html');
           if (fs.existsSync(indexHtml)) {

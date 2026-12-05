@@ -2,7 +2,13 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import { App, extractRoomCodeFromInput } from '../../../src/client/App';
+import {
+  App,
+  extractRoomCodeFromInput,
+  readInviteRoomFromLocation,
+  readInviteRoomFromPathname,
+  readInviteRoomFromSearch,
+} from '../../../src/client/App';
 import {
   RoomContext,
   type RoomContextValue,
@@ -136,8 +142,16 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
     vi.restoreAllMocks();
   });
 
-  describe('extractRoomCodeFromInput', () => {
-    it('extracts room code from plain code, #hash code, and full or relative ?room= invite URLs', () => {
+  describe('extractRoomCodeFromInput & location room parsers', () => {
+    it('extracts room code from short r-xxx, #hash, /r-xxx path links, bare hosts, and legacy ?room= URLs', () => {
+      expect(extractRoomCodeFromInput('r-7k2')).toBe('r-7k2');
+      expect(extractRoomCodeFromInput('  #r-7k2  ')).toBe('r-7k2');
+      expect(extractRoomCodeFromInput('/r-7k2')).toBe('r-7k2');
+      expect(extractRoomCodeFromInput('https://nghenhacchung.vercel.app/r-7k2')).toBe('r-7k2');
+      expect(extractRoomCodeFromInput('http://localhost:3000/r-7k2?transport=p2p-local')).toBe(
+        'r-7k2'
+      );
+      expect(extractRoomCodeFromInput('nghenhacchung.vercel.app/r-7k2')).toBe('r-7k2');
       expect(extractRoomCodeFromInput('phong-ab12cd')).toBe('phong-ab12cd');
       expect(extractRoomCodeFromInput('  #phong-ab12cd  ')).toBe('phong-ab12cd');
       expect(extractRoomCodeFromInput('http://localhost:3000/?room=phong-ab12cd')).toBe(
@@ -148,15 +162,66 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
           'https://listen.trycloudflare.com/?utm_source=share&room=studio-lounge-99'
         )
       ).toBe('studio-lounge-99');
-      expect(extractRoomCodeFromInput('/?room=phong-lan-07')).toBe('phong-lan-07');
+      expect(extractRoomCodeFromInput('/?room=r-7k2')).toBe('r-7k2');
       expect(extractRoomCodeFromInput('192.168.1.15:3000/?room=phong-noi-bo')).toBe(
         'phong-noi-bo'
       );
     });
+
+    it('reads single-segment room slugs from pathname while rejecting reserved routes and static files', () => {
+      expect(readInviteRoomFromPathname('/r-7k2')).toBe('r-7k2');
+      expect(readInviteRoomFromPathname('/phong-moi-88/')).toBe('phong-moi-88');
+      expect(readInviteRoomFromPathname('/')).toBe('');
+      expect(readInviteRoomFromPathname('/api')).toBe('');
+      expect(readInviteRoomFromPathname('/API')).toBe('');
+      expect(readInviteRoomFromPathname('/assets')).toBe('');
+      expect(readInviteRoomFromPathname('/demo-tracks')).toBe('');
+      expect(readInviteRoomFromPathname('/icons')).toBe('');
+      expect(readInviteRoomFromPathname('/uploads')).toBe('');
+      expect(readInviteRoomFromPathname('/socket.io')).toBe('');
+      expect(readInviteRoomFromPathname('/sw.js')).toBe('');
+      expect(readInviteRoomFromPathname('/manifest.webmanifest')).toBe('');
+      expect(readInviteRoomFromPathname('/index.html')).toBe('');
+      expect(readInviteRoomFromPathname('/favicon.ico')).toBe('');
+      expect(readInviteRoomFromPathname('/robots.txt')).toBe('');
+      expect(readInviteRoomFromPathname('/track.wav')).toBe('');
+      expect(readInviteRoomFromPathname('/r-7k2/extra')).toBe('');
+
+      expect(readInviteRoomFromSearch('?room=phong-moi-88')).toBe('phong-moi-88');
+      expect(
+        readInviteRoomFromLocation({ pathname: '/r-7k2', search: '?transport=p2p-local' })
+      ).toBe('r-7k2');
+      expect(
+        readInviteRoomFromLocation({ pathname: '/', search: '?room=phong-moi-88' })
+      ).toBe('phong-moi-88');
+    });
   });
 
   describe('Landing & Invite-Link Onboarding', () => {
-    it('reads ?room=<roomId> from window.location.search on mount and joins invited room with persisted nickname', async () => {
+    it('reads short /r-7k2 from window.location.pathname on mount and joins invited room', async () => {
+      window.history.replaceState({}, '', 'http://localhost:3000/r-7k2?transport=p2p-local');
+      const joinRoom = vi
+        .fn()
+        .mockResolvedValue({ ok: true, room: createSampleRoom('r-7k2') });
+      const ctx = buildContextValue({ nickname: 'Minh', joinRoom });
+
+      render(
+        <RoomContext.Provider value={ctx}>
+          <App />
+        </RoomContext.Provider>
+      );
+
+      expect(screen.getByTestId('invited-room-code')).toHaveTextContent('#r-7k2');
+      const submitBtn = screen.getByTestId('join-room-submit');
+      expect(submitBtn).toHaveTextContent('Vào phòng r-7k2 & Bật âm thanh');
+
+      fireEvent.click(submitBtn);
+      await waitFor(() => {
+        expect(joinRoom).toHaveBeenCalledWith('r-7k2', 'Minh');
+      });
+    });
+
+    it('preserves legacy ?room=<roomId> from window.location.search on mount and joins invited room with persisted nickname', async () => {
       window.history.replaceState({}, '', 'http://localhost:3000/?room=phong-moi-88');
       const joinRoom = vi
         .fn()
@@ -184,11 +249,11 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
       });
     });
 
-    it('extracts room query param automatically when a full invite URL is pasted into room-code-input', async () => {
+    it('extracts room code automatically when a short /r-xxx or legacy ?room= invite URL is pasted into room-code-input', async () => {
       const joinRoom = vi
         .fn()
-        .mockResolvedValue({ ok: true, room: createSampleRoom('phong-ab12cd') });
-      const createRoom = vi.fn().mockResolvedValue({ ok: true, roomId: 'new-room' });
+        .mockResolvedValue({ ok: true, room: createSampleRoom('r-7k2') });
+      const createRoom = vi.fn().mockResolvedValue({ ok: true, roomId: 'r-9x3' });
       const ctx = buildContextValue({ nickname: 'Minh', joinRoom, createRoom });
 
       render(
@@ -200,21 +265,22 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
       expect(screen.getByTestId('create-room-btn')).toHaveTextContent('Tạo phòng nghe nhạc mới');
 
       const codeInput = screen.getByTestId('room-code-input');
+      expect(codeInput).toHaveAttribute('placeholder', 'Mã phòng (vd: r-7k2) hoặc dán link mời');
       fireEvent.change(codeInput, {
-        target: { value: 'https://chill.example.com/?room=phong-ab12cd&invite=1' },
+        target: { value: 'https://nghenhacchung.vercel.app/r-7k2' },
       });
 
       fireEvent.click(screen.getByTestId('join-room-submit'));
 
       await waitFor(() => {
-        expect(joinRoom).toHaveBeenCalledWith('phong-ab12cd', 'Minh');
+        expect(joinRoom).toHaveBeenCalledWith('r-7k2', 'Minh');
       });
     });
 
     it('creates a new room immediately when clicking create-room-btn', async () => {
       const createRoom = vi
         .fn()
-        .mockResolvedValue({ ok: true, roomId: 'phong-moi-01', room: createSampleRoom('phong-moi-01') });
+        .mockResolvedValue({ ok: true, roomId: 'r-m4p', room: createSampleRoom('r-m4p') });
       const ctx = buildContextValue({ nickname: 'Hải', createRoom });
 
       render(
@@ -232,14 +298,19 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
   });
 
   describe('Active Room Header, Invite Link Clipboard & URL Sync', () => {
-    it('syncs ?room= in URL, copies ${origin}/?room=${roomId} on copy-invite-btn click, and clears ?room= on leave', async () => {
+    it('syncs /<roomId> in pathname (clearing ?room= while preserving other params), copies ${origin}/${roomId} on copy-invite-btn click, and resets pathname to / on leave', async () => {
+      window.history.replaceState(
+        {},
+        '',
+        'http://localhost:3000/?room=r-7k2&transport=p2p-local'
+      );
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', {
         value: { writeText },
         configurable: true,
       });
 
-      const sampleRoom = createSampleRoom('phong-vinyl-01');
+      const sampleRoom = createSampleRoom('r-7k2');
       const leaveRoom = vi.fn();
       const updateNickname = vi.fn();
       const ctx = buildContextValue({
@@ -256,19 +327,20 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
         </RoomContext.Provider>
       );
 
-      // URL synced to ?room=phong-vinyl-01
-      expect(window.location.search).toBe('?room=phong-vinyl-01');
+      // URL synced to /r-7k2 with redundant ?room= deleted and ?transport=p2p-local preserved
+      expect(window.location.pathname).toBe('/r-7k2');
+      expect(window.location.search).toBe('?transport=p2p-local');
 
       // Header badges & listener count
       expect(screen.getByText('Nghe Nhạc Chung')).toBeInTheDocument();
-      expect(screen.getByTestId('active-room-id')).toHaveTextContent('phong-vinyl-01');
+      expect(screen.getByTestId('active-room-id')).toHaveTextContent('r-7k2');
       expect(screen.getByTestId('online-count')).toHaveTextContent('2');
 
-      // Copy invite link writes exact URL & shows Vietnamese toast
+      // Copy invite link writes exact ultra-short URL & shows Vietnamese toast
       fireEvent.click(screen.getByTestId('copy-invite-btn'));
 
       await waitFor(() => {
-        expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/?room=phong-vinyl-01`);
+        expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/r-7k2`);
       });
       expect(screen.getByTestId('copy-invite-toast')).toHaveTextContent('Đã sao chép link mời!');
 
@@ -279,17 +351,18 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
       fireEvent.click(screen.getByTestId('save-nickname-btn'));
       expect(updateNickname).toHaveBeenCalledWith('Minh Vinyl');
 
-      // Leave room clears ?room= query param
+      // Leave room resets pathname to / while preserving non-room query params
       fireEvent.click(screen.getByTestId('leave-room-btn'));
       expect(leaveRoom).toHaveBeenCalledTimes(1);
-      expect(window.location.search).toBe('');
+      expect(window.location.pathname).toBe('/');
+      expect(window.location.search).toBe('?transport=p2p-local');
 
       rerender(
         <RoomContext.Provider value={{ ...ctx, room: null, roomId: null }}>
           <App />
         </RoomContext.Provider>
       );
-      expect(window.location.search).toBe('');
+      expect(window.location.pathname).toBe('/');
     });
 
     it('displays amber reconnection banner when reconnecting without unmounting workspace panels', () => {

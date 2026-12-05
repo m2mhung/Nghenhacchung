@@ -39,9 +39,20 @@ function formatMmSs(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+export const ROOM_CODE_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz';
+export const SHORT_ROOM_ID_REGEX = /^r-[2-9a-hj-km-np-z]{3}$/;
+
+export function generateShortRoomId(): string {
+  let code = '';
+  for (let i = 0; i < 3; i += 1) {
+    code += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
+  }
+  return `r-${code}`;
+}
+
 export function sanitizeRoomId(raw?: string): string {
   if (!raw || typeof raw !== 'string') {
-    return `phong-${crypto.randomBytes(3).toString('hex')}`;
+    return generateShortRoomId();
   }
   const slug = raw
     .trim()
@@ -49,7 +60,7 @@ export function sanitizeRoomId(raw?: string): string {
     .replace(/[^a-z0-9-_]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
-  return slug.length >= 2 ? slug : `phong-${crypto.randomBytes(3).toString('hex')}`;
+  return slug.length >= 2 ? slug : generateShortRoomId();
 }
 
 export function sanitizeNickname(raw?: string): string {
