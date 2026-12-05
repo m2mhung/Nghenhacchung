@@ -1,0 +1,66 @@
+{
+  "name": "NgheNhacChung",
+  "goal": "Ứng dụng phòng nghe nhạc chung trực tuyến: dán link nhạc (YouTube, SoundCloud, MP3/WAV, tải file hoặc chia sẻ âm thanh Tab) để hai đầu nghe đồng bộ theo thời gian thực, kèm text chat, thả cảm xúc và voice chat WebRTC.",
+  "milestones": [
+    {
+      "id": "M1",
+      "name": "M1: Nền tảng phòng nghe nhạc & đồng bộ link nhạc hai đầu",
+      "due": "2026-12-06"
+    },
+    {
+      "id": "M2",
+      "name": "M2: Text chat, thả cảm xúc & Voice chat WebRTC trực tiếp",
+      "due": "2026-12-07"
+    },
+    {
+      "id": "M3",
+      "name": "M3: Giao diện hoàn chỉnh & kiểm chứng thực tế đa trình duyệt",
+      "due": "2026-12-08"
+    }
+  ],
+  "autonomy": {
+    "autoApprove": true,
+    "closeWorkerOnDone": true,
+    "askUserFor": [
+      "chi tiền / dùng dịch vụ trả phí",
+      "liên lạc với khách hàng hoặc người bên ngoài"
+    ]
+  },
+  "quality": {
+    "scale": 5,
+    "criteria": [
+      {
+        "key": "correctness",
+        "label": "Đúng yêu cầu",
+        "min": 4
+      },
+      {
+        "key": "tests",
+        "label": "Kiểm thử",
+        "min": 3
+      },
+      {
+        "key": "quality",
+        "label": "Chất lượng code",
+        "min": 3
+      },
+      {
+        "key": "scope",
+        "label": "Đúng phạm vi",
+        "min": 3
+      },
+      {
+        "key": "docs",
+        "label": "Tài liệu",
+        "min": 2
+      }
+    ],
+    "requireTestEvidence": true,
+    "requireAcceptanceChecked": true,
+    "requireRestate": true,
+    "requireEvidence": true,
+    "maxAttempts": 3,
+    "testCommand": "npm test",
+    "testTimeoutSec": 180
+  }
+}

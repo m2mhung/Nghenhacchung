@@ -1,0 +1,20 @@
+node_modules/
+dist/
+uploads/
+public/demo-tracks/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+*.log
+.env
+.env.*
+!.env.example
+
+# AgentGrid runtime state (keep RULES.md, MOA.md, FEATURES.md, project.json, specs/ tracked)
+.agentgrid/wt/
+.agentgrid/host.lock
+.agentgrid/audit.log
+.agentgrid/tickets.json
+.agentgrid/TICKETS.md
+.agentgrid/evidence/
