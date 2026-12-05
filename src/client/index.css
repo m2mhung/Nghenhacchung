@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes float-up-reaction {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.75);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-180px) scale(1.25);
+  }
+}
+
+.animate-spin-vinyl {
+  animation: spin-slow 12s linear infinite;
+}
+
+.animate-float-reaction {
+  animation: float-up-reaction 2.4s ease-out forwards;
+}

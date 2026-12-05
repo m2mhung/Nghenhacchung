@@ -1,0 +1,432 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { io, type Socket } from 'socket.io-client';
+import type {
+  ChatMessage,
+  ClientToServerEvents,
+  CreateRoomResponse,
+  Participant,
+  PlaybackState,
+  RoomJoinAck,
+  RoomSnapshot,
+  ServerToClientEvents,
+  TrackItem,
+} from '../../shared/types.js';
+
+export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+export interface RoomContextValue {
+  socket: TypedClientSocket | null;
+  connected: boolean;
+  reconnecting: boolean;
+  roomId: string | null;
+  userId: string;
+  nickname: string;
+  room: RoomSnapshot | null;
+  clockOffsetMs: number;
+  rttMs: number;
+  audioDuckingFactor: number;
+  setAudioDuckingFactor: (factor: number) => void;
+  joinRoom: (
+    targetRoomId: string,
+    displayNickname: string
+  ) => Promise<{ ok: boolean; room?: RoomSnapshot; error?: string }>;
+  createRoom: (
+    displayNickname: string,
+    roomName?: string
+  ) => Promise<{ ok: boolean; roomId?: string; room?: RoomSnapshot; error?: string }>;
+  leaveRoom: () => void;
+  updateNickname: (name: string) => void;
+}
+
+export const RoomContext = createContext<RoomContextValue | null>(null);
+
+const USER_ID_STORAGE_KEY = 'nnc_user_id';
+const NICKNAME_STORAGE_KEY = 'nnc_nickname';
+const MAX_CLOCK_SAMPLES = 5;
+const SYNC_PING_INTERVAL_MS = 5000;
+
+function getOrCreateStoredUserId(): string {
+  try {
+    const existing = window.localStorage.getItem(USER_ID_STORAGE_KEY);
+    if (existing && existing.trim()) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'undefined'
+        ? `u-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+        : crypto.randomUUID();
+    window.localStorage.setItem(USER_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return `u-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  }
+}
+
+function getStoredNickname(): string {
+  try {
+    return window.localStorage.getItem(NICKNAME_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function persistNickname(name: string): void {
+  try {
+    window.localStorage.setItem(NICKNAME_STORAGE_KEY, name);
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
+
+function medianOf(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export interface RoomProviderProps {
+  children: React.ReactNode;
+  serverUrl?: string;
+  socketFactory?: () => TypedClientSocket;
+}
+
+export function RoomProvider({
+  children,
+  serverUrl,
+  socketFactory,
+}: RoomProviderProps): React.ReactElement {
+  const [socket, setSocket] = useState<TypedClientSocket | null>(null);
+  const [connected, setConnected] = useState<boolean>(false);
+  const [reconnecting, setReconnecting] = useState<boolean>(false);
+  const [userId] = useState<string>(() => getOrCreateStoredUserId());
+  const [nickname, setNickname] = useState<string>(() => getStoredNickname());
+  const [roomId, setRoomId] = useState<string | null>(null);
+  const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
+  const [rttMs, setRttMs] = useState<number>(0);
+  const [audioDuckingFactorState, setAudioDuckingFactorState] = useState<number>(1);
+
+  const activeJoinRef = useRef<{ roomId: string; nickname: string } | null>(null);
+  const clockSamplesRef = useRef<Array<{ offsetMs: number; rttMs: number }>>([]);
+
+  const setAudioDuckingFactor = useCallback((factor: number) => {
+    const clamped = Number.isFinite(factor) ? Math.max(0, Math.min(1, factor)) : 1;
+    setAudioDuckingFactorState(clamped);
+  }, []);
+
+  const sendClockPing = useCallback((sock: TypedClientSocket) => {
+    if (!sock.connected) return;
+    const clientSendMs = Date.now();
+    sock.emit('sync:ping', { clientSendMs }, (pong) => {
+      const clientRecvMs = Date.now();
+      const sampleRtt = Math.max(0, clientRecvMs - pong.clientSendMs);
+      const sampleOffset = pong.serverNowMs - (pong.clientSendMs + sampleRtt / 2);
+
+      const nextSamples = [
+        ...clockSamplesRef.current.slice(-(MAX_CLOCK_SAMPLES - 1)),
+        { offsetMs: sampleOffset, rttMs: sampleRtt },
+      ];
+      clockSamplesRef.current = nextSamples;
+
+      setRttMs(Math.round(medianOf(nextSamples.map((s) => s.rttMs))));
+      setClockOffsetMs(Math.round(medianOf(nextSamples.map((s) => s.offsetMs))));
+    });
+  }, []);
+
+  useEffect(() => {
+    const sock: TypedClientSocket = socketFactory
+      ? socketFactory()
+      : io(serverUrl ?? window.location.origin, {
+          transports: ['websocket', 'polling'],
+          reconnection: true,
+          reconnectionDelay: 500,
+          reconnectionDelayMax: 3000,
+        });
+
+    setSocket(sock);
+
+    const handleConnect = () => {
+      setConnected(true);
+      setReconnecting(false);
+
+      // Initial burst of clock sync samples
+      sendClockPing(sock);
+      setTimeout(() => sendClockPing(sock), 250);
+      setTimeout(() => sendClockPing(sock), 750);
+
+      // Seamlessly rejoin active room after temporary disconnect
+      const active = activeJoinRef.current;
+      if (active) {
+        sock.emit(
+          'room:join',
+          {
+            roomId: active.roomId,
+            userId,
+            nickname: active.nickname,
+          },
+          (ack: RoomJoinAck) => {
+            if (ack.ok && ack.room) {
+              setRoom(ack.room);
+              setRoomId(ack.room.roomId);
+            }
+          }
+        );
+      }
+    };
+
+    const handleDisconnect = () => {
+      setConnected(false);
+      if (activeJoinRef.current) {
+        setReconnecting(true);
+      }
+    };
+
+    const handleRoomState = (snapshot: RoomSnapshot) => {
+      setRoom(snapshot);
+      setRoomId(snapshot.roomId);
+    };
+
+    const handleParticipants = (participants: Participant[]) => {
+      setRoom((prev) => (prev ? { ...prev, participants } : prev));
+    };
+
+    const handleQueueUpdated = (queue: TrackItem[]) => {
+      setRoom((prev) => (prev ? { ...prev, queue } : prev));
+    };
+
+    const handlePlaybackUpdated = (playback: PlaybackState) => {
+      setRoom((prev) => (prev ? { ...prev, playback } : prev));
+    };
+
+    const handleChatMessage = (msg: ChatMessage) => {
+      setRoom((prev) => {
+        if (!prev) return prev;
+        if (prev.messages.some((m) => m.id === msg.id)) return prev;
+        const nextMessages = [...prev.messages, msg].slice(-100);
+        return { ...prev, messages: nextMessages };
+      });
+    };
+
+    const handleTabStarted = ({ streamerSocketId }: { streamerSocketId: string }) => {
+      setRoom((prev) =>
+        prev ? { ...prev, activeTabStreamerSocketId: streamerSocketId } : prev
+      );
+    };
+
+    const handleTabStopped = () => {
+      setRoom((prev) => (prev ? { ...prev, activeTabStreamerSocketId: null } : prev));
+    };
+
+    sock.on('connect', handleConnect);
+    sock.on('disconnect', handleDisconnect);
+    sock.on('room:state', handleRoomState);
+    sock.on('room:participants', handleParticipants);
+    sock.on('queue:updated', handleQueueUpdated);
+    sock.on('playback:updated', handlePlaybackUpdated);
+    sock.on('chat:message', handleChatMessage);
+    sock.on('tab-audio:started', handleTabStarted);
+    sock.on('tab-audio:stopped', handleTabStopped);
+
+    if (sock.connected) {
+      handleConnect();
+    }
+
+    const pingInterval = window.setInterval(() => {
+      sendClockPing(sock);
+    }, SYNC_PING_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(pingInterval);
+      sock.off('connect', handleConnect);
+      sock.off('disconnect', handleDisconnect);
+      sock.off('room:state', handleRoomState);
+      sock.off('room:participants', handleParticipants);
+      sock.off('queue:updated', handleQueueUpdated);
+      sock.off('playback:updated', handlePlaybackUpdated);
+      sock.off('chat:message', handleChatMessage);
+      sock.off('tab-audio:started', handleTabStarted);
+      sock.off('tab-audio:stopped', handleTabStopped);
+      sock.disconnect();
+    };
+  }, [serverUrl, socketFactory, sendClockPing, userId]);
+
+  const syncUrlRoomParam = useCallback((nextRoomId: string | null) => {
+    try {
+      const url = new URL(window.location.href);
+      if (nextRoomId) {
+        url.searchParams.set('room', nextRoomId);
+      } else {
+        url.searchParams.delete('room');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore URL replace errors in synthetic test environments
+    }
+  }, []);
+
+  const joinRoom = useCallback(
+    async (
+      targetRoomId: string,
+      displayNickname: string
+    ): Promise<{ ok: boolean; room?: RoomSnapshot; error?: string }> => {
+      if (!socket) {
+        return { ok: false, error: 'Đang kết nối máy chủ, vui lòng thử lại sau giây lát.' };
+      }
+
+      const cleanRoom = targetRoomId.trim();
+      const cleanName = displayNickname.trim() || 'Bạn nghe nhạc';
+      if (!cleanRoom) {
+        return { ok: false, error: 'Vui lòng nhập mã phòng nghe nhạc.' };
+      }
+
+      setNickname(cleanName);
+      persistNickname(cleanName);
+
+      if (!socket.connected) {
+        socket.connect();
+      }
+
+      return new Promise((resolve) => {
+        const timeout = window.setTimeout(() => {
+          resolve({ ok: false, error: 'Quá thời gian kết nối vào phòng.' });
+        }, 6000);
+
+        socket.emit(
+          'room:join',
+          {
+            roomId: cleanRoom,
+            userId,
+            nickname: cleanName,
+          },
+          (ack: RoomJoinAck) => {
+            window.clearTimeout(timeout);
+            if (ack.ok && ack.room) {
+              activeJoinRef.current = { roomId: ack.room.roomId, nickname: cleanName };
+              setRoom(ack.room);
+              setRoomId(ack.room.roomId);
+              syncUrlRoomParam(ack.room.roomId);
+              sendClockPing(socket);
+              resolve({ ok: true, room: ack.room });
+            } else {
+              resolve({ ok: false, error: ack.error ?? 'Không thể vào phòng nghe nhạc.' });
+            }
+          }
+        );
+      });
+    },
+    [socket, userId, syncUrlRoomParam, sendClockPing]
+  );
+
+  const createRoom = useCallback(
+    async (
+      displayNickname: string,
+      roomName?: string
+    ): Promise<{ ok: boolean; roomId?: string; room?: RoomSnapshot; error?: string }> => {
+      const cleanName = displayNickname.trim() || 'Bạn nghe nhạc';
+      setNickname(cleanName);
+      persistNickname(cleanName);
+
+      try {
+        const res = await fetch('/api/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nickname: cleanName, name: roomName }),
+        });
+        const data = (await res.json()) as CreateRoomResponse & { error?: string };
+        if (!res.ok || !data.ok || !data.roomId) {
+          return { ok: false, error: data.error ?? 'Không thể khởi tạo phòng mới.' };
+        }
+        const joined = await joinRoom(data.roomId, cleanName);
+        if (!joined.ok) {
+          return { ok: false, error: joined.error };
+        }
+        return { ok: true, roomId: joined.room?.roomId ?? data.roomId, room: joined.room };
+      } catch {
+        return { ok: false, error: 'Lỗi kết nối khi tạo phòng nghe nhạc.' };
+      }
+    },
+    [joinRoom]
+  );
+
+  const leaveRoom = useCallback(() => {
+    activeJoinRef.current = null;
+    setAudioDuckingFactorState(1);
+    if (socket && socket.connected) {
+      socket.emit('room:leave');
+    }
+    setRoom(null);
+    setRoomId(null);
+    syncUrlRoomParam(null);
+  }, [socket, syncUrlRoomParam]);
+
+  const updateNickname = useCallback(
+    (name: string) => {
+      const clean = name.trim().slice(0, 32);
+      if (!clean) return;
+      setNickname(clean);
+      persistNickname(clean);
+      if (activeJoinRef.current) {
+        activeJoinRef.current = { ...activeJoinRef.current, nickname: clean };
+      }
+      if (socket && socket.connected) {
+        socket.emit('room:nickname', { nickname: clean });
+      }
+    },
+    [socket]
+  );
+
+  const contextValue = useMemo<RoomContextValue>(
+    () => ({
+      socket,
+      connected,
+      reconnecting,
+      roomId,
+      userId,
+      nickname,
+      room,
+      clockOffsetMs,
+      rttMs,
+      audioDuckingFactor: audioDuckingFactorState,
+      setAudioDuckingFactor,
+      joinRoom,
+      createRoom,
+      leaveRoom,
+      updateNickname,
+    }),
+    [
+      socket,
+      connected,
+      reconnecting,
+      roomId,
+      userId,
+      nickname,
+      room,
+      clockOffsetMs,
+      rttMs,
+      audioDuckingFactorState,
+      setAudioDuckingFactor,
+      joinRoom,
+      createRoom,
+      leaveRoom,
+      updateNickname,
+    ]
+  );
+
+  return <RoomContext.Provider value={contextValue}>{children}</RoomContext.Provider>;
+}
+
+export function useRoom(): RoomContextValue {
+  const ctx = useContext(RoomContext);
+  if (!ctx) {
+    throw new Error('useRoom() must be used within a <RoomProvider> or <RoomContext.Provider>.');
+  }
+  return ctx;
+}
