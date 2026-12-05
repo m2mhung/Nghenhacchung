@@ -14,6 +14,7 @@ import {
   getAdapterKindForSource,
   type PlayerAdapter,
 } from './adapters/index.js';
+import { useSleepTimer } from '../sleep-timer/index.js';
 import {
   clamp01,
   computeEffectiveVolume,
@@ -61,6 +62,7 @@ export interface UseSyncedPlaybackOptions {
   playback: PlaybackState | null;
   clockOffsetMs: number;
   audioDuckingFactor: number;
+  sleepFadeFactor?: number;
   socket: TypedClientSocket | null;
   stageContainerRef: React.RefObject<HTMLElement | null>;
   adapterFactory?: AdapterFactory;
@@ -86,10 +88,15 @@ export function useSyncedPlayback({
   playback,
   clockOffsetMs,
   audioDuckingFactor,
+  sleepFadeFactor: sleepFadeFactorOverride,
   socket,
   stageContainerRef,
   adapterFactory = defaultAdapterFactory,
 }: UseSyncedPlaybackOptions): UseSyncedPlaybackResult {
+  const sleepTimer = useSleepTimer();
+  const sleepTimerRef = useRef(sleepTimer);
+  sleepTimerRef.current = sleepTimer;
+
   const [localPositionSec, setLocalPositionSec] = useState<number>(0);
   const [durationSec, setDurationSec] = useState<number>(0);
   const [userVolume, setUserVolumeState] = useState<number>(() => readStoredVolume());
@@ -99,10 +106,15 @@ export function useSyncedPlayback({
   const [resyncFlash, setResyncFlash] = useState<boolean>(false);
   const [adapterError, setAdapterError] = useState<string | null>(null);
 
-  const effectiveVolume = useMemo(
-    () => computeEffectiveVolume(userVolume, audioDuckingFactor, isMuted),
-    [userVolume, audioDuckingFactor, isMuted]
+  const activeSleepFadeFactor = clamp01(
+    sleepFadeFactorOverride ?? sleepTimer.sleepFadeFactor,
+    1
   );
+
+  const effectiveVolume = useMemo(() => {
+    const baseVolume = computeEffectiveVolume(userVolume, audioDuckingFactor, isMuted);
+    return Math.round(baseVolume * activeSleepFadeFactor * 10000) / 10000;
+  }, [userVolume, audioDuckingFactor, isMuted, activeSleepFadeFactor]);
 
   const playbackRef = useRef<PlaybackState | null>(playback);
   playbackRef.current = playback;
@@ -185,10 +197,53 @@ export function useSyncedPlayback({
   const updatedAtServerMs = playback?.updatedAtServerMs ?? 0;
   const playbackRate = playback?.playbackRate ?? 1;
 
+  // Bind or trigger End-of-Track Sleep Timer cleanly without touching room playback
+  useEffect(() => {
+    if (sleepTimer.mode !== 'end-of-track') {
+      return;
+    }
+    if (sleepTimer.endOfTrackId === null) {
+      if (currentTrackId !== null) {
+        sleepTimer.bindEndOfTrackId(currentTrackId);
+      }
+      return;
+    }
+    if (currentTrackId !== sleepTimer.endOfTrackId) {
+      loadOpSeqRef.current += 1;
+      destroyCurrentAdapter();
+      sleepTimer.triggerSleepShutdown();
+    }
+  }, [
+    currentTrackId,
+    destroyCurrentAdapter,
+    sleepTimer.bindEndOfTrackId,
+    sleepTimer.endOfTrackId,
+    sleepTimer.mode,
+    sleepTimer.triggerSleepShutdown,
+  ]);
+
   // Reconcile adapter with authoritative server playback state transitions
   useEffect(() => {
     const activePlayback = playbackRef.current;
     const track = activePlayback?.currentTrack ?? null;
+    const sleepState = sleepTimerRef.current;
+
+    if (sleepState.isSleeping) {
+      loadOpSeqRef.current += 1;
+      destroyCurrentAdapter();
+      return;
+    }
+
+    if (
+      sleepState.mode === 'end-of-track' &&
+      sleepState.endOfTrackId !== null &&
+      (track?.id ?? null) !== sleepState.endOfTrackId
+    ) {
+      loadOpSeqRef.current += 1;
+      destroyCurrentAdapter();
+      sleepState.triggerSleepShutdown();
+      return;
+    }
 
     if (!track || !activePlayback) {
       loadOpSeqRef.current += 1;
@@ -235,6 +290,15 @@ export function useSyncedPlayback({
           onEnded: () => {
             const latestTrack = playbackRef.current?.currentTrack;
             if (!latestTrack) return;
+            const latestSleep = sleepTimerRef.current;
+            if (latestSleep.mode === 'end-of-track') {
+              if (!latestSleep.endOfTrackId || latestSleep.endOfTrackId === latestTrack.id) {
+                loadOpSeqRef.current += 1;
+                destroyCurrentAdapter();
+                latestSleep.triggerSleepShutdown();
+                return;
+              }
+            }
             if (endedEmittedTrackIdRef.current === latestTrack.id) return;
             endedEmittedTrackIdRef.current = latestTrack.id;
             socketRef.current?.emit('playback:ended', { trackId: latestTrack.id });

@@ -4,6 +4,7 @@ import './index.css';
 import { RoomProvider } from './context/RoomContext.js';
 import { App } from './App.js';
 import { registerServiceWorker } from './features/pwa/index.js';
+import { SleepTimerProvider } from './features/sleep-timer/index.js';
 import { initThemeStore } from './features/theme/themeStore.js';
 
 void registerServiceWorker();
@@ -16,8 +17,10 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <React.StrictMode>
-    <RoomProvider>
-      <App />
-    </RoomProvider>
+    <SleepTimerProvider>
+      <RoomProvider>
+        <App />
+      </RoomProvider>
+    </SleepTimerProvider>
   </React.StrictMode>
 );
