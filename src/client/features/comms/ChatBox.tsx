@@ -33,6 +33,7 @@ export function ChatBox({
 }: ChatBoxProps): React.ReactElement {
   const [draft, setDraft] = useState<string>('');
   const listRef = useRef<HTMLDivElement | null>(null);
+  const needsScrollOnRevealRef = useRef<boolean>(true);
 
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
 
@@ -40,7 +41,38 @@ export function ChatBox({
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    if (el.clientHeight === 0) {
+      needsScrollOnRevealRef.current = true;
+    } else {
+      needsScrollOnRevealRef.current = false;
+    }
   }, [messages.length, lastMessageId]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    let wasHidden = el.clientHeight === 0;
+
+    const observer = new ResizeObserver(() => {
+      const node = listRef.current;
+      if (!node) return;
+      if (node.clientHeight === 0) {
+        wasHidden = true;
+        return;
+      }
+      if (wasHidden || needsScrollOnRevealRef.current) {
+        wasHidden = false;
+        needsScrollOnRevealRef.current = false;
+        node.scrollTop = node.scrollHeight;
+      }
+    });
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
 
   const submitCurrentDraft = () => {
     const trimmed = draft.trim();

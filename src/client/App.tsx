@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRoom } from './context/RoomContext';
+import type { ChatMessage } from '../shared/types';
 import { PlayerWorkspace } from './features/player/PlayerWorkspace';
 import {
   getParticipantRoleLabelVi,
@@ -146,9 +147,85 @@ export function App(): React.ReactElement {
   const [editingName, setEditingName] = useState<boolean>(false);
   const [editNameValue, setEditNameValue] = useState<string>('');
   const [mobileTab, setMobileTab] = useState<'player' | 'comms'>('player');
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
   const wasInRoomRef = useRef<boolean>(isInsideRoom);
   const toastTimerRef = useRef<number | null>(null);
+  const trackedRoomIdRef = useRef<string | null>(null);
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const mobileTabRef = useRef<'player' | 'comms'>(mobileTab);
+  mobileTabRef.current = mobileTab;
+
+  // Track unseen peer 'user' chat messages across both Socket.IO and Vercel WebRTC P2P modes
+  useEffect(() => {
+    if (!room || !activeRoomId) {
+      trackedRoomIdRef.current = null;
+      seenMessageIdsRef.current.clear();
+      setUnreadChatCount((prev) => (prev === 0 ? prev : 0));
+      return;
+    }
+
+    // Entering a room or switching rooms: seed seenMessageIds with existing history and reset count
+    if (trackedRoomIdRef.current !== activeRoomId) {
+      trackedRoomIdRef.current = activeRoomId;
+      seenMessageIdsRef.current = new Set(room.messages.map((msg) => msg.id));
+      setUnreadChatCount((prev) => (prev === 0 ? prev : 0));
+      return;
+    }
+
+    // Viewing Comms tab: mark all current messages as seen and keep unread count at 0
+    if (mobileTab === 'comms') {
+      for (const msg of room.messages) {
+        seenMessageIdsRef.current.add(msg.id);
+      }
+      setUnreadChatCount((prev) => (prev === 0 ? prev : 0));
+      return;
+    }
+
+    // Viewing another tab (e.g. 'player'): increment only for newly arrived peer 'user' messages
+    let newlyUnread = 0;
+    for (const msg of room.messages) {
+      if (seenMessageIdsRef.current.has(msg.id)) continue;
+      seenMessageIdsRef.current.add(msg.id);
+      if (
+        msg.kind === 'user' &&
+        msg.senderId !== userId &&
+        (!socket?.id || msg.senderId !== socket.id)
+      ) {
+        newlyUnread += 1;
+      }
+    }
+
+    if (newlyUnread > 0) {
+      setUnreadChatCount((prev) => prev + newlyUnread);
+    }
+  }, [room, activeRoomId, mobileTab, userId, socket?.id]);
+
+  // Also subscribe to live 'chat:message' socket events (deduplicated via seenMessageIdsRef)
+  useEffect(() => {
+    if (!socket || !room || !activeRoomId) return;
+
+    const handleLiveChatMessage = (msg: ChatMessage) => {
+      if (!msg?.id || trackedRoomIdRef.current !== activeRoomId) return;
+      if (msg.roomId && msg.roomId !== activeRoomId) return;
+      if (seenMessageIdsRef.current.has(msg.id)) return;
+      seenMessageIdsRef.current.add(msg.id);
+
+      if (
+        mobileTabRef.current !== 'comms' &&
+        msg.kind === 'user' &&
+        msg.senderId !== userId &&
+        (!socket.id || msg.senderId !== socket.id)
+      ) {
+        setUnreadChatCount((prev) => prev + 1);
+      }
+    };
+
+    socket.on('chat:message', handleLiveChatMessage);
+    return () => {
+      socket.off('chat:message', handleLiveChatMessage);
+    };
+  }, [socket, room, activeRoomId, userId]);
 
   useEffect(() => {
     if (!nicknameInput && nickname) {
@@ -269,12 +346,27 @@ export function App(): React.ReactElement {
   };
 
   const handleLeaveRoom = () => {
+    trackedRoomIdRef.current = null;
+    seenMessageIdsRef.current.clear();
+    setUnreadChatCount(0);
+    setMobileTab('player');
     setInviteRoomParam('');
     setRoomCodeInput('');
     setEditingName(false);
     setCopiedToast(false);
     leaveRoom();
     updateBrowserRoomQuery(null);
+  };
+
+  const handleSelectCommsTab = () => {
+    if (room) {
+      for (const msg of room.messages) {
+        seenMessageIdsRef.current.add(msg.id);
+      }
+    }
+    mobileTabRef.current = 'comms';
+    setUnreadChatCount(0);
+    setMobileTab('comms');
   };
 
   const handleSaveNickname = (e: React.FormEvent) => {
@@ -663,7 +755,7 @@ export function App(): React.ReactElement {
             role="tab"
             aria-selected={mobileTab === 'comms'}
             data-testid="mobile-tab-comms"
-            onClick={() => setMobileTab('comms')}
+            onClick={handleSelectCommsTab}
             className={`flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
               mobileTab === 'comms'
                 ? 'border-b-2 border-indigo-400 bg-indigo-500/10 text-white'
@@ -671,9 +763,14 @@ export function App(): React.ReactElement {
             }`}
           >
             <span>💬 Trò chuyện &amp; Voice</span>
-            {room.messages.length > 0 && (
-              <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                {room.messages.length}
+            {unreadChatCount > 0 && (
+              <span
+                data-testid="mobile-comms-unread-badge"
+                data-unread-count={unreadChatCount}
+                aria-label={`${unreadChatCount} tin nhắn chưa đọc`}
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-bold leading-none text-white shadow-md shadow-rose-500/40 ring-2 ring-slate-950"
+              >
+                {unreadChatCount > 99 ? '99+' : String(unreadChatCount)}
               </span>
             )}
           </button>

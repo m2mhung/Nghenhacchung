@@ -17,6 +17,7 @@ const EXPECTED_SCREENSHOTS = [
   '04-android-guest-synced.png',
   '05-p2p-serverless-file-share.png',
   '06-m5-roles-library-pwa.png',
+  '07-mobile-unread-chat-badge.png',
 ];
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -269,7 +270,7 @@ async function main() {
       `    Zero-Unmount Tabs : Audio never paused=${s1.mobileTabSwitchPreserved.audioNeverPaused} (${s1.mobileTabSwitchPreserved.timeBeforeSwitchSec}s -> ${s1.mobileTabSwitchPreserved.timeAfterRoundtripSec}s), Voice peers=${s1.mobileTabSwitchPreserved.voicePeersMaintained}`
     );
     console.log(
-      `    Voice & Chat      : Host peers=${s1.voiceWebRtc.hostConnectedPeers}, Mobile peers=${s1.voiceWebRtc.mobileConnectedPeers} (${s1.voiceWebRtc.connectElapsedMs}ms), Mute synced=${s1.voiceWebRtc.minhMutedOnMobile}, Reaction=${s1.chatVerified.reactionEmoji}`
+      `    Voice & Chat      : Host peers=${s1.voiceWebRtc.hostConnectedPeers}, Mobile peers=${s1.voiceWebRtc.mobileConnectedPeers} (${s1.voiceWebRtc.connectElapsedMs}ms), Mute synced=${s1.voiceWebRtc.minhMutedOnMobile}, Unread badge="${s1.chatVerified.unreadBadgeShownCount}"->0, Reaction=${s1.chatVerified.reactionEmoji}`
     );
     console.log('');
     console.log(`  [Scenario 2 — Serverless P2P Mode (?transport=p2p-local) @ :${serverlessPort}]`);
@@ -277,7 +278,7 @@ async function main() {
       `    Stateless Server  : mode=${s2.healthMode}, transport=${s2.healthTransport}, /socket.io requests=0`
     );
     console.log(
-      `    P2P Demo WAV Sync : Play drift=${s2.demoWavSync.driftSec}s (<1s) | Seek->7s drift=${s2.seekSync.driftSec}s | P2P Voice peers=${s2.p2pVoiceConnectedPeers.host}/${s2.p2pVoiceConnectedPeers.guest}`
+      `    P2P Demo WAV Sync : Play drift=${s2.demoWavSync.driftSec}s (<1s) | Seek->7s drift=${s2.seekSync.driftSec}s | P2P Voice peers=${s2.p2pVoiceConnectedPeers.host}/${s2.p2pVoiceConnectedPeers.guest} | P2P Unread badge="${s2.p2pMobileUnreadBadge.badgeShownCount}"->0 (audioNeverPaused=${s2.p2pMobileUnreadBadge.audioNeverPaused})`
     );
     console.log(
       `    64KB File Share   : ${s2.uploadedWavFileShare.fileName} (${Math.round(s2.uploadedWavFileShare.fileBytes / 1024)}KB, ${s2.uploadedWavFileShare.expectedChunks64KB} chunks) -> Guest RTCDataChannel rx=${Math.round(s2.uploadedWavFileShare.guestDataChannelBytesReceived / 1024)}KB (${s2.uploadedWavFileShare.guestDataChannelMessagesReceived} msgs), isolated blob:=${s2.uploadedWavFileShare.isolatedBlobUrls}, play drift=${s2.uploadedWavFileShare.driftSec}s`

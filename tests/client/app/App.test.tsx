@@ -1,14 +1,14 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { App, extractRoomCodeFromInput } from '../../../src/client/App';
 import {
   RoomContext,
   type RoomContextValue,
   type TypedClientSocket,
 } from '../../../src/client/context/RoomContext';
-import type { RoomSnapshot } from '../../../src/shared/types';
+import type { ChatMessage, RoomSnapshot } from '../../../src/shared/types';
 
 function createMockSocket(): TypedClientSocket {
   const emitter = {
@@ -423,6 +423,306 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
         window.dispatchEvent(bipEvent);
         expect(screen.getByTestId('pwa-install-btn')).toHaveTextContent('Cài App');
       });
+    });
+  });
+
+  describe('Mobile Unread Chat Message Counter Badge & Tab-Reveal Auto-Scroll (T-12)', () => {
+    it('hides badge initially at 0 (seeding pre-existing & system join notices), increments 1 -> 2 -> 99+ only on peer user messages while on non-comms tab, ignores self/system messages, and resets to 0 on opening mobile-tab-comms without unmounting', () => {
+      const initialRoom = createSampleRoom('phong-unread-01');
+      initialRoom.messages = [
+        {
+          id: 'seed-sys-1',
+          roomId: 'phong-unread-01',
+          senderId: 'system',
+          senderName: 'Hệ thống',
+          text: 'Minh đã tham gia phòng nghe nhạc.',
+          createdAt: 1700000001000,
+          kind: 'system',
+        },
+        ...initialRoom.messages,
+      ];
+
+      const ctx = buildContextValue({
+        roomId: initialRoom.roomId,
+        room: initialRoom,
+        userId: 'u-minh',
+        nickname: 'Minh',
+      });
+
+      const { rerender } = render(
+        <RoomContext.Provider value={ctx}>
+          <App />
+        </RoomContext.Provider>
+      );
+
+      const playerPane = screen.getByTestId('player-workspace-pane');
+      const commsPane = screen.getByTestId('comms-panel-pane');
+      const playerRootBefore = playerPane.firstElementChild;
+      const commsRootBefore = commsPane.firstElementChild;
+
+      // 1. Pre-existing history and system join notice are seeded -> badge is hidden (null)
+      expect(screen.getByTestId('mobile-tab-player')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+
+      // 2. Incoming system notice & self messages (matching userId or socket.id) MUST NOT increment badge
+      const ignoredMessages: ChatMessage[] = [
+        ...initialRoom.messages,
+        {
+          id: 'sys-join-2',
+          roomId: 'phong-unread-01',
+          senderId: 'system',
+          senderName: 'Hệ thống',
+          text: 'Hải đã tham gia phòng nghe nhạc.',
+          createdAt: 1700000003000,
+          kind: 'system',
+        },
+        {
+          id: 'self-by-userid',
+          roomId: 'phong-unread-01',
+          senderId: 'u-minh',
+          senderName: 'Minh',
+          text: 'Mình vừa bật bài mới nhé!',
+          createdAt: 1700000003100,
+          kind: 'user',
+        },
+        {
+          id: 'self-by-socketid',
+          roomId: 'phong-unread-01',
+          senderId: 'sock-host-1',
+          senderName: 'Minh',
+          text: 'Nghe rõ không mọi người?',
+          createdAt: 1700000003200,
+          kind: 'user',
+        },
+      ];
+
+      rerender(
+        <RoomContext.Provider
+          value={{
+            ...ctx,
+            room: { ...initialRoom, messages: ignoredMessages },
+          }}
+        >
+          <App />
+        </RoomContext.Provider>
+      );
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+
+      // 3. First peer user message while on mobile-tab-player -> badge shows "1"
+      const withOnePeerMsg: ChatMessage[] = [
+        ...ignoredMessages,
+        {
+          id: 'peer-msg-1',
+          roomId: 'phong-unread-01',
+          senderId: 'u-lan',
+          senderName: 'Lan',
+          text: 'Bài acoustic này chill quá Minh ơi!',
+          createdAt: 1700000004000,
+          kind: 'user',
+        },
+      ];
+
+      rerender(
+        <RoomContext.Provider
+          value={{
+            ...ctx,
+            room: { ...initialRoom, messages: withOnePeerMsg },
+          }}
+        >
+          <App />
+        </RoomContext.Provider>
+      );
+
+      const badgeAfter1 = screen.getByTestId('mobile-comms-unread-badge');
+      expect(badgeAfter1).toHaveTextContent('1');
+      expect(badgeAfter1).toHaveAttribute('data-unread-count', '1');
+      expect(badgeAfter1).toHaveAttribute('aria-label', '1 tin nhắn chưa đọc');
+
+      // 4. Second peer user message -> badge shows "2"
+      const withTwoPeerMsgs: ChatMessage[] = [
+        ...withOnePeerMsg,
+        {
+          id: 'peer-msg-2',
+          roomId: 'phong-unread-01',
+          senderId: 'u-lan',
+          senderName: 'Lan',
+          text: 'Cho thêm bài Lofi Chiều Cuối Tuần vào hàng chờ nhé!',
+          createdAt: 1700000004500,
+          kind: 'user',
+        },
+      ];
+
+      rerender(
+        <RoomContext.Provider
+          value={{
+            ...ctx,
+            room: { ...initialRoom, messages: withTwoPeerMsgs },
+          }}
+        >
+          <App />
+        </RoomContext.Provider>
+      );
+
+      const badgeAfter2 = screen.getByTestId('mobile-comms-unread-badge');
+      expect(badgeAfter2).toHaveTextContent('2');
+      expect(badgeAfter2).toHaveAttribute('data-unread-count', '2');
+      expect(badgeAfter2).toHaveAttribute('aria-label', '2 tin nhắn chưa đọc');
+
+      // 5. Clicking mobile-tab-comms immediately resets unreadChatCount to 0 & hides badge WITHOUT unmounting
+      fireEvent.click(screen.getByTestId('mobile-tab-comms'));
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+      expect(playerPane.firstElementChild).toBe(playerRootBefore);
+      expect(commsPane.firstElementChild).toBe(commsRootBefore);
+
+      // Peer message arriving WHILE user is actively viewing mobile-tab-comms stays read (0)
+      const whileOnCommsMsgs: ChatMessage[] = [
+        ...withTwoPeerMsgs,
+        {
+          id: 'peer-msg-while-open',
+          roomId: 'phong-unread-01',
+          senderId: 'u-lan',
+          senderName: 'Lan',
+          text: 'Đang xem chung tab chat luôn nè!',
+          createdAt: 1700000005000,
+          kind: 'user',
+        },
+      ];
+      rerender(
+        <RoomContext.Provider
+          value={{
+            ...ctx,
+            room: { ...initialRoom, messages: whileOnCommsMsgs },
+          }}
+        >
+          <App />
+        </RoomContext.Provider>
+      );
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+
+      // Switch back to mobile-tab-player -> previously viewed messages remain seen (badge stays hidden)
+      fireEvent.click(screen.getByTestId('mobile-tab-player'));
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+
+      // 6. >99 peer messages while on mobile-tab-player -> caps badge label at "99+"
+      const burst102PeerMsgs: ChatMessage[] = Array.from({ length: 102 }, (_, idx) => ({
+        id: `peer-burst-${idx + 1}`,
+        roomId: 'phong-unread-01',
+        senderId: 'u-lan',
+        senderName: 'Lan',
+        text: `Tin nhắn nhanh #${idx + 1}`,
+        createdAt: 1700000010000 + idx,
+        kind: 'user' as const,
+      }));
+
+      rerender(
+        <RoomContext.Provider
+          value={{
+            ...ctx,
+            room: { ...initialRoom, messages: burst102PeerMsgs },
+          }}
+        >
+          <App />
+        </RoomContext.Provider>
+      );
+
+      const cappedBadge = screen.getByTestId('mobile-comms-unread-badge');
+      expect(cappedBadge).toHaveTextContent('99+');
+      expect(cappedBadge).toHaveAttribute('data-unread-count', '102');
+
+      // Resets cleanly when switching rooms
+      const nextRoom = createSampleRoom('phong-unread-02');
+      rerender(
+        <RoomContext.Provider
+          value={{
+            ...ctx,
+            roomId: nextRoom.roomId,
+            room: nextRoom,
+          }}
+        >
+          <App />
+        </RoomContext.Provider>
+      );
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+    });
+
+    it('auto-scrolls chat-message-list via ResizeObserver when hidden mobile CommsPanel becomes visible', () => {
+      const resizeCallbacks: ResizeObserverCallback[] = [];
+      class MockResizeObserver {
+        private cb: ResizeObserverCallback;
+        constructor(cb: ResizeObserverCallback) {
+          this.cb = cb;
+          resizeCallbacks.push(cb);
+        }
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      }
+      vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+      const room = createSampleRoom('phong-scroll-01');
+      const ctx = buildContextValue({
+        roomId: room.roomId,
+        room,
+        userId: 'u-minh',
+      });
+
+      const { rerender } = render(
+        <RoomContext.Provider value={ctx}>
+          <App />
+        </RoomContext.Provider>
+      );
+
+      const listEl = screen.getByTestId('chat-message-list') as HTMLDivElement;
+      let currentClientHeight = 0;
+      let currentScrollHeight = 0;
+      Object.defineProperty(listEl, 'clientHeight', {
+        get: () => currentClientHeight,
+        configurable: true,
+      });
+      Object.defineProperty(listEl, 'scrollHeight', {
+        get: () => currentScrollHeight,
+        configurable: true,
+      });
+
+      // Receive unread message while CommsPanel is hidden (clientHeight = 0)
+      listEl.scrollTop = 0;
+      const updatedRoom: RoomSnapshot = {
+        ...room,
+        messages: [
+          ...room.messages,
+          {
+            id: 'msg-hidden-arrival',
+            roomId: room.roomId,
+            senderId: 'u-lan',
+            senderName: 'Lan',
+            text: 'Tin nhắn gửi khi tab chat đang ẩn trên điện thoại',
+            createdAt: 1700000009000,
+            kind: 'user',
+          },
+        ],
+      };
+
+      rerender(
+        <RoomContext.Provider value={{ ...ctx, room: updatedRoom }}>
+          <App />
+        </RoomContext.Provider>
+      );
+      expect(screen.getByTestId('mobile-comms-unread-badge')).toHaveTextContent('1');
+
+      // User taps mobile-tab-comms -> layout reveals chat-message-list (clientHeight > 0) & ResizeObserver fires
+      fireEvent.click(screen.getByTestId('mobile-tab-comms'));
+      currentClientHeight = 280;
+      currentScrollHeight = 760;
+
+      act(() => {
+        for (const cb of resizeCallbacks) {
+          cb([], {} as ResizeObserver);
+        }
+      });
+
+      expect(listEl.scrollTop).toBe(760);
+      expect(screen.queryByTestId('mobile-comms-unread-badge')).toBeNull();
+      vi.unstubAllGlobals();
     });
   });
 });
