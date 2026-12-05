@@ -1,61 +1,330 @@
-import React from 'react';
-import { MessageSquare, Mic, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
+import type { ChatMessage, ReactionEvent } from '../../../shared/types.js';
+import { ChatBox } from './ChatBox.js';
+import { ReactionOverlay, type FloatingReactionBubble } from './ReactionOverlay.js';
+import { useTabAudioShare } from './useTabAudioShare.js';
+import { useVoiceChat } from './useVoiceChat.js';
+import { VoiceChatBar } from './VoiceChatBar.js';
+
+const REACTION_TTL_MS = 2500;
+const MAX_LOCAL_MESSAGE_BUFFER = 100;
 
 export function CommsPanel(): React.ReactElement {
-  const { room } = useRoom();
+  const { socket, room, roomId, userId, nickname } = useRoom();
+
+  const voice = useVoiceChat();
+  const tabShare = useTabAudioShare();
+
+  const [liveMessages, setLiveMessages] = useState<ChatMessage[]>([]);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReactionBubble[]>([]);
+
+  const reactionTimersRef = useRef<Set<number>>(new Set());
+  const seenReactionIdsRef = useRef<Set<string>>(new Set());
+  const lastOptimisticSelfReactionRef = useRef<{ emoji: string; at: number } | null>(null);
+  const reactionCounterRef = useRef<number>(0);
+
+  // Reset local buffers when switching rooms
+  useEffect(() => {
+    setLiveMessages([]);
+    setFloatingReactions([]);
+    seenReactionIdsRef.current.clear();
+    lastOptimisticSelfReactionRef.current = null;
+  }, [roomId]);
+
+  // Clear pending reaction timers on unmount
+  useEffect(() => {
+    const timers = reactionTimersRef.current;
+    return () => {
+      for (const timerId of timers) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const spawnReactionBubble = useCallback((id: string, emoji: string, senderName: string) => {
+    if (seenReactionIdsRef.current.has(id)) return;
+    seenReactionIdsRef.current.add(id);
+
+    reactionCounterRef.current += 1;
+    // Spread floating bubbles evenly across 18%..82% width
+    const leftPercent = 18 + ((reactionCounterRef.current * 23) % 65);
+    const bubble: FloatingReactionBubble = {
+      id,
+      emoji,
+      senderName,
+      leftPercent,
+    };
+
+    setFloatingReactions((prev) => [...prev.slice(-19), bubble]);
+
+    const timerId = window.setTimeout(() => {
+      reactionTimersRef.current.delete(timerId);
+      setFloatingReactions((prev) => prev.filter((item) => item.id !== id));
+    }, REACTION_TTL_MS);
+
+    reactionTimersRef.current.add(timerId);
+  }, []);
+
+  // Subscribe directly to chat:message & chat:reaction so CommsPanel works both inside RoomProvider
+  // and inside standalone RoomContext.Provider test harnesses, deduplicating cleanly by id.
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleChatMessage = (msg: ChatMessage) => {
+      if (!msg?.id) return;
+      setLiveMessages((prev) => {
+        if (prev.some((existing) => existing.id === msg.id)) return prev;
+        return [...prev, msg].slice(-MAX_LOCAL_MESSAGE_BUFFER);
+      });
+    };
+
+    const handleReaction = (reaction: ReactionEvent) => {
+      if (!reaction?.emoji) return;
+      const isSelf =
+        reaction.senderId === userId || Boolean(socket.id && reaction.senderId === socket.id);
+
+      const recentOptimistic = lastOptimisticSelfReactionRef.current;
+      if (
+        isSelf &&
+        recentOptimistic &&
+        recentOptimistic.emoji === reaction.emoji &&
+        Date.now() - recentOptimistic.at < 900
+      ) {
+        lastOptimisticSelfReactionRef.current = null;
+        if (reaction.id) {
+          seenReactionIdsRef.current.add(reaction.id);
+        }
+        return;
+      }
+
+      const id = reaction.id || `react-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      spawnReactionBubble(id, reaction.emoji, reaction.senderName || 'Bạn nghe nhạc');
+    };
+
+    socket.on('chat:message', handleChatMessage);
+    socket.on('chat:reaction', handleReaction);
+
+    return () => {
+      socket.off('chat:message', handleChatMessage);
+      socket.off('chat:reaction', handleReaction);
+    };
+  }, [socket, spawnReactionBubble, userId]);
+
+  const mergedMessages = useMemo<ChatMessage[]>(() => {
+    const base = room?.messages ?? [];
+    if (liveMessages.length === 0) return base;
+    const seen = new Set(base.map((m) => m.id));
+    const combined = [...base];
+    for (const msg of liveMessages) {
+      if (!seen.has(msg.id)) {
+        seen.add(msg.id);
+        combined.push(msg);
+      }
+    }
+    return combined.slice(-MAX_LOCAL_MESSAGE_BUFFER);
+  }, [liveMessages, room?.messages]);
+
+  const handleSendMessage = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || !socket) return;
+      socket.emit('chat:send', { text: trimmed });
+    },
+    [socket]
+  );
+
+  const handleSendReaction = useCallback(
+    (emoji: string) => {
+      if (!emoji) return;
+      const senderLabel = nickname?.trim() || 'Bạn';
+      const localId = `local-react-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      lastOptimisticSelfReactionRef.current = { emoji, at: Date.now() };
+      spawnReactionBubble(localId, emoji, senderLabel);
+
+      if (socket) {
+        socket.emit('chat:react', { emoji });
+      }
+    },
+    [nickname, socket, spawnReactionBubble]
+  );
+
   const participants = room?.participants ?? [];
-  const messages = room?.messages ?? [];
+  const mySocketId = socket?.id;
 
   return (
     <aside
       aria-label="Giao tiếp phòng nghe nhạc"
-      className="flex h-full flex-col gap-4 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-5 shadow-xl backdrop-blur"
+      className="relative flex h-full flex-col gap-3.5 overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 shadow-xl backdrop-blur sm:p-5"
     >
+      {/* Floating Emoji Reactions Overlay */}
+      <ReactionOverlay reactions={floatingReactions} />
+
+      {/* Header */}
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Mic className="h-4 w-4 text-emerald-400" />
-          <span>Voice Chat & Trò chuyện</span>
+          <span>Voice Chat &amp; Chắt chít</span>
         </div>
         <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-          <Users className="h-3.5 w-3.5" />
-          {participants.length} thành viên
+          <Users className="h-3.5 w-3.5 text-indigo-400" />
+          <span>{participants.length} thành viên</span>
         </span>
       </div>
 
+      {/* Online Room Participants Strip */}
       <div
         data-testid="participants-list"
-        className="flex flex-wrap gap-2 rounded-xl bg-slate-950/50 p-3"
+        className="flex flex-wrap gap-2 rounded-xl border border-slate-800/70 bg-slate-950/50 p-2.5"
       >
-        {participants.map((p) => (
-          <span
-            key={p.socketId}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-200"
-          >
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            {p.nickname}
-          </span>
-        ))}
+        {participants.map((p) => {
+          const isSelf = p.userId === userId || Boolean(mySocketId && p.socketId === mySocketId);
+          const peerOverride = voice.peerStateOverrides[p.socketId];
+
+          const effectiveInVoice = isSelf ? voice.inVoice || p.inVoice : p.inVoice;
+          const effectiveMuted = isSelf
+            ? voice.inVoice
+              ? voice.isMuted
+              : p.isMuted
+            : peerOverride
+              ? peerOverride.isMuted
+              : p.isMuted;
+          const effectiveDeafened = isSelf
+            ? voice.inVoice
+              ? voice.isDeafened
+              : p.isDeafened
+            : peerOverride
+              ? peerOverride.isDeafened
+              : p.isDeafened;
+
+          const isSpeaking =
+            effectiveInVoice &&
+            !effectiveMuted &&
+            (voice.speakingSocketIds.has(p.socketId) ||
+              (isSelf &&
+                (voice.speakingSocketIds.has('local') ||
+                  Boolean(mySocketId && voice.speakingSocketIds.has(mySocketId)))));
+
+          const isSharingTab = isSelf
+            ? tabShare.isSharingLocalTab || p.isSharingTabAudio
+            : p.isSharingTabAudio;
+
+          return (
+            <span
+              key={p.socketId}
+              data-testid={`participant-chip-${p.socketId}`}
+              data-participant-name={p.nickname}
+              data-in-voice={effectiveInVoice ? 'true' : 'false'}
+              data-muted={effectiveMuted ? 'true' : 'false'}
+              data-deafened={effectiveDeafened ? 'true' : 'false'}
+              data-speaking={isSpeaking ? 'true' : 'false'}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ${
+                isSpeaking
+                  ? 'border-emerald-400 bg-emerald-500/15 text-emerald-100 ring-2 ring-emerald-400/80 shadow-md shadow-emerald-500/25'
+                  : effectiveInVoice
+                    ? 'border-emerald-500/40 bg-slate-900 text-slate-100'
+                    : 'border-slate-800 bg-slate-900/80 text-slate-300'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isSpeaking
+                    ? 'animate-ping bg-emerald-400'
+                    : effectiveInVoice
+                      ? 'bg-emerald-400'
+                      : 'bg-slate-500'
+                }`}
+              />
+              <span className="max-w-[110px] truncate font-medium">{p.nickname}</span>
+
+              {effectiveInVoice && !effectiveMuted && (
+                <Mic
+                  aria-label="Đang bật mic"
+                  className="h-3 w-3 text-emerald-400"
+                />
+              )}
+
+              {effectiveMuted && (
+                <span
+                  title="Đã tắt mic"
+                  aria-label={`${p.nickname} đã tắt mic`}
+                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-medium text-amber-300"
+                >
+                  <MicOff className="h-2.5 w-2.5" />
+                  <span>Tắt mic</span>
+                </span>
+              )}
+
+              {effectiveDeafened && (
+                <span
+                  title="Đã tắt loa Voice"
+                  aria-label={`${p.nickname} đã tắt loa Voice`}
+                  className="inline-flex items-center"
+                >
+                  <VolumeX className="h-3 w-3 text-rose-400" />
+                </span>
+              )}
+
+              {isSharingTab && (
+                <span
+                  title="Đang phát âm thanh Tab"
+                  className="inline-flex items-center gap-0.5 rounded bg-indigo-500/20 px-1 py-0.5 text-[10px] font-medium text-indigo-300"
+                >
+                  <Radio className="h-2.5 w-2.5" />
+                  <span>Tab</span>
+                </span>
+              )}
+            </span>
+          );
+        })}
       </div>
 
-      <div
-        data-testid="chat-message-list"
-        className="flex flex-1 flex-col gap-2 overflow-y-auto rounded-xl bg-slate-950/50 p-3 text-xs text-slate-300"
-      >
-        {messages.length === 0 ? (
-          <p className="flex items-center gap-1.5 text-slate-500">
-            <MessageSquare className="h-3.5 w-3.5" />
-            Chưa có tin nhắn nào trong phòng.
-          </p>
-        ) : (
-          messages.map((m) => (
-            <div key={m.id} className="text-slate-300">
-              <span className="font-semibold text-indigo-300">{m.senderName}: </span>
-              <span>{m.text}</span>
-            </div>
-          ))
-        )}
-      </div>
+      {/* WebRTC Voice Chat & Tab Audio Broadcast Controls */}
+      <VoiceChatBar
+        inVoice={voice.inVoice}
+        isJoining={voice.isJoining}
+        isMuted={voice.isMuted}
+        isDeafened={voice.isDeafened}
+        voiceVolume={voice.voiceVolume}
+        autoDuckEnabled={voice.autoDuckEnabled}
+        isDuckingActive={voice.isDuckingActive}
+        errorMessage={voice.errorMessage}
+        onClearError={voice.clearError}
+        peerStatuses={voice.peerStatuses}
+        connectedCount={voice.connectedCount}
+        onJoinVoice={() => {
+          void voice.joinVoice();
+        }}
+        onLeaveVoice={voice.leaveVoice}
+        onToggleMute={voice.toggleMute}
+        onToggleDeafen={voice.toggleDeafen}
+        onChangeVoiceVolume={voice.setVoiceVolume}
+        onToggleAutoDuck={voice.toggleAutoDuck}
+        audioContainerRef={voice.audioContainerRef}
+        isSharingLocalTab={tabShare.isSharingLocalTab}
+        isStartingShare={tabShare.isStartingShare}
+        isReceivingRemoteTab={tabShare.isReceivingRemoteTab}
+        activeStreamerName={tabShare.activeStreamerName}
+        activeStreamTitle={tabShare.activeStreamTitle}
+        tabHintMessage={tabShare.tabHintMessage}
+        onClearTabHint={tabShare.clearTabHint}
+        onStartTabShare={() => {
+          void tabShare.startTabShare();
+        }}
+        onStopTabShare={tabShare.stopTabShare}
+        remoteTabAudioRef={tabShare.remoteTabAudioRef}
+      />
+
+      {/* Real-Time Text Chat & Quick Reactions */}
+      <ChatBox
+        messages={mergedMessages}
+        currentUserId={userId}
+        currentSocketId={mySocketId}
+        onSendMessage={handleSendMessage}
+        onSendReaction={handleSendReaction}
+      />
     </aside>
   );
 }

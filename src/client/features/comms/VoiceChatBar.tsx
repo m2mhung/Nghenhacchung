@@ -1,0 +1,339 @@
+import React from 'react';
+import {
+  AlertCircle,
+  Headphones,
+  Mic,
+  MicOff,
+  PhoneCall,
+  PhoneOff,
+  Radio,
+  ScreenShare,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { VoicePeerConnectionStatus } from './useVoiceChat.js';
+
+export interface VoiceChatBarProps {
+  inVoice: boolean;
+  isJoining: boolean;
+  isMuted: boolean;
+  isDeafened: boolean;
+  voiceVolume: number;
+  autoDuckEnabled: boolean;
+  isDuckingActive: boolean;
+  errorMessage: string | null;
+  onClearError: () => void;
+  peerStatuses: Record<string, VoicePeerConnectionStatus>;
+  connectedCount: number;
+  onJoinVoice: () => void;
+  onLeaveVoice: () => void;
+  onToggleMute: () => void;
+  onToggleDeafen: () => void;
+  onChangeVoiceVolume: (volume: number) => void;
+  onToggleAutoDuck: () => void;
+  audioContainerRef: React.RefObject<HTMLDivElement | null>;
+
+  // Live Tab Audio Broadcast props
+  isSharingLocalTab: boolean;
+  isStartingShare: boolean;
+  isReceivingRemoteTab: boolean;
+  activeStreamerName: string | null;
+  activeStreamTitle: string | null;
+  tabHintMessage: string | null;
+  onClearTabHint: () => void;
+  onStartTabShare: () => void;
+  onStopTabShare: () => void;
+  remoteTabAudioRef: React.RefObject<HTMLAudioElement | null>;
+}
+
+export function VoiceChatBar({
+  inVoice,
+  isJoining,
+  isMuted,
+  isDeafened,
+  voiceVolume,
+  autoDuckEnabled,
+  isDuckingActive,
+  errorMessage,
+  onClearError,
+  peerStatuses,
+  connectedCount,
+  onJoinVoice,
+  onLeaveVoice,
+  onToggleMute,
+  onToggleDeafen,
+  onChangeVoiceVolume,
+  onToggleAutoDuck,
+  audioContainerRef,
+  isSharingLocalTab,
+  isStartingShare,
+  isReceivingRemoteTab,
+  activeStreamerName,
+  activeStreamTitle,
+  tabHintMessage,
+  onClearTabHint,
+  onStartTabShare,
+  onStopTabShare,
+  remoteTabAudioRef,
+}: VoiceChatBarProps): React.ReactElement {
+  const peerStatusEntries = Object.entries(peerStatuses);
+  const connectingCount = peerStatusEntries.filter(([, s]) => s === 'connecting').length;
+  const failedCount = peerStatusEntries.filter(([, s]) => s === 'failed').length;
+  const volumePercent = Math.round(voiceVolume * 100);
+
+  return (
+    <section
+      data-testid="voice-status-bar"
+      data-voice-connected-peers={connectedCount}
+      aria-label="Điều khiển Voice Chat và chia sẻ âm thanh Tab"
+      className="flex flex-col gap-3 rounded-xl border border-slate-800/90 bg-slate-950/65 p-3.5"
+    >
+      {/* Hidden WebRTC Audio Mounts */}
+      <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
+      <audio
+        ref={remoteTabAudioRef}
+        autoPlay
+        playsInline
+        data-testid="tab-audio-player"
+        className="hidden"
+      />
+
+      {/* Primary Voice Join / Active Controls Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!inVoice ? (
+          <button
+            type="button"
+            data-testid="voice-join-btn"
+            disabled={isJoining}
+            onClick={onJoinVoice}
+            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
+          >
+            <PhoneCall className="h-4 w-4" />
+            <span>{isJoining ? 'Đang kết nối micro...' : 'Tham gia Voice Chat'}</span>
+          </button>
+        ) : (
+          <div className="flex w-full flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                </span>
+                <span className="text-xs font-semibold text-emerald-300">
+                  Voice trực tiếp
+                  {connectedCount > 0
+                    ? ` · ${connectedCount} peer đã kết nối`
+                    : connectingCount > 0
+                      ? ` · Đang ghép nối (${connectingCount})...`
+                      : failedCount > 0
+                        ? ' · Lỗi kết nối P2P'
+                        : ' · Sẵn sàng'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                data-testid="voice-leave-btn"
+                onClick={onLeaveVoice}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>Rời Voice</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="voice-mute-btn"
+                aria-pressed={isMuted}
+                onClick={onToggleMute}
+                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  isMuted
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
+                }`}
+              >
+                {isMuted ? (
+                  <>
+                    <MicOff className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Đã tắt Mic</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Mic đang bật</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="voice-deafen-btn"
+                aria-pressed={isDeafened}
+                onClick={onToggleDeafen}
+                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  isDeafened
+                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                    : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
+                }`}
+              >
+                {isDeafened ? (
+                  <>
+                    <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                    <span>Đã tắt loa Voice</span>
+                  </>
+                ) : (
+                  <>
+                    <Headphones className="h-3.5 w-3.5 text-indigo-400" />
+                    <span>Nghe Voice</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Friendly Vietnamese Microphone Error Banner */}
+      {errorMessage && (
+        <div
+          role="alert"
+          data-testid="voice-error-banner"
+          className="flex items-start justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Đóng thông báo lỗi micro"
+            onClick={onClearError}
+            className="cursor-pointer text-rose-300 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
+      <div className="flex flex-col gap-2 border-t border-slate-800/80 pt-2.5">
+        <div className="flex items-center gap-2.5 text-xs text-slate-300">
+          <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+          <span className="shrink-0 text-slate-400">Âm lượng Voice</span>
+          <input
+            type="range"
+            data-testid="voice-volume-slider"
+            aria-label="Âm lượng Voice Chat"
+            min={0}
+            max={100}
+            step={1}
+            value={volumePercent}
+            onChange={(e) => onChangeVoiceVolume(Number(e.target.value) / 100)}
+            className="h-1.5 min-w-0 flex-1 cursor-pointer accent-indigo-500"
+          />
+          <span className="w-9 text-right font-mono text-[11px] text-slate-300">
+            {volumePercent}%
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoDuckEnabled}
+            data-testid="auto-duck-toggle"
+            onClick={onToggleAutoDuck}
+            className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300 transition hover:text-white"
+          >
+            <span
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+                autoDuckEnabled ? 'bg-emerald-500' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 transform rounded-full bg-white transition ${
+                  autoDuckEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+            <span>Tự giảm nhạc khi nói</span>
+            {isDuckingActive && (
+              <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                Đang giảm nhạc
+              </span>
+            )}
+          </button>
+
+          {/* Live Browser Tab Audio Share Button */}
+          <button
+            type="button"
+            data-testid="share-tab-audio-btn"
+            data-sharing={isSharingLocalTab ? 'true' : 'false'}
+            disabled={isStartingShare}
+            onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
+              isSharingLocalTab
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'
+            }`}
+          >
+            {isSharingLocalTab ? (
+              <>
+                <Square className="h-3 w-3 fill-current" />
+                <span>Dừng chia sẻ Tab</span>
+              </>
+            ) : (
+              <>
+                <ScreenShare className="h-3.5 w-3.5" />
+                <span>{isStartingShare ? 'Đang chọn Tab...' : 'Chia sẻ âm thanh Tab'}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Tab Audio Share Active Banner */}
+      {(isSharingLocalTab || isReceivingRemoteTab || activeStreamerName) && (
+        <div
+          data-testid="tab-audio-status"
+          className="flex items-center gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-200"
+        >
+          <Radio className="h-3.5 w-3.5 shrink-0 animate-pulse text-indigo-400" />
+          <span className="truncate">
+            {isSharingLocalTab
+              ? `Bạn đang phát trực tiếp: ${activeStreamTitle ?? 'Âm thanh Tab'}`
+              : `Đang nghe Tab trực tiếp từ ${activeStreamerName ?? 'bạn cùng phòng'}`}
+          </span>
+        </div>
+      )}
+
+      {/* Tab Audio Missing Checkbox Hint */}
+      {tabHintMessage && (
+        <div
+          role="alert"
+          data-testid="tab-audio-hint"
+          className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span>{tabHintMessage}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Đóng hướng dẫn chia sẻ Tab"
+            onClick={onClearTabHint}
+            className="cursor-pointer text-amber-300 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default VoiceChatBar;
