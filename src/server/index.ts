@@ -308,6 +308,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
 
   // Socket.IO Real-Time Sync, Chat & WebRTC Signaling
   const roomQueueAddLocks = new Map<string, Promise<void>>();
+  const roomAutoAdvanceGuard = new Map<string, { trackId: string; advancedAtMs: number }>();
 
   io.on('connection', (socket) => {
     const cleanupSocketMembership = () => {
@@ -661,12 +662,42 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('playback:ended', (payload, ack) => {
-      const res = roomStore.handleTrackEnded(socket.id, payload?.trackId ?? '');
+      const requestedTrackId = payload?.trackId ?? '';
+      const roomId = roomStore.getSocketRoomId(socket.id);
+      if (roomId && requestedTrackId) {
+        const guard = roomAutoAdvanceGuard.get(roomId);
+        if (
+          guard &&
+          guard.trackId === requestedTrackId &&
+          Date.now() - guard.advancedAtMs < 800
+        ) {
+          const snap = roomStore.getRoomSnapshot(roomId);
+          const curDur = snap?.playback.currentTrack?.durationSec;
+          if (
+            snap &&
+            snap.playback.positionSec < 1 &&
+            (typeof curDur !== 'number' || curDur <= 0 || curDur > 1.5)
+          ) {
+            ack?.({ ok: true, advanced: false, playback: snap.playback });
+            return;
+          }
+        }
+      }
+
+      const res = roomStore.handleTrackEnded(socket.id, requestedTrackId);
       if (!res) {
         ack?.({ ok: false, advanced: false });
         return;
       }
       if (res.advanced) {
+        if (res.playback.currentTrack) {
+          roomAutoAdvanceGuard.set(res.roomId, {
+            trackId: res.playback.currentTrack.id,
+            advancedAtMs: Date.now(),
+          });
+        } else {
+          roomAutoAdvanceGuard.delete(res.roomId);
+        }
         io.to(res.roomId).emit('queue:updated', res.queue);
         io.to(res.roomId).emit('playback:updated', res.playback);
       }

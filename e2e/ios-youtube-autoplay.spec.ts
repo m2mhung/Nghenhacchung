@@ -201,15 +201,18 @@ function buildDeterministicYouTubeIframeApiScript(durationsByVideoId: Record<str
         }
 
         pauseVideo() {
-          this.__syncBeforePause();
           window.__nncYtTelemetry.pauseCalls += 1;
+          if (this._state === 1) {
+            const now = Date.now();
+            const dt = Math.max(0, (now - this._lastTickMs) / 1000) * this._rate;
+            this._lastTickMs = now;
+            const dur = this.getDuration();
+            this._positionSec = dur > 0 ? Math.min(dur, this._positionSec + dt) : this._positionSec + dt;
+            window.__nncYtTelemetry.currentTime = this._positionSec;
+          }
           if (this._state === 1 || this._state === 3) {
             this._setState(2);
           }
-        }
-
-        __syncBeforePause() {
-          this._syncClock();
         }
 
         seekTo(sec) {
@@ -219,7 +222,14 @@ function buildDeterministicYouTubeIframeApiScript(durationsByVideoId: Record<str
         }
 
         getCurrentTime() {
-          this._syncClock();
+          if (this._state === 1) {
+            const now = Date.now();
+            const dt = Math.max(0, (now - this._lastTickMs) / 1000) * this._rate;
+            const dur = this.getDuration();
+            const est = dur > 0 ? Math.min(dur, this._positionSec + dt) : this._positionSec + dt;
+            window.__nncYtTelemetry.currentTime = est;
+            return est;
+          }
           return this._positionSec;
         }
 
@@ -233,7 +243,13 @@ function buildDeterministicYouTubeIframeApiScript(durationsByVideoId: Record<str
         }
 
         setPlaybackRate(rate) {
-          this._syncClock();
+          if (this._state === 1) {
+            const now = Date.now();
+            const dt = Math.max(0, (now - this._lastTickMs) / 1000) * this._rate;
+            this._lastTickMs = now;
+            const dur = this.getDuration();
+            this._positionSec = dur > 0 ? Math.min(dur, this._positionSec + dt) : this._positionSec + dt;
+          }
           this._rate = Number(rate) || 1;
         }
 
@@ -255,7 +271,6 @@ function buildDeterministicYouTubeIframeApiScript(durationsByVideoId: Record<str
         }
 
         getPlayerState() {
-          this._syncClock();
           return this._state;
         }
 
