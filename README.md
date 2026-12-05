@@ -1,33 +1,64 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
-**Nghe Nhạc Chung** là ứng dụng web phòng nghe nhạc đồng bộ thời gian thực kết hợp trò chuyện văn bản và đàm thoại giọng nói trực tiếp (**WebRTC P2P Voice Chat**). Hai hoặc nhiều người ở các thiết bị hay đường truyền khác nhau có thể vào chung một phòng chỉ bằng một đường dẫn mời `?room=...`, cùng thưởng thức bài nhạc khớp từng nhịp, thả cảm xúc và trò chuyện như đang ngồi chung trong một phòng thu ấm cúng.
+**Nghe Nhạc Chung** là ứng dụng web phòng nghe nhạc đồng bộ thời gian thực kết hợp trò chuyện văn bản và đàm thoại giọng nói trực tiếp (**WebRTC P2P Voice Chat**). Hai hoặc nhiều người trên **Máy tính (Windows, macOS)** hay **Điện thoại (iPhone/iPad Safari, Android Chrome)** có thể vào chung một phòng chỉ bằng một đường dẫn mời `?room=...`, cùng thưởng thức bài nhạc khớp từng nhịp, chia sẻ tệp nhạc trực tiếp ngang hàng (P2P), thả cảm xúc và trò chuyện như đang ngồi chung trong một phòng thu ấm cúng.
 
-Ứng dụng hoạt động độc lập **100% miễn phí**, không cần đăng ký tài khoản và không yêu cầu bất kỳ API key trả phí nào.
+Ứng dụng hoạt động độc lập **100% miễn phí**, không cần đăng ký tài khoản, hỗ trợ cả **máy chủ Node.js/Socket.IO truyền thống** lẫn **triển khai Serverless 0 chi phí trên Vercel (WebRTC DataChannel P2P)** mà không yêu cầu bất kỳ API key hay cơ sở dữ liệu trả phí nào.
+
+---
+
+## ☁️ Triển khai lên Vercel (1-Click & Tích hợp GitHub — 0 chi phí)
+
+Ứng dụng đã được cấu hình sẵn chuẩn **Vercel Fluid Compute (`vercel.json` + `api/*.ts`)** kết hợp bộ điều phối phòng nghe **WebRTC P2P (`PeerJS` `RTCDataChannel`)** để hoạt động hoàn toàn không cần RAM lưu trạng thái hay ổ đĩa trên máy chủ.
+
+### Cách 1: Triển khai 1-Click lên Vercel
+Nhấn nút bên dưới để sao chép và triển khai trực tiếp kho mã nguồn lên tài khoản Vercel miễn phí (Hobby):
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fm2mhung%2FNghenhacchung&project-name=nghe-nhac-chung&repository-name=nghe-nhac-chung)
+
+### Cách 2: Kết nối GitHub tự động CI/CD với Vercel
+1. Đẩy mã nguồn lên GitHub repository của bạn (ví dụ: `https://github.com/m2mhung/Nghenhacchung`).
+2. Đăng nhập [vercel.com/new](https://vercel.com/new) → chọn **Import Git Repository** → chọn repo `Nghenhacchung`.
+3. Giữ nguyên thông số tự động nhận diện từ `vercel.json`:
+   - **Framework Preset**: `Other` / `Vite`
+   - **Build Command**: `npm run build` *(tự kiểm tra kiểu TypeScript, đóng gói SPA vào `dist/client` và tổng hợp sẵn 3 bản nhạc `.wav` mẫu tĩnh vào `dist/client/demo-tracks/`)*
+   - **Output Directory**: `dist/client`
+4. *(Tuỳ chọn)* Biến môi trường nâng cao:
+   - `VITE_ICE_SERVERS_JSON`: mảng JSON cấu hình máy chủ STUN/TURN tuỳ chỉnh nếu người dùng ở sau tường lửa doanh nghiệp nghiêm ngặt (mặc định đã tích hợp sẵn Google STUN miễn phí).
+5. Nhấn **Deploy**! Mỗi lần bạn `git push origin main`, Vercel tự động build và phát hành phiên bản mới có sẵn chứng chỉ **HTTPS** (cần thiết cho Micro WebRTC Voice Chat & PWA trên điện thoại).
+
+### Kiến trúc Serverless P2P hoạt động như thế nào trên Vercel?
+- Khi trình duyệt mở trang trên Vercel, `GET /api/health` trả về `{ ok: true, mode: "serverless", transport: "p2p" }` → ứng dụng tự động chuyển sang **`P2PSocketAdapter`** (hoặc có thể ép chế độ qua `?transport=p2p` / `?transport=p2p-local`).
+- Người đầu tiên vào `?room=<mã-phòng>` đóng vai trò **Host Coordinator** ngay trên trình duyệt; bạn bè mở cùng link mời sẽ ghép nối trực tiếp qua **`RTCDataChannel`**. Nếu Host rời phòng, thành viên vào sớm nhất còn lại tự động kế nhiệm Host mà không làm gián đoạn bài nhạc đang phát.
+- **Chia sẻ tệp nhạc cục bộ P2P (64KB Chunked Streaming)**: khi tải tệp `.mp3`/`.wav`/`.m4a` từ máy cá nhân lên phòng P2P (tối đa `25MB`), tệp được cắt thành từng mảnh `64KB` truyền thẳng qua `RTCDataChannel` sang trình duyệt của bạn cùng phòng để tái tạo `Blob URL` phát đồng bộ mà không chạm ổ đĩa máy chủ.
+- Các hàm Serverless `api/resolve-link.ts` và `api/proxy-audio.ts` (có ghim DNS chống SSRF + hỗ trợ `HTTP Range 206`) chạy trên Node.js Fluid Compute giúp giải mã metadata YouTube/SoundCloud và phát luồng âm thanh mượt mà.
 
 ---
 
 ## ✨ Tính năng nổi bật
 
 ### 1. Đa nguồn phát nhạc & Đồng bộ thời gian thực
-- **Đồng bộ theo đồng hồ máy chủ (NTP-style Clock Sync)**: tự động đo độ trễ khứ hồi (`RTT`) và độ lệch đồng hồ giữa từng trình duyệt với máy chủ qua Socket.IO, đồng bộ mọi thao tác `Phát`, `Tạm dừng`, `Tua (Seek)`, `Chuyển bài` và tự động bù độ trôi (`drift correction`).
+- **Đồng bộ theo đồng hồ chuẩn (NTP-style Clock Sync)**: tự động đo độ trễ khứ hồi (`RTT`) và độ lệch đồng hồ, đồng bộ mọi thao tác `Phát`, `Tạm dừng`, `Tua (Seek)`, `Chuyển bài` và tự động bù độ trôi (`> 0.65s`).
 - **YouTube & YouTube Music**: hỗ trợ dán link `youtube.com/watch?v=...`, `youtu.be/...`, `music.youtube.com/watch?v=...`, `youtube.com/shorts/...`.
 - **SoundCloud**: hỗ trợ dán link bài nhạc trên `soundcloud.com/...` qua SoundCloud Widget API và oEmbed metadata (có chế độ dự phòng khi ngoại tuyến).
-- **Link tệp âm thanh trực tiếp (Direct Audio URL)**: phát mượt các định dạng `.mp3`, `.wav`, `.m4a`, `.ogg`, `.aac`, `.flac` thông qua bộ **Audio Stream Proxy chống SSRF** có hỗ trợ HTTP `Range` (`206 Partial Content`) để tua nhanh và tránh lỗi chặn CORS.
-- **Tải tệp nhạc từ máy tính (Local File Upload)**: tải trực tiếp tệp âm thanh từ thiết bị cá nhân lên phòng nghe (tối đa `30MB` mỗi tệp) để mọi người trong phòng cùng thưởng thức.
-- **Nhạc mẫu tích hợp sẵn (Demo Tracks)**: tạo sẵn các bản nhạc WAV giai điệu stereo ngay trên máy chủ để kiểm thử tức thì mà không cần Internet.
-- **Phát âm thanh trực tiếp từ Tab trình duyệt (Live Browser Tab Audio Stream)**: chia sẻ luồng âm thanh trực tiếp qua WebRTC từ bất kỳ tab trình duyệt nào (Spotify Web, Apple Music, Zing MP3, SoundCloud Go, v.v.) tới toàn bộ thành viên trong phòng.
+- **Link tệp âm thanh trực tiếp (Direct Audio URL)**: phát mượt các định dạng `.mp3`, `.wav`, `.m4a`, `.ogg`, `.aac`, `.flac` thông qua bộ **Audio Stream Proxy chống SSRF** hỗ trợ HTTP `Range` (`206 Partial Content`).
+- **Tải tệp nhạc từ thiết bị (Local File Upload)**: tải tệp âm thanh lên phòng nghe (`30MB` ở chế độ máy chủ Express hoặc truyền trực tiếp từng mảnh `64KB` qua P2P tối đa `25MB` trên Vercel).
+- **Nhạc mẫu tích hợp sẵn (Demo Tracks)**: tạo sẵn 3 bản nhạc WAV giai điệu stereo để kiểm thử tức thì mà không cần Internet.
+- **Phát âm thanh trực tiếp từ Tab trình duyệt (Desktop Tab Audio Stream)**: chia sẻ luồng âm thanh trực tiếp qua WebRTC từ bất kỳ tab trình duyệt máy tính nào tới mọi thành viên trong phòng (kể cả người nghe trên điện thoại).
 
 ### 2. Đàm thoại Voice Chat, Auto-Ducking & Trò chuyện
 - **WebRTC P2P Voice Chat**: đàm thoại giọng nói trực tiếp ngang hàng giữa các thành viên với khử tiếng vọng (`echoCancellation`), khử nhiễu (`noiseSuppression`), nút tắt/bật micro (`Mute`), tắt/bật loa (`Deafen`) và đèn báo hiệu khi có người đang nói.
-- **Tự động làm dịu nhạc nền (Auto-Ducking)**: tuỳ chọn tự động hạ nhẹ âm lượng nhạc nền khi có người trong phòng cất tiếng nói và mượt mà khôi phục âm lượng ban đầu khi ngừng nói, đi kèm thanh trượt âm lượng Nhạc và Giọng nói độc lập.
+- **Tự động làm dịu nhạc nền (Auto-Ducking)**: tự động hạ nhẹ âm lượng nhạc nền khi có người trong phòng cất tiếng nói và mượt mà khôi phục âm lượng ban đầu khi ngừng nói, đi kèm thanh trượt âm lượng Nhạc và Giọng nói độc lập.
 - **Trò chuyện văn bản & Thả cảm xúc (Text Chat & Floating Reactions)**: nhắn tin tức thời trong phòng, thông báo hệ thống khi có thành viên vào/rời phòng và hiệu ứng biểu tượng cảm xúc bay lên màn hình.
 
-### 3. Vào phòng nhanh qua Link mời & Giao diện đáp ứng (Zero Unmount)
-- **Chia sẻ phòng 1 chạm (`?room=<mã-phòng>`)**: nhấn **"Sao chép link mời"** để gửi đường dẫn `${origin}/?room=<mã-phòng>`, hoặc dán cả URL mời vào ô nhập mã phòng trên trang chủ để ứng dụng tự động tách mã phòng.
-- **Tự động kết nối lại**: lưu biệt danh trên trình duyệt (`localStorage`), hiển thị thanh trạng thái màu hổ phách khi mạng chập chờn và tự động vào lại phòng + đồng bộ vị trí bài nhạc ngay khi có mạng trở lại.
-- **Bố cục Studio Vinyl Lounge không ngắt luồng phát**:
-  - **Máy tính (`>= 1024px`)**: hiển thị song song 2 cột (`~62%` Không gian phát nhạc & Hàng chờ ở bên trái, `~38%` Voice Chat & Trò chuyện ở bên phải).
-  - **Điện thoại / Màn hình nhỏ (`< 1024px`)**: thanh chuyển đổi nhanh giữa `🎵 Nghe nhạc` và `💬 Trò chuyện & Voice` sử dụng lớp hiển thị CSS (`block` / `hidden lg:block`), **tuyệt đối không gỡ (unmount)** trình phát hay kết nối WebRTC khi chuyển tab.
+### 3. Tương thích Đa nền tảng (Desktop + Mobile iOS/Android) & PWA
+- **Tối ưu hoá iPhone/iPad Safari & Android Chrome**:
+  - Tự động mở khoá `AudioContext` / `webkitAudioContext` và phát inline (`playsInline` / `webkit-playsinline`) ngay cú chạm đầu tiên khi vào phòng.
+  - Đồng bộ màn hình khoá, tai nghe AirPods và phím cứng âm thanh qua **`navigator.mediaSession`** (`play`, `pause`, `nexttrack`, `seekto`).
+  - Hỗ trợ khung nhìn `100dvh`, vùng an toàn tai thỏ / thanh điều hướng (`safe-area-inset-*`), vùng chạm chuẩn `>= 44px` và nhận diện thông minh tính năng chia sẻ Tab giữa Máy tính và Điện thoại.
+- **Bố cục Zero-Unmount (Không ngắt nhạc/mic khi chuyển tab trên điện thoại)**:
+  - **Máy tính (`>= 1024px`)**: hiển thị song song 2 cột (`~62%` Trình phát & Hàng chờ bên trái, `~38%` Voice Chat & Trò chuyện bên phải).
+  - **Điện thoại (`< 1024px`)**: chuyển đổi tức thì giữa tab `🎵 Nghe nhạc` và `💬 Trò chuyện & Voice` bằng lớp hiển thị CSS, **tuyệt đối không gỡ (unmount)** thẻ `<audio>`, iframe nhạc hay kết nối WebRTC Voice.
+- **Cài đặt như App độc lập (PWA)**: đi kèm `manifest.webmanifest`, bộ biểu tượng đầy đủ, `sw.js` và hướng dẫn thêm vào Màn hình chính trên iOS/Android/Desktop.
 
 ---
 
@@ -49,7 +80,7 @@ npm run dev
 Mở trình duyệt tại: `http://localhost:3000`
 
 ### 3. Đóng gói & Chạy bản chính thức (Production)
-Kiểm tra kiểu TypeScript, đóng gói giao diện React SPA và khởi chạy máy chủ hợp nhất trên một tiến trình duy nhất:
+Kiểm tra kiểu TypeScript, đóng gói giao diện React SPA, sinh các tệp WAV mẫu tĩnh và khởi chạy máy chủ hợp nhất:
 ```bash
 npm run build && npm start
 ```
@@ -58,38 +89,27 @@ npm run build && npm start
 
 ---
 
-## 🌐 Hướng dẫn 2 người nghe nhạc chung (Qua LAN hoặc Internet Tunnel)
+## 🌐 Hướng dẫn 2 người nghe nhạc chung
 
-### Cách 1: Hai máy ở xa qua Internet Tunnel (HTTPS — Khuyên dùng)
-Để trình duyệt cấp quyền **Micro (WebRTC Voice Chat)** và **Chia sẻ âm thanh Tab** trên các thiết bị từ xa (yêu cầu ngữ cảnh bảo mật HTTPS), hãy mở một đường hầm HTTPS miễn phí trỏ vào cổng `3000`:
+### Cách 1: Qua Vercel HTTPS (Nhanh nhất cho cả Máy tính & Điện thoại — Khuyên dùng)
+Sau khi triển khai lên Vercel (xem mục **Triển khai lên Vercel** ở đầu tài liệu):
+1. Mở địa chỉ `https://<ten-du-an>.vercel.app`, nhập biệt danh và bấm **"Tạo phòng nghe nhạc mới"**.
+2. Bấm **"Sao chép link mời"** (`https://<ten-du-an>.vercel.app/?room=phong-xxxxxx`) và gửi qua Zalo/Messenger/iMessage cho bạn bè trên máy tính hoặc điện thoại.
+3. Bạn bè mở link, nhập biệt danh và chạm **"Vào phòng & Bật âm thanh"** là cả hai nghe nhạc đồng bộ và đàm thoại Voice Chat ngay!
 
-#### Dùng Cloudflare Tunnel (nhanh, miễn phí, không cần đăng ký)
-1. Khởi chạy ứng dụng ở một cửa sổ dòng lệnh:
-   ```bash
-   npm run build && npm start
-   ```
-2. Ở cửa sổ dòng lệnh thứ hai, chạy `cloudflared`:
+### Cách 2: Tự chạy máy chủ cục bộ qua Internet Tunnel (Cloudflare Tunnel / ngrok)
+1. Khởi chạy ứng dụng: `npm run build && npm start`
+2. Mở đường hầm HTTPS miễn phí trỏ vào cổng `3000`:
    ```bash
    cloudflared tunnel --url http://localhost:3000
+   # hoặc: ngrok http 3000
    ```
-3. Truy cập đường dẫn HTTPS được cấp (ví dụ `https://ten-ngau-nhien.trycloudflare.com`), nhập biệt danh và bấm **"Tạo phòng nghe nhạc mới"**.
-4. Trên thanh tiêu đề phòng, bấm **"Sao chép link mời"** để nhận đường dẫn dạng:
-   ```text
-   https://ten-ngau-nhien.trycloudflare.com/?room=phong-ab12cd
-   ```
-5. Gửi đường dẫn này cho bạn bè. Người nhận chỉ cần mở link, điền biệt danh rồi nhấn **"Vào phòng `phong-ab12cd` & Bật âm thanh"** (hoặc dán thẳng đường dẫn mời vào ô mã phòng) là cả hai thiết bị lập tức đồng bộ nhạc và bật Voice Chat được ngay!
+3. Truy cập URL `https://...` được cấp, tạo phòng và gửi link `?room=...` cho bạn bè.
 
-#### Dùng ngrok (lựa chọn thay thế)
-```bash
-ngrok http 3000
-```
-Mở URL `https://xxxx.ngrok-free.app` được cấp và chia sẻ link `?room=...` tương tự như trên.
-
-### Cách 2: Hai máy trong cùng mạng Wi-Fi / LAN
+### Cách 3: Hai thiết bị trong cùng mạng Wi-Fi / LAN
 1. Trên máy chủ chạy `npm run build && npm start`.
 2. Xem địa chỉ IP nội bộ của máy chủ (`ipconfig` trên Windows hoặc `ip a` / `ifconfig` trên Linux/macOS — ví dụ `192.168.1.25`).
-3. Người tạo phòng mở `http://192.168.1.25:3000` (hoặc `http://localhost:3000`), tạo phòng và gửi link `http://192.168.1.25:3000/?room=<mã-phòng>` cho máy thứ hai trong cùng mạng Wi-Fi.
-   > **Lưu ý**: Nghe nhạc đồng bộ và chat văn bản hoạt động trực tiếp qua `http://<IP-LAN>:3000`. Nếu muốn dùng thêm Micro Voice Chat trên trình duyệt từ máy khác `localhost`, hãy ưu tiên dùng HTTPS qua Cloudflare Tunnel / ngrok ở Cách 1.
+3. Mở `http://192.168.1.25:3000` trên máy tính và gửi link `http://192.168.1.25:3000/?room=<mã-phòng>` cho điện thoại/máy tính thứ hai trong cùng Wi-Fi (nếu cần bật Micro Voice Chat trên thiết bị khác `localhost`, hãy ưu tiên HTTPS ở Cách 1 hoặc Cách 2).
 
 ---
 
@@ -98,30 +118,30 @@ Mở URL `https://xxxx.ngrok-free.app` được cấp và chia sẻ link `?room=
 | Lệnh | Mô tả |
 |---|---|
 | `npm run typecheck` | Kiểm tra tĩnh toàn bộ kiểu dữ liệu TypeScript (`tsc --noEmit`). |
-| `npm run build` | Kiểm tra kiểu và đóng gói ứng dụng giao diện sang `dist/client`. |
-| `npm test` | Chạy toàn bộ bộ kiểm thử đơn vị & tích hợp máy chủ + giao diện bằng Vitest (`vitest run`). |
-| `npm run verify:ui` | Chạy kịch bản kiểm chứng thực tế đa trình duyệt (Playwright): khởi chạy app thật trên cổng tạm, mở song song 2 trình duyệt độc lập kiểm tra tạo phòng, vào phòng qua link `?room=`, đồng bộ phát/tua nhạc, trò chuyện và kết nối WebRTC Voice P2P, chụp ảnh màn hình lưu kết quả. |
+| `npm run build` | Kiểm tra kiểu, đóng gói SPA vào `dist/client` và sinh các bản nhạc WAV tĩnh vào `dist/client/demo-tracks/`. |
+| `npm test` | Chạy toàn bộ bộ kiểm thử đơn vị & tích hợp máy chủ, hàm Vercel `api/*.ts`, P2P adapter, PWA và đa nền tảng bằng Vitest (`vitest run`). |
+| `npm run verify:ui` | Cổng kiểm chứng E2E thực tế bằng Playwright Chromium: kiểm tra tĩnh `vercel.json` + `api/*.ts` + `dist/client/demo-tracks/*.wav`, chạy kịch bản **Desktop (`1280x800`) + Mobile iPhone (`390x844`) + Android (`412x915`)** (đồng bộ nhạc, tua, chat, thả cảm xúc, Voice WebRTC, chuyển tab không ngắt luồng) và kịch bản **Serverless P2P (`?transport=p2p-local` qua `RTCDataChannel` + chia sẻ file `.wav` từng mảnh 64KB)**, xác nhận `0` lỗi console/pageerror và lưu ảnh chụp tại `test-results/verify-ui/`. |
 
 ---
 
 ## 📁 Cấu trúc thư mục chính
 
 ```text
+api/                             # Các hàm Vercel Serverless Fluid Compute (health, demo-tracks, rooms, resolve-link, proxy-audio)
+vercel.json                      # Cấu hình build, thư mục xuất dist/client & định tuyến SPA trên Vercel
+public/                          # PWA manifest.webmanifest, Service Worker sw.js & bộ biểu tượng ứng dụng
 src/
-  shared/types.ts              # Hợp đồng kiểu dữ liệu REST & Socket.IO dùng chung
-  server/
-    index.ts                   # Máy chủ Express + HTTP + Socket.IO & phục vụ tệp tĩnh
-    roomStore.ts               # Quản lý trạng thái phòng, hàng chờ, đồng bộ phát nhạc & signaling
-    linkResolver.ts            # Giải mã link YouTube, SoundCloud, Audio trực tiếp & oEmbed
-    audioProxy.ts              # Proxy truyền tải luồng âm thanh hỗ trợ HTTP Range & chống SSRF
-    demoTracks.ts              # Khởi tạo các bản nhạc WAV mẫu giai điệu stereo
+  shared/types.ts                # Hợp đồng kiểu dữ liệu REST & Socket/P2P dùng chung
+  server/                        # Máy chủ Express + Socket.IO, Link Resolver, Audio Proxy chống SSRF & nhạc WAV mẫu
   client/
-    App.tsx                    # Màn hình vào phòng (?room=) & bố cục Studio Vinyl Lounge đáp ứng
-    index.css                  # Cấu hình Tailwind CSS & hiệu ứng giao diện phòng thu
-    context/RoomContext.tsx    # Kết nối Socket.IO, đồng bộ đồng hồ NTP & trạng thái phòng
-    features/player/           # Trình phát đa nguồn, thanh tiến trình đồng bộ & hàng chờ bài hát
-    features/comms/            # Trò chuyện văn bản, thả cảm xúc, WebRTC Voice Chat & Tab Audio
-tests/
-  server/                      # Kiểm thử máy chủ, Link Resolver, Audio Proxy & đồng bộ Socket.IO
-  client/                      # Kiểm thử giao diện phòng nghe, trình phát & giao tiếp
+    App.tsx                      # Màn hình vào phòng (?room=) & bố cục Studio Vinyl Lounge đáp ứng (Zero-Unmount)
+    context/RoomContext.tsx      # Kết nối thích ứng (Socket.IO / WebRTC P2P), đồng bộ NTP & trạng thái phòng
+    transport/                   # P2P Virtual Socket (PeerJS & Local RTCDataChannel), bầu lại Host & truyền file 64KB chunks
+    lib/platformAudio.ts         # Mở khoá âm thanh iOS/Android, MediaSession màn hình khoá & nhận diện nền tảng
+    features/player/             # Trình phát đa nguồn, thanh tua đồng bộ & hàng chờ bài hát
+    features/comms/              # Trò chuyện văn bản, thả cảm xúc, WebRTC Voice Chat & chia sẻ âm thanh Tab
+    features/pwa/                # Cài đặt ứng dụng PWA & đăng ký Service Worker
+e2e/                             # Kịch bản kiểm chứng E2E đa trình duyệt Desktop + Mobile & máy chủ giả lập Vercel Stateless
+scripts/                         # CLI verify-ui.mjs & trình tạo tệp nhạc WAV tĩnh cho Vercel CDN
+tests/                           # Bộ kiểm thử tự động máy chủ, hàm Vercel, trình phát, giao tiếp, P2P, Mobile & PWA
 ```

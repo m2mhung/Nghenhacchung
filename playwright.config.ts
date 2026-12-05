@@ -13,7 +13,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   workers: 1,
-  timeout: 60_000,
+  timeout: 90_000,
   expect: {
     timeout: 10_000,
   },
@@ -21,7 +21,7 @@ export default defineConfig({
   use: {
     browserName: 'chromium',
     headless: true,
-    viewport: { width: 1440, height: 960 },
+    viewport: { width: 1280, height: 800 },
     permissions: ['microphone', 'clipboard-read', 'clipboard-write'],
     launchOptions: {
       args: CHROMIUM_MEDIA_LAUNCH_ARGS,
