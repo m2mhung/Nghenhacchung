@@ -5,12 +5,12 @@
  * Leave apiKey empty to hide Google sign-in entirely.
  */
 export const FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSyAZfYVfmsX-pjcABhVsVToAd_W6UqhqaMc',
+  authDomain: 'nghenhacchung.firebaseapp.com',
+  projectId: 'nghenhacchung',
+  storageBucket: 'nghenhacchung.firebasestorage.app',
+  messagingSenderId: '212338569037',
+  appId: '1:212338569037:web:4549dab87b91b062c55104',
 };
 
 export function isCloudConfigured(): boolean {
