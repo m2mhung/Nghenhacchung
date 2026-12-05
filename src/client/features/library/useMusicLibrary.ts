@@ -32,6 +32,7 @@ import type {
   SavedLibraryTrack,
   SavedPlaylist,
 } from './types.js';
+import { useCloudLibrarySync, type CloudSyncStatus } from '../account/useCloudLibrarySync.js';
 
 function generatePlaylistId(): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -97,6 +98,8 @@ export interface UseMusicLibraryResult {
   recentHistory: RecentHistoryEntry[];
   playbackMode: LibraryPlaybackMode;
   isHydrated: boolean;
+  /** Google account sync of this library ('off' when signed out). */
+  cloudSync: CloudSyncStatus;
   recordTrackPlay: (track: LibraryTrackInput, options?: RecordPlayOptions) => SavedLibraryTrack | null;
   saveTrack: (track: LibraryTrackInput) => SavedLibraryTrack | null;
   saveTracksBatch: (
@@ -154,7 +157,22 @@ export function useMusicLibrary(): UseMusicLibraryResult {
   const mutatedBeforeHydrationRef = useRef<boolean>(false);
   const activePlaySessionKeyRef = useRef<string | null>(null);
 
-  const commitState = useCallback((nextState: MusicLibraryState) => {
+  const cloudPushRef = useRef<((state: MusicLibraryState) => void) | null>(null);
+
+  const commitState = useCallback((rawNextState: MusicLibraryState) => {
+    // Every local change carries a fresh timestamp so other signed-in devices know it is newer.
+    const nextState =
+      rawNextState.updatedAt >= Date.now()
+        ? rawNextState
+        : { ...rawNextState, updatedAt: Math.max(Date.now(), stateRef.current.updatedAt + 1) };
+    stateRef.current = nextState;
+    setState(nextState);
+    void persistLibraryStateDual(nextState);
+    cloudPushRef.current?.(nextState);
+  }, []);
+
+  /** Adopt a library that came from the cloud: saved locally, not echoed back. */
+  const applyExternalState = useCallback((nextState: MusicLibraryState) => {
     stateRef.current = nextState;
     setState(nextState);
     void persistLibraryStateDual(nextState);
@@ -193,6 +211,8 @@ export function useMusicLibrary(): UseMusicLibraryResult {
       cancelled = true;
     };
   }, []);
+
+  const cloudSync = useCloudLibrarySync(isHydrated, stateRef, applyExternalState, cloudPushRef);
 
   const recordTrackPlay = useCallback(
     (track: LibraryTrackInput, options?: RecordPlayOptions): SavedLibraryTrack | null => {
@@ -652,6 +672,7 @@ export function useMusicLibrary(): UseMusicLibraryResult {
     recentHistory: state.recentHistory,
     playbackMode: state.playbackMode,
     isHydrated,
+    cloudSync,
     recordTrackPlay,
     saveTrack,
     saveTracksBatch,

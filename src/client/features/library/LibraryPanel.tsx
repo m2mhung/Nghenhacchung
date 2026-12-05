@@ -16,6 +16,8 @@ import {
   Shuffle,
   Trash2,
   Trophy,
+  Cloud,
+  CloudOff,
   Upload,
 } from 'lucide-react';
 import type { TrackSourceType } from '../../../shared/types.js';
@@ -36,6 +38,7 @@ import type {
 import { useMusicLibrary, type UseMusicLibraryResult } from './useMusicLibrary.js';
 
 import { t } from '../../i18n/index.js';
+import { AccountButton } from '../account/AccountButton.js';
 export type LibraryTabId = 'saved' | 'playlists' | 'stats';
 
 export interface LibraryPanelProps {
@@ -432,9 +435,27 @@ function LibraryPanelView({
           <div>
             <h3 className="text-sm font-bold tracking-tight text-white sm:text-base">{t('Thư viện cá nhân & Playlist')}</h3>
             <p className="text-xs text-slate-400">
-              {library.savedTracks.length}{' '}{t('bài đã lưu •')}{' '}{library.playlists.length}{' '}{t('playlist • Tự lưu bền vững trên trình duyệt')}</p>
+              {library.savedTracks.length}{' '}{t('bài đã lưu •')}{' '}{library.playlists.length}{' '}{t(library.cloudSync === 'off' ? 'playlist • Tự lưu bền vững trên trình duyệt' : 'playlist')}</p>
+            {library.cloudSync !== 'off' && (
+              <p
+                data-testid="library-cloud-status"
+                data-status={library.cloudSync}
+                className={`mt-0.5 inline-flex items-center gap-1 text-xs ${
+                  library.cloudSync === 'error' ? 'text-rose-300' : library.cloudSync === 'synced' ? 'text-emerald-300' : 'text-slate-400'
+                }`}
+              >
+                {library.cloudSync === 'error' ? <CloudOff className="h-3 w-3" /> : <Cloud className="h-3 w-3" />}
+                {library.cloudSync === 'synced'
+                  ? t('Đã đồng bộ với tài khoản Google')
+                  : library.cloudSync === 'syncing'
+                    ? t('Đang đồng bộ…')
+                    : t('Chưa đồng bộ được, sẽ thử lại khi có thay đổi')}
+              </p>
+            )}
           </div>
         </div>
+
+        {library.cloudSync === 'off' && <AccountButton variant="chip" />}
 
         {currentTrack && currentTrack.sourceType !== 'tab-stream' && (
           <button

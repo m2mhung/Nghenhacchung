@@ -29,6 +29,7 @@ import { ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme'
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 import { LanguageSwitch, t, useLang } from './i18n/index.js';
+import { AccountButton, useAccount } from './features/account/index.js';
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
 
 export function extractRoomCodeFromInput(raw: string): string {
@@ -152,6 +153,14 @@ export function App(): React.ReactElement {
   const [nicknameInput, setNicknameInput] = useState<string>(
     () => nickname || readStoredNickname()
   );
+  // Signed in with Google and no nickname yet: use the account's name.
+  const account = useAccount();
+  const accountName = account.user?.displayName ?? '';
+  useEffect(() => {
+    if (!accountName) return;
+    setNicknameInput((prev) => (prev.trim() ? prev : accountName.slice(0, 32)));
+  }, [accountName]);
+
   const [roomCodeInput, setRoomCodeInput] = useState<string>(() =>
     readInviteRoomFromSearch(window.location.search)
   );
@@ -440,6 +449,8 @@ export function App(): React.ReactElement {
               />
             </div>
 
+            <AccountButton variant="card" />
+
             <ThemeQuickPick />
             <div className="-mt-2 flex justify-end">
               <LanguageSwitch />
@@ -723,6 +734,8 @@ export function App(): React.ReactElement {
                 <Pencil className="h-3 w-3 text-slate-400" />
               </button>
             )}
+
+            <AccountButton variant="chip" />
 
             <LanguageSwitch />
 
