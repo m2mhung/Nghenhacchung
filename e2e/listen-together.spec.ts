@@ -68,8 +68,11 @@ export interface Scenario1Metrics {
   };
   chatVerified: {
     hostSent: string;
+    hostSecondSent: string;
     mobileReplied: string;
     reactionEmoji: string;
+    unreadBadgeShownCount: string;
+    unreadBadgeClearedOnTap: boolean;
   };
 }
 
@@ -92,6 +95,12 @@ export interface Scenario2Metrics {
   p2pVoiceConnectedPeers: {
     host: string;
     guest: string;
+  };
+  p2pMobileUnreadBadge: {
+    badgeShownCount: string;
+    clearedOnTap: boolean;
+    audioNeverPaused: boolean;
+    voicePeersMaintained: string;
   };
   uploadedWavFileShare: {
     fileName: string;
@@ -536,13 +545,36 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
     );
     const voiceConnectElapsedMs = Date.now() - voiceStartedAt;
 
-    // Verify Mobile tab switching (Comms -> Player -> Comms) NEVER pauses <audio> or drops WebRTC Voice!
+    // Verify Mobile tab switching (Comms -> Player -> Comms) + Unread Chat Badge ('2' -> tap -> hidden) NEVER pauses <audio> or drops WebRTC Voice!
     const beforeTabSwitchAudio = await readMusicAudioState(mobilePage);
     expect(beforeTabSwitchAudio.paused).toBe(false);
 
     await mobilePage.getByTestId('mobile-tab-player').tap();
     await expect(mobilePage.getByTestId('player-workspace-pane')).toBeVisible();
-    await mobilePage.waitForTimeout(350);
+    await expect(mobilePage.getByTestId('comms-panel-pane')).toBeHidden();
+    await expect(mobilePage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
+
+    // 4. Real-Time Text Chat, Unread Counter Badge ('1' -> '2' -> tap -> hidden) & Floating Reactions across Desktop & Mobile
+    const hostChatMsg = 'Nhạc đêm mưa nghe trên iPhone mượt không Lan?';
+    const hostChatMsg2 = 'Mình vừa thêm bài Lofi vào danh sách phát tiếp theo đó!';
+    const mobileReplyMsg = 'Chuẩn nhịp luôn, chuyển tab nghe nhạc + bật mic không rớt!';
+
+    // Desktop Host sends 2 chat messages while Mobile iPhone Guest is on mobile-tab-player
+    await hostPage.getByTestId('chat-input').fill(hostChatMsg);
+    await hostPage.getByTestId('chat-send-btn').click();
+    await expect(mobilePage.getByTestId('mobile-comms-unread-badge')).toHaveText('1');
+
+    await hostPage.getByTestId('chat-input').fill(hostChatMsg2);
+    await hostPage.getByTestId('chat-send-btn').click();
+    const mobileUnreadBadge = mobilePage.getByTestId('mobile-comms-unread-badge');
+    await expect(mobileUnreadBadge).toBeVisible();
+    await expect(mobileUnreadBadge).toHaveText('2');
+    await expect(mobileUnreadBadge).toHaveAttribute('data-unread-count', '2');
+    const unreadBadgeShownCount = (await mobileUnreadBadge.innerText()).trim();
+
+    await mobilePage.evaluate(() => window.scrollTo(0, 0));
+    const mobileUnreadBadgePng = path.join(screenshotDir, '07-mobile-unread-chat-badge.png');
+    await mobilePage.screenshot({ path: mobileUnreadBadgePng, fullPage: true });
 
     const midTabSwitchAudio = await readMusicAudioState(mobilePage);
     expect(midTabSwitchAudio.paused).toBe(false);
@@ -552,9 +584,13 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
       '1'
     );
 
+    // Mobile iPhone Guest taps mobile-tab-comms -> badge immediately disappears (count === 0) & both messages are visible!
     await mobilePage.getByTestId('mobile-tab-comms').tap();
     await expect(mobilePage.getByTestId('comms-panel-pane')).toBeVisible();
-    await mobilePage.waitForTimeout(350);
+    await expect(mobilePage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
+    await expect(mobilePage.getByTestId('chat-message-list')).toContainText(hostChatMsg);
+    await expect(mobilePage.getByTestId('chat-message-list')).toContainText(hostChatMsg2);
+    await mobilePage.waitForTimeout(250);
 
     const afterTabSwitchAudio = await readMusicAudioState(mobilePage);
     expect(afterTabSwitchAudio.paused).toBe(false);
@@ -571,17 +607,10 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
       .locator('[data-participant-name="Minh Desktop"]');
     await expect(minhChipOnMobile).toHaveAttribute('data-muted', 'true');
 
-    // 4. Real-Time Text Chat & Floating Reactions across Desktop & Mobile
-    const hostChatMsg = 'Nhạc đêm mưa nghe trên iPhone mượt không Lan?';
-    const mobileReplyMsg = 'Chuẩn nhịp luôn, chuyển tab nghe nhạc + bật mic không rớt!';
-
-    await hostPage.getByTestId('chat-input').fill(hostChatMsg);
-    await hostPage.getByTestId('chat-send-btn').click();
-    await expect(mobilePage.getByTestId('chat-message-list')).toContainText(hostChatMsg);
-
     await mobilePage.getByTestId('chat-input').fill(mobileReplyMsg);
     await mobilePage.getByTestId('chat-send-btn').tap();
     await mobilePage.getByTestId('reaction-btn-❤️').tap();
+    await expect(mobilePage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
 
     await expect(hostPage.getByTestId('chat-message-list')).toContainText(mobileReplyMsg);
     await expect(mobilePage.getByTestId('floating-reaction').first()).toContainText('❤️');
@@ -639,6 +668,8 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
       )
       .toBe(true);
 
+    // Pre-existing room history seeded on Android join MUST NOT show unread badge
+    await expect(androidPage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
     await androidPage.getByTestId('mobile-tab-comms').tap();
     await expect(androidPage.getByTestId('mobile-tab-audio-note')).toBeVisible();
     await expect(androidPage.getByTestId('share-tab-audio-btn')).toHaveCount(0);
@@ -655,6 +686,7 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
       '02-mobile-guest-player-tab.png',
       '03-mobile-guest-comms-voice-tab.png',
       '04-android-guest-synced.png',
+      '07-mobile-unread-chat-badge.png',
     ].map((name) => {
       const fullPath = path.join(screenshotDir, name);
       const bytes = fs.statSync(fullPath).size;
@@ -717,8 +749,11 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
         },
         chatVerified: {
           hostSent: hostChatMsg,
+          hostSecondSent: hostChatMsg2,
           mobileReplied: mobileReplyMsg,
           reactionEmoji: '❤️',
+          unreadBadgeShownCount,
+          unreadBadgeClearedOnTap: true,
         },
       },
       consoleErrors,
@@ -883,21 +918,19 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
       )
       .toBe(true);
 
-    // 4. P2P Text Chat, Reactions & WebRTC Voice Chat (signaled over P2P DataChannel)
-    const p2pChatHost = 'Phòng P2P trên Vercel chạy thẳng giữa 2 trình duyệt không cần Socket.IO!';
-    const p2pChatGuest = 'Đang nhận file nhạc WAV chia nhỏ từng mảnh 64KB qua DataChannel!';
+    // Rewind demo WAV to 2.0s so continuous playback runs smoothly through Voice + Mobile P2P Unread Badge + File Upload
+    await seekRangeSlider(p2pHostPage, 2);
+    await expect
+      .poll(
+        async () => {
+          const g = await readMusicAudioState(p2pGuestPage);
+          return !g.paused && g.currentTime >= 1.5 && g.currentTime < 5.5;
+        },
+        { timeout: 1800, intervals: [80, 120] }
+      )
+      .toBe(true);
 
-    await p2pHostPage.getByTestId('chat-input').fill(p2pChatHost);
-    await p2pHostPage.getByTestId('chat-send-btn').click();
-    await expect(p2pGuestPage.getByTestId('chat-message-list')).toContainText(p2pChatHost);
-
-    await p2pGuestPage.getByTestId('chat-input').fill(p2pChatGuest);
-    await p2pGuestPage.getByTestId('chat-send-btn').click();
-    await p2pGuestPage.getByTestId('reaction-btn-🔥').click();
-
-    await expect(p2pHostPage.getByTestId('chat-message-list')).toContainText(p2pChatGuest);
-    await expect(p2pHostPage.getByTestId('floating-reaction').first()).toContainText('🔥');
-
+    // 4. P2P WebRTC Voice + Mobile Unread Chat Badge ('2' -> tap tab -> hidden) & Reactions over RTCDataChannel
     await p2pHostPage.getByTestId('voice-join-btn').click();
     await p2pGuestPage.getByTestId('voice-join-btn').click();
     await expect(p2pHostPage.getByTestId('voice-status-bar')).toHaveAttribute(
@@ -910,6 +943,65 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
       '1',
       { timeout: 6000 }
     );
+
+    // Switch P2P Guest to narrow mobile viewport (< 1024px) on mobile-tab-player while music & P2P Voice are active
+    await p2pGuestPage.setViewportSize({ width: 390, height: 844 });
+    await expect(p2pGuestPage.getByTestId('mobile-tab-player')).toBeVisible();
+    await expect(p2pGuestPage.getByTestId('mobile-tab-comms')).toBeVisible();
+    await expect(p2pGuestPage.getByTestId('player-workspace-pane')).toBeVisible();
+    await expect(p2pGuestPage.getByTestId('comms-panel-pane')).toBeHidden();
+    await expect(p2pGuestPage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
+
+    const p2pGuestAudioBeforeUnread = await readMusicAudioState(p2pGuestPage);
+    expect(p2pGuestAudioBeforeUnread.paused).toBe(false);
+
+    const p2pChatHost = 'Phòng P2P trên Vercel chạy thẳng giữa 2 trình duyệt không cần Socket.IO!';
+    const p2pChatHost2 = 'Tin nhắn P2P thứ 2 gửi qua RTCDataChannel khi đang mở tab Nghe nhạc!';
+    const p2pChatGuest = 'Đang nhận file nhạc WAV chia nhỏ từng mảnh 64KB qua DataChannel!';
+
+    await p2pHostPage.getByTestId('chat-input').fill(p2pChatHost);
+    await p2pHostPage.getByTestId('chat-send-btn').click();
+    await expect(p2pGuestPage.getByTestId('mobile-comms-unread-badge')).toHaveText('1');
+
+    await p2pHostPage.getByTestId('chat-input').fill(p2pChatHost2);
+    await p2pHostPage.getByTestId('chat-send-btn').click();
+    const p2pUnreadBadge = p2pGuestPage.getByTestId('mobile-comms-unread-badge');
+    await expect(p2pUnreadBadge).toBeVisible();
+    await expect(p2pUnreadBadge).toHaveText('2');
+    await expect(p2pUnreadBadge).toHaveAttribute('data-unread-count', '2');
+    const p2pBadgeShownCount = (await p2pUnreadBadge.innerText()).trim();
+
+    const p2pGuestAudioMidUnread = await readMusicAudioState(p2pGuestPage);
+    expect(p2pGuestAudioMidUnread.paused).toBe(false);
+
+    // P2P Guest clicks mobile-tab-comms -> unread badge immediately disappears & both P2P messages are visible without pausing audio/voice!
+    await p2pGuestPage.getByTestId('mobile-tab-comms').click();
+    await expect(p2pGuestPage.getByTestId('comms-panel-pane')).toBeVisible();
+    await expect(p2pGuestPage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
+    await expect(p2pGuestPage.getByTestId('chat-message-list')).toContainText(p2pChatHost);
+    await expect(p2pGuestPage.getByTestId('chat-message-list')).toContainText(p2pChatHost2);
+    await p2pGuestPage.waitForTimeout(200);
+
+    const p2pGuestAudioAfterUnreadTap = await readMusicAudioState(p2pGuestPage);
+    expect(p2pGuestAudioAfterUnreadTap.paused).toBe(false);
+    expect(p2pGuestAudioAfterUnreadTap.currentTime).toBeGreaterThan(
+      p2pGuestAudioBeforeUnread.currentTime
+    );
+    await expect(p2pGuestPage.getByTestId('voice-status-bar')).toHaveAttribute(
+      'data-voice-connected-peers',
+      '1'
+    );
+
+    await p2pGuestPage.getByTestId('chat-input').fill(p2pChatGuest);
+    await p2pGuestPage.getByTestId('chat-send-btn').click();
+    await p2pGuestPage.getByTestId('reaction-btn-🔥').click();
+    await expect(p2pGuestPage.getByTestId('mobile-comms-unread-badge')).toHaveCount(0);
+
+    await expect(p2pHostPage.getByTestId('chat-message-list')).toContainText(p2pChatGuest);
+    await expect(p2pHostPage.getByTestId('floating-reaction').first()).toContainText('🔥');
+
+    // Restore 2-column viewport on P2P Guest for Step 5 queue + full-page 2-column screenshot
+    await p2pGuestPage.setViewportSize({ width: 1280, height: 800 });
 
     // 5. Local .wav Upload (~258 KB = 5 chunks x 64 KB) shared Peer-to-Peer over RTCDataChannel
     await p2pHostPage.getByTestId('upload-audio-input').setInputFiles(uploadedWavPath);
@@ -1016,6 +1108,18 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
               .getByTestId('voice-status-bar')
               .getAttribute('data-voice-connected-peers')) ?? '0',
           guest:
+            (await p2pGuestPage
+              .getByTestId('voice-status-bar')
+              .getAttribute('data-voice-connected-peers')) ?? '0',
+        },
+        p2pMobileUnreadBadge: {
+          badgeShownCount: p2pBadgeShownCount,
+          clearedOnTap: true,
+          audioNeverPaused:
+            !p2pGuestAudioBeforeUnread.paused &&
+            !p2pGuestAudioMidUnread.paused &&
+            !p2pGuestAudioAfterUnreadTap.paused,
+          voicePeersMaintained:
             (await p2pGuestPage
               .getByTestId('voice-status-bar')
               .getAttribute('data-voice-connected-peers')) ?? '0',
