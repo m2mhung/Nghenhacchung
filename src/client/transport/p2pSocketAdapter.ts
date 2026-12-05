@@ -1168,9 +1168,652 @@ export function createInMemoryP2PNetwork(options?: {
   };
 }
 
+export interface P2PDataChannelTelemetry {
+  activeDataChannels: number;
+  messagesSent: number;
+  messagesReceived: number;
+  bytesSent: number;
+  bytesReceived: number;
+}
+
+export interface LocalWebRtcSignalPacket {
+  packetId: string;
+  senderToken: string;
+  kind:
+    | 'claim-probe'
+    | 'claim-conflict'
+    | 'webrtc-offer'
+    | 'webrtc-answer'
+    | 'webrtc-ice'
+    | 'peer-destroyed';
+  peerId?: string;
+  probeId?: string;
+  connId?: string;
+  fromPeerId?: string;
+  toPeerId?: string;
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+declare global {
+  interface Window {
+    __nncLocalP2PSignalSend?: (packet: LocalWebRtcSignalPacket) => void;
+    __nncLocalP2PSignalReceive?: (packet: LocalWebRtcSignalPacket) => void;
+    __nncP2PDataChannelStats?: P2PDataChannelTelemetry;
+  }
+}
+
+const localWebRtcSignalListeners = new Set<(packet: LocalWebRtcSignalPacket) => void>();
+const localClaimedWebRtcPeers = new Set<string>();
+const seenWebRtcSignalPacketIds = new Set<string>();
+
+function recordSeenSignalPacket(packetId: string): boolean {
+  if (!packetId) return false;
+  if (seenWebRtcSignalPacketIds.has(packetId)) {
+    return false;
+  }
+  seenWebRtcSignalPacketIds.add(packetId);
+  if (seenWebRtcSignalPacketIds.size > 1024) {
+    const oldest = seenWebRtcSignalPacketIds.values().next().value;
+    if (oldest) {
+      seenWebRtcSignalPacketIds.delete(oldest);
+    }
+  }
+  return true;
+}
+
+function ensureWindowSignalHook(): void {
+  if (typeof window === 'undefined') return;
+  if (!window.__nncP2PDataChannelStats) {
+    window.__nncP2PDataChannelStats = {
+      activeDataChannels: 0,
+      messagesSent: 0,
+      messagesReceived: 0,
+      bytesSent: 0,
+      bytesReceived: 0,
+    };
+  }
+  window.__nncLocalP2PSignalReceive = (packet: LocalWebRtcSignalPacket) => {
+    if (!packet || !recordSeenSignalPacket(packet.packetId)) return;
+    for (const listener of Array.from(localWebRtcSignalListeners)) {
+      listener(packet);
+    }
+  };
+}
+
+export function createLocalWebRtcDataChannelDriver(
+  channelName = 'nnc-p2p-local-webrtc-v1'
+): PeerTransportDriver {
+  ensureWindowSignalHook();
+
+  const buildUnavailableError = (requestedId: string): PeerDriverError => {
+    const err = new Error(`ID "${requestedId}" is taken`) as PeerDriverError;
+    err.type = 'unavailable-id';
+    return err;
+  };
+
+  return {
+    name: 'local',
+    async acquirePeer(requestedId: string): Promise<PeerNode> {
+      if (localClaimedWebRtcPeers.has(requestedId)) {
+        throw buildUnavailableError(requestedId);
+      }
+
+      ensureWindowSignalHook();
+      const token = `wtok-${randomId(10)}`;
+      const bc =
+        typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(channelName) : null;
+
+      const sendSignal = (
+        partial: Omit<LocalWebRtcSignalPacket, 'packetId' | 'senderToken'>
+      ): void => {
+        const packet: LocalWebRtcSignalPacket = {
+          ...partial,
+          packetId: `pkt-${randomId(12)}`,
+          senderToken: token,
+        };
+        recordSeenSignalPacket(packet.packetId);
+
+        for (const listener of Array.from(localWebRtcSignalListeners)) {
+          queueMicrotask(() => listener(packet));
+        }
+        if (bc) {
+          try {
+            bc.postMessage(packet);
+          } catch {
+            // ignore closed channel errors
+          }
+        }
+        if (typeof window !== 'undefined' && typeof window.__nncLocalP2PSignalSend === 'function') {
+          try {
+            window.__nncLocalP2PSignalSend(packet);
+          } catch {
+            // ignore external bridge errors
+          }
+        }
+      };
+
+      const onBcMessage = (ev: MessageEvent<LocalWebRtcSignalPacket>) => {
+        const pkt = ev.data;
+        if (!pkt || !recordSeenSignalPacket(pkt.packetId)) return;
+        for (const listener of Array.from(localWebRtcSignalListeners)) {
+          listener(pkt);
+        }
+      };
+      bc?.addEventListener('message', onBcMessage);
+
+      // Probe whether another tab or BrowserContext has already claimed this peerId
+      const probeId = `wprb-${randomId(8)}`;
+      const conflictDetected = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const onProbeReply = (pkt: LocalWebRtcSignalPacket) => {
+          if (pkt.senderToken === token) return;
+          if (
+            pkt.kind === 'claim-conflict' &&
+            pkt.peerId === requestedId &&
+            pkt.probeId === probeId
+          ) {
+            if (!settled) {
+              settled = true;
+              localWebRtcSignalListeners.delete(onProbeReply);
+              resolve(true);
+            }
+          }
+        };
+        localWebRtcSignalListeners.add(onProbeReply);
+        sendSignal({
+          kind: 'claim-probe',
+          peerId: requestedId,
+          probeId,
+        });
+        setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            localWebRtcSignalListeners.delete(onProbeReply);
+            resolve(false);
+          }
+        }, 55);
+      });
+
+      if (conflictDetected || localClaimedWebRtcPeers.has(requestedId)) {
+        bc?.removeEventListener('message', onBcMessage);
+        bc?.close();
+        throw buildUnavailableError(requestedId);
+      }
+
+      localClaimedWebRtcPeers.add(requestedId);
+
+      let destroyed = false;
+      const incomingHandlers = new Set<(conn: PeerDataConnection) => void>();
+      const disconnectedHandlers = new Set<() => void>();
+      const errorHandlers = new Set<(err: PeerDriverError) => void>();
+
+      interface ManagedRtcConn {
+        connId: string;
+        remotePeerId: string;
+        pc: RTCPeerConnection;
+        applyAnswer: (sdp: RTCSessionDescriptionInit) => Promise<void>;
+        receiveIceCandidate: (cand: RTCIceCandidateInit) => void;
+        closeCleanly: () => void;
+      }
+
+      const managedConns = new Map<string, ManagedRtcConn>();
+
+      const createManagedRtcConnection = (
+        connId: string,
+        remotePeerId: string,
+        pc: RTCPeerConnection,
+        initialDc?: RTCDataChannel
+      ): { managed: ManagedRtcConn; publicConn: PeerDataConnection } => {
+        const dataHandlers = new Set<(data: unknown) => void>();
+        const openHandlers = new Set<() => void>();
+        const closeHandlers = new Set<() => void>();
+        const connErrHandlers = new Set<(err: Error) => void>();
+        const sendQueue: string[] = [];
+        const pendingIce: RTCIceCandidateInit[] = [];
+
+        let dc: RTCDataChannel | null = null;
+        let isOpen = false;
+        let isClosed = false;
+        let remoteDescSet = false;
+        let connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const clearConnectTimeout = () => {
+          if (connectTimeoutTimer !== null) {
+            clearTimeout(connectTimeoutTimer);
+            connectTimeoutTimer = null;
+          }
+        };
+
+        const flushSendQueue = () => {
+          if (!dc || dc.readyState !== 'open' || isClosed) return;
+          while (sendQueue.length > 0 && dc.readyState === 'open' && !isClosed) {
+            if (typeof dc.bufferedAmount === 'number' && dc.bufferedAmount > 1024 * 1024) {
+              return;
+            }
+            const nextPayload = sendQueue.shift()!;
+            try {
+              dc.send(nextPayload);
+              if (typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
+                window.__nncP2PDataChannelStats.messagesSent += 1;
+                window.__nncP2PDataChannelStats.bytesSent += nextPayload.length;
+              }
+            } catch (err) {
+              for (const h of connErrHandlers) {
+                h(err instanceof Error ? err : new Error(String(err)));
+              }
+              return;
+            }
+          }
+        };
+
+        const closeCleanly = () => {
+          if (isClosed) return;
+          const wasOpen = isOpen;
+          isClosed = true;
+          isOpen = false;
+          clearConnectTimeout();
+          managedConns.delete(connId);
+
+          if (wasOpen && typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
+            window.__nncP2PDataChannelStats.activeDataChannels = Math.max(
+              0,
+              window.__nncP2PDataChannelStats.activeDataChannels - 1
+            );
+          }
+
+          if (dc) {
+            try {
+              dc.onopen = null;
+              dc.onmessage = null;
+              dc.onclose = null;
+              dc.onerror = null;
+              dc.onbufferedamountlow = null;
+              dc.close();
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            pc.onicecandidate = null;
+            pc.ondatachannel = null;
+            pc.onconnectionstatechange = null;
+            pc.close();
+          } catch {
+            // ignore
+          }
+
+          for (const h of closeHandlers) h();
+        };
+
+        const bindDataChannel = (channel: RTCDataChannel) => {
+          dc = channel;
+          try {
+            dc.bufferedAmountLowThreshold = 256 * 1024;
+          } catch {
+            // ignore
+          }
+          dc.onbufferedamountlow = () => {
+            flushSendQueue();
+          };
+          const notifyOpened = () => {
+            if (isClosed || isOpen) return;
+            isOpen = true;
+            clearConnectTimeout();
+            if (typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
+              window.__nncP2PDataChannelStats.activeDataChannels += 1;
+            }
+            flushSendQueue();
+            for (const h of openHandlers) h();
+          };
+          dc.onopen = notifyOpened;
+          dc.onmessage = (ev: MessageEvent) => {
+            if (isClosed) return;
+            const rawStr = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');
+            if (typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
+              window.__nncP2PDataChannelStats.messagesReceived += 1;
+              window.__nncP2PDataChannelStats.bytesReceived += rawStr.length;
+            }
+            try {
+              const parsed = JSON.parse(rawStr) as unknown;
+              for (const h of dataHandlers) h(parsed);
+            } catch {
+              // ignore malformed JSON frame
+            }
+          };
+          dc.onclose = () => {
+            closeCleanly();
+          };
+          dc.onerror = () => {
+            if (isClosed) return;
+          };
+          if (dc.readyState === 'open') {
+            queueMicrotask(notifyOpened);
+          }
+        };
+
+        if (initialDc) {
+          bindDataChannel(initialDc);
+          connectTimeoutTimer = setTimeout(() => {
+            if (!isOpen && !isClosed) {
+              const unavailableErr = new Error(
+                `Could not connect to peer ${remotePeerId}`
+              ) as PeerDriverError;
+              unavailableErr.type = 'peer-unavailable';
+              for (const h of connErrHandlers) h(unavailableErr);
+              for (const h of errorHandlers) h(unavailableErr);
+              closeCleanly();
+            }
+          }, 2500);
+        } else {
+          pc.ondatachannel = (ev: RTCDataChannelEvent) => {
+            if (isClosed) return;
+            bindDataChannel(ev.channel);
+          };
+        }
+
+        pc.onicecandidate = (ev: RTCPeerConnectionIceEvent) => {
+          if (isClosed || destroyed || !ev.candidate) return;
+          const candJson =
+            typeof ev.candidate.toJSON === 'function'
+              ? ev.candidate.toJSON()
+              : {
+                  candidate: ev.candidate.candidate,
+                  sdpMid: ev.candidate.sdpMid,
+                  sdpMLineIndex: ev.candidate.sdpMLineIndex,
+                };
+          sendSignal({
+            kind: 'webrtc-ice',
+            connId,
+            fromPeerId: requestedId,
+            toPeerId: remotePeerId,
+            candidate: candJson,
+          });
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (isClosed) return;
+          if (
+            pc.connectionState === 'failed' ||
+            pc.connectionState === 'closed' ||
+            pc.connectionState === 'disconnected'
+          ) {
+            closeCleanly();
+          }
+        };
+
+        const flushPendingIce = async () => {
+          while (pendingIce.length > 0 && !isClosed) {
+            const nextCand = pendingIce.shift()!;
+            try {
+              await pc.addIceCandidate(nextCand);
+            } catch {
+              // ignore transient ICE candidate race
+            }
+          }
+        };
+
+        const managed: ManagedRtcConn = {
+          connId,
+          remotePeerId,
+          pc,
+          async applyAnswer(sdp: RTCSessionDescriptionInit) {
+            if (isClosed) return;
+            await pc.setRemoteDescription(sdp);
+            remoteDescSet = true;
+            await flushPendingIce();
+          },
+          receiveIceCandidate(cand: RTCIceCandidateInit) {
+            if (isClosed) return;
+            if (!remoteDescSet) {
+              pendingIce.push(cand);
+              return;
+            }
+            void pc.addIceCandidate(cand).catch(() => {});
+          },
+          closeCleanly,
+        };
+
+        // Helper for incoming offer side to set remote offer before flushing queued ICE
+        (managed as ManagedRtcConn & {
+          acceptRemoteOffer?: (sdp: RTCSessionDescriptionInit) => Promise<void>;
+        }).acceptRemoteOffer = async (sdp: RTCSessionDescriptionInit) => {
+          if (isClosed) return;
+          await pc.setRemoteDescription(sdp);
+          remoteDescSet = true;
+          await flushPendingIce();
+        };
+
+        managedConns.set(connId, managed);
+
+        const publicConn: PeerDataConnection = {
+          get peerId() {
+            return remotePeerId;
+          },
+          get open() {
+            return isOpen && !isClosed;
+          },
+          send(data: unknown) {
+            if (isClosed || destroyed) return;
+            const serialized = JSON.stringify(data);
+            sendQueue.push(serialized);
+            flushSendQueue();
+          },
+          close() {
+            closeCleanly();
+          },
+          onData(handler) {
+            dataHandlers.add(handler);
+            return () => dataHandlers.delete(handler);
+          },
+          onOpen(handler) {
+            openHandlers.add(handler);
+            if (isOpen && !isClosed) {
+              queueMicrotask(() => {
+                if (isOpen && !isClosed && openHandlers.has(handler)) {
+                  handler();
+                }
+              });
+            }
+            return () => openHandlers.delete(handler);
+          },
+          onClose(handler) {
+            closeHandlers.add(handler);
+            return () => closeHandlers.delete(handler);
+          },
+          onError(handler) {
+            connErrHandlers.add(handler);
+            return () => connErrHandlers.delete(handler);
+          },
+        };
+
+        return { managed, publicConn };
+      };
+
+      const handleSignal = (pkt: LocalWebRtcSignalPacket) => {
+        if (destroyed || pkt.senderToken === token) return;
+
+        if (pkt.kind === 'claim-probe' && pkt.peerId === requestedId) {
+          sendSignal({
+            kind: 'claim-conflict',
+            peerId: requestedId,
+            probeId: pkt.probeId,
+          });
+          return;
+        }
+
+        if (
+          pkt.kind === 'webrtc-offer' &&
+          pkt.toPeerId === requestedId &&
+          pkt.connId &&
+          pkt.fromPeerId &&
+          pkt.sdp
+        ) {
+          const pc = new RTCPeerConnection({ iceServers: [] });
+          const { managed, publicConn } = createManagedRtcConnection(
+            pkt.connId,
+            pkt.fromPeerId,
+            pc
+          );
+          for (const h of incomingHandlers) {
+            h(publicConn);
+          }
+
+          const acceptOffer = (
+            managed as ManagedRtcConn & {
+              acceptRemoteOffer: (sdp: RTCSessionDescriptionInit) => Promise<void>;
+            }
+          ).acceptRemoteOffer;
+
+          void (async () => {
+            try {
+              await acceptOffer(pkt.sdp!);
+              if (destroyed) return;
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              sendSignal({
+                kind: 'webrtc-answer',
+                connId: pkt.connId,
+                fromPeerId: requestedId,
+                toPeerId: pkt.fromPeerId,
+                sdp: { type: answer.type, sdp: answer.sdp },
+              });
+            } catch {
+              managed.closeCleanly();
+            }
+          })();
+          return;
+        }
+
+        if (
+          pkt.kind === 'webrtc-answer' &&
+          pkt.toPeerId === requestedId &&
+          pkt.connId &&
+          pkt.sdp
+        ) {
+          const existing = managedConns.get(pkt.connId);
+          if (existing) {
+            void existing.applyAnswer(pkt.sdp).catch(() => {
+              existing.closeCleanly();
+            });
+          }
+          return;
+        }
+
+        if (
+          pkt.kind === 'webrtc-ice' &&
+          pkt.toPeerId === requestedId &&
+          pkt.connId &&
+          pkt.candidate
+        ) {
+          managedConns.get(pkt.connId)?.receiveIceCandidate(pkt.candidate);
+          return;
+        }
+
+        if (pkt.kind === 'peer-destroyed' && pkt.peerId) {
+          for (const c of Array.from(managedConns.values())) {
+            if (c.remotePeerId === pkt.peerId) {
+              c.closeCleanly();
+            }
+          }
+        }
+      };
+
+      localWebRtcSignalListeners.add(handleSignal);
+
+      const cleanupNode = () => {
+        if (destroyed) return;
+        destroyed = true;
+        localClaimedWebRtcPeers.delete(requestedId);
+        localWebRtcSignalListeners.delete(handleSignal);
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('beforeunload', cleanupNode);
+        }
+        sendSignal({
+          kind: 'peer-destroyed',
+          peerId: requestedId,
+        });
+        for (const c of Array.from(managedConns.values())) {
+          c.closeCleanly();
+        }
+        managedConns.clear();
+        if (bc) {
+          bc.removeEventListener('message', onBcMessage);
+          bc.close();
+        }
+      };
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('beforeunload', cleanupNode);
+      }
+
+      return {
+        get id() {
+          return requestedId;
+        },
+        get destroyed() {
+          return destroyed;
+        },
+        connect(targetPeerId: string): PeerDataConnection {
+          const connId = `dc-${randomId(10)}`;
+          const pc = new RTCPeerConnection({ iceServers: [] });
+          const dc = pc.createDataChannel('nnc-p2p-room', { ordered: true });
+          const { managed, publicConn } = createManagedRtcConnection(
+            connId,
+            targetPeerId,
+            pc,
+            dc
+          );
+
+          void (async () => {
+            try {
+              const offer = await pc.createOffer();
+              if (destroyed) return;
+              await pc.setLocalDescription(offer);
+              sendSignal({
+                kind: 'webrtc-offer',
+                connId,
+                fromPeerId: requestedId,
+                toPeerId: targetPeerId,
+                sdp: { type: offer.type, sdp: offer.sdp },
+              });
+            } catch {
+              managed.closeCleanly();
+            }
+          })();
+
+          return publicConn;
+        },
+        onIncomingConnection(handler) {
+          incomingHandlers.add(handler);
+          return () => incomingHandlers.delete(handler);
+        },
+        onDisconnected(handler) {
+          disconnectedHandlers.add(handler);
+          return () => disconnectedHandlers.delete(handler);
+        },
+        onError(handler) {
+          errorHandlers.add(handler);
+          return () => errorHandlers.delete(handler);
+        },
+        destroy() {
+          cleanupNode();
+        },
+      };
+    },
+  };
+}
+
 let sharedBrowserLocalNetwork: InMemoryP2PNetwork | null = null;
 
 export function createLocalBroadcastDriver(): PeerTransportDriver {
+  if (
+    typeof window !== 'undefined' &&
+    typeof RTCPeerConnection === 'function' &&
+    typeof RTCPeerConnection.prototype?.createDataChannel === 'function'
+  ) {
+    return createLocalWebRtcDataChannelDriver();
+  }
   if (!sharedBrowserLocalNetwork) {
     sharedBrowserLocalNetwork = createInMemoryP2PNetwork({
       enableBroadcastChannel: true,

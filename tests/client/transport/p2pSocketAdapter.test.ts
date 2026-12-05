@@ -7,6 +7,7 @@ import {
 import { P2P_FILE_CHUNK_BYTES } from '../../../src/client/transport/p2pFileShare.js';
 import {
   createInMemoryP2PNetwork,
+  createLocalWebRtcDataChannelDriver,
   createP2PSocketAdapter,
   type P2PVirtualSocket,
 } from '../../../src/client/transport/p2pSocketAdapter.js';
@@ -490,5 +491,153 @@ describe('WebRTC P2P Virtual Socket, Failover & 64KB Chunked File Share', () => 
     }
 
     net.destroyAll();
+  });
+
+  it('establishes RTCDataChannel over createLocalWebRtcDataChannelDriver and records DataChannel telemetry', async () => {
+    class PairableDataChannel {
+      public readyState: RTCDataChannelState = 'connecting';
+      public bufferedAmount = 0;
+      public bufferedAmountLowThreshold = 0;
+      public onopen: (() => void) | null = null;
+      public onmessage: ((ev: MessageEvent) => void) | null = null;
+      public onclose: (() => void) | null = null;
+      public onerror: (() => void) | null = null;
+      public onbufferedamountlow: (() => void) | null = null;
+      public remotePeerChannel: PairableDataChannel | null = null;
+
+      public send(data: string): void {
+        const peer = this.remotePeerChannel;
+        if (!peer || peer.readyState !== 'open') return;
+        queueMicrotask(() => {
+          peer.onmessage?.({ data } as MessageEvent);
+        });
+      }
+
+      public close(): void {
+        if (this.readyState === 'closed') return;
+        this.readyState = 'closed';
+        this.onclose?.();
+        if (this.remotePeerChannel && this.remotePeerChannel.readyState !== 'closed') {
+          this.remotePeerChannel.close();
+        }
+      }
+    }
+
+    const offerRegistry = new Map<string, PairableMockPeerConnection>();
+    let offerCounter = 0;
+
+    class PairableMockPeerConnection {
+      public connectionState: RTCPeerConnectionState = 'new';
+      public onicecandidate: ((ev: RTCPeerConnectionIceEvent) => void) | null = null;
+      public ondatachannel: ((ev: RTCDataChannelEvent) => void) | null = null;
+      public onconnectionstatechange: (() => void) | null = null;
+      public createdChannel: PairableDataChannel | null = null;
+      private offerId = '';
+      private pairedPeer: PairableMockPeerConnection | null = null;
+
+      public createDataChannel(): RTCDataChannel {
+        const ch = new PairableDataChannel();
+        this.createdChannel = ch;
+        return ch as unknown as RTCDataChannel;
+      }
+
+      public async createOffer(): Promise<RTCSessionDescriptionInit> {
+        this.offerId = `offer-${++offerCounter}`;
+        offerRegistry.set(this.offerId, this);
+        return { type: 'offer', sdp: this.offerId };
+      }
+
+      public async setLocalDescription(_desc: RTCSessionDescriptionInit): Promise<void> {
+        queueMicrotask(() => {
+          this.onicecandidate?.({
+            candidate: {
+              candidate: 'candidate:1 1 udp 2122260223 127.0.0.1 50000 typ host',
+              sdpMid: '0',
+              sdpMLineIndex: 0,
+              toJSON: () => ({
+                candidate: 'candidate:1 1 udp 2122260223 127.0.0.1 50000 typ host',
+                sdpMid: '0',
+                sdpMLineIndex: 0,
+              }),
+            },
+          } as unknown as RTCPeerConnectionIceEvent);
+        });
+      }
+
+      public async setRemoteDescription(desc: RTCSessionDescriptionInit): Promise<void> {
+        if (desc.type === 'offer' && desc.sdp) {
+          const initiator = offerRegistry.get(desc.sdp);
+          if (initiator && initiator.createdChannel) {
+            this.pairedPeer = initiator;
+            initiator.pairedPeer = this;
+            const responderChannel = new PairableDataChannel();
+            initiator.createdChannel.remotePeerChannel = responderChannel;
+            responderChannel.remotePeerChannel = initiator.createdChannel;
+            this.ondatachannel?.({
+              channel: responderChannel as unknown as RTCDataChannel,
+            } as RTCDataChannelEvent);
+          }
+        } else if (desc.type === 'answer' && this.pairedPeer && this.createdChannel) {
+          const responderCh = this.createdChannel.remotePeerChannel!;
+          this.connectionState = 'connected';
+          this.pairedPeer.connectionState = 'connected';
+          this.createdChannel.readyState = 'open';
+          responderCh.readyState = 'open';
+          queueMicrotask(() => {
+            this.createdChannel?.onopen?.();
+            responderCh.onopen?.();
+          });
+        }
+      }
+
+      public async createAnswer(): Promise<RTCSessionDescriptionInit> {
+        return { type: 'answer', sdp: `answer-for-${this.pairedPeer?.offerId ?? ''}` };
+      }
+
+      public async addIceCandidate(): Promise<void> {}
+
+      public close(): void {
+        this.connectionState = 'closed';
+        this.createdChannel?.close();
+      }
+    }
+
+    vi.stubGlobal('RTCPeerConnection', PairableMockPeerConnection);
+    delete window.__nncP2PDataChannelStats;
+
+    const hostSock = createP2PSocketAdapter({
+      driver: createLocalWebRtcDataChannelDriver('test-webrtc-dc-bus'),
+      socketId: 'dc-host',
+    });
+    const guestSock = createP2PSocketAdapter({
+      driver: createLocalWebRtcDataChannelDriver('test-webrtc-dc-bus'),
+      socketId: 'dc-guest',
+    });
+    activeSockets.push(hostSock, guestSock);
+
+    const hostJoin = await emitAsync<RoomJoinAck>(hostSock, 'room:join', {
+      roomId: 'phong-webrtc-dc',
+      nickname: 'Minh DC',
+    });
+    expect(hostJoin.ok).toBe(true);
+    expect(hostSock.getRole()).toBe('host');
+
+    const guestJoin = await emitAsync<RoomJoinAck>(guestSock, 'room:join', {
+      roomId: 'phong-webrtc-dc',
+      nickname: 'Lan DC',
+    });
+    expect(guestJoin.ok).toBe(true);
+    expect(guestSock.getRole()).toBe('guest');
+    expect(guestJoin.room?.participants).toHaveLength(2);
+
+    const chatRes = await emitAsync<ChatSendAck>(guestSock, 'chat:send', {
+      text: 'Kết nối thẳng qua RTCDataChannel!',
+    });
+    expect(chatRes.ok).toBe(true);
+    const dcStats = (window as Window).__nncP2PDataChannelStats;
+    expect(dcStats?.messagesSent).toBeGreaterThan(0);
+    expect(dcStats?.bytesReceived).toBeGreaterThan(50);
+
+    vi.unstubAllGlobals();
   });
 });

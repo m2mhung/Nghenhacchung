@@ -23,7 +23,7 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
 
 declare global {
   interface Window {
-    __nncResolveP2PAudioUrl?: (url: string) => string;
+    __nncResolveP2PAudioUrl?: (url: string) => string | null | undefined;
   }
 }
 
