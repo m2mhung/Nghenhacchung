@@ -1,34 +1,102 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Disc3,
   Headphones,
   LogOut,
   Music2,
+  Pencil,
   Radio,
   Sparkles,
   Users,
   WifiOff,
+  X,
 } from 'lucide-react';
-import { useRoom } from './context/RoomContext.js';
-import { PlayerWorkspace } from './features/player/PlayerWorkspace.js';
-import { CommsPanel } from './features/comms/CommsPanel.js';
+import { useRoom } from './context/RoomContext';
+import { PlayerWorkspace } from './features/player/PlayerWorkspace';
+import { CommsPanel } from './features/comms/CommsPanel';
 
-function extractRoomCodeFromInput(raw: string): string {
+const NICKNAME_STORAGE_KEY = 'nnc_nickname';
+
+export function extractRoomCodeFromInput(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  try {
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      const parsed = new URL(trimmed);
+
+  if (trimmed.startsWith('?') || trimmed.startsWith('/')) {
+    try {
+      const parsed = new URL(trimmed, 'http://localhost');
       const fromQuery = parsed.searchParams.get('room');
-      if (fromQuery) return fromQuery.trim();
-      const lastSeg = parsed.pathname.split('/').filter(Boolean).pop();
-      return lastSeg ?? '';
+      if (fromQuery && fromQuery.trim()) {
+        return fromQuery.trim();
+      }
+    } catch {
+      // fall through
     }
-  } catch {
-    // treat as plain room code
   }
-  return trimmed;
+
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    (/[/?&]room=/i.test(trimmed) && !/\s/.test(trimmed))
+  ) {
+    try {
+      const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+      const parsed = new URL(candidate);
+      const fromQuery = parsed.searchParams.get('room');
+      if (fromQuery && fromQuery.trim()) {
+        return fromQuery.trim();
+      }
+      if (/^https?:\/\//i.test(trimmed)) {
+        const lastSeg = parsed.pathname.split('/').filter(Boolean).pop();
+        return lastSeg ? decodeURIComponent(lastSeg).trim() : '';
+      }
+    } catch {
+      // fall through to plain room code
+    }
+  }
+
+  return trimmed.replace(/^#+/, '').trim();
+}
+
+export function readInviteRoomFromSearch(search: string): string {
+  try {
+    const params = new URLSearchParams(search);
+    return params.get('room')?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function readStoredNickname(): string {
+  try {
+    return window.localStorage.getItem(NICKNAME_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredNickname(value: string): void {
+  try {
+    window.localStorage.setItem(NICKNAME_STORAGE_KEY, value);
+  } catch {
+    // ignore storage errors in restricted environments
+  }
+}
+
+function updateBrowserRoomQuery(nextRoomId: string | null): void {
+  try {
+    const url = new URL(window.location.href);
+    if (nextRoomId) {
+      if (url.searchParams.get('room') === nextRoomId) return;
+      url.searchParams.set('room', nextRoomId);
+    } else {
+      if (!url.searchParams.has('room')) return;
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // ignore URL errors in synthetic environments
+  }
 }
 
 export function App(): React.ReactElement {
@@ -44,17 +112,18 @@ export function App(): React.ReactElement {
     updateNickname,
   } = useRoom();
 
-  const [inviteRoomParam, setInviteRoomParam] = useState<string>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('room')?.trim() ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const activeRoomId = room?.roomId ?? roomId;
+  const isInsideRoom = Boolean(room && activeRoomId);
 
-  const [nicknameInput, setNicknameInput] = useState<string>(() => nickname || '');
-  const [roomCodeInput, setRoomCodeInput] = useState<string>(() => inviteRoomParam);
+  const [inviteRoomParam, setInviteRoomParam] = useState<string>(() =>
+    readInviteRoomFromSearch(window.location.search)
+  );
+  const [nicknameInput, setNicknameInput] = useState<string>(
+    () => nickname || readStoredNickname()
+  );
+  const [roomCodeInput, setRoomCodeInput] = useState<string>(() =>
+    readInviteRoomFromSearch(window.location.search)
+  );
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedToast, setCopiedToast] = useState<boolean>(false);
@@ -62,16 +131,72 @@ export function App(): React.ReactElement {
   const [editNameValue, setEditNameValue] = useState<string>('');
   const [mobileTab, setMobileTab] = useState<'player' | 'comms'>('player');
 
+  const wasInRoomRef = useRef<boolean>(isInsideRoom);
+  const toastTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!nicknameInput && nickname) {
       setNicknameInput(nickname);
     }
   }, [nickname, nicknameInput]);
 
-  const handleCreateRoom = async (e: React.FormEvent) => {
+  // Keep ?room=<roomId> synced when inside a room and clear ?room= on leave
+  useEffect(() => {
+    if (room && activeRoomId) {
+      wasInRoomRef.current = true;
+      updateBrowserRoomQuery(activeRoomId);
+    } else if (wasInRoomRef.current) {
+      wasInRoomRef.current = false;
+      setInviteRoomParam('');
+      setRoomCodeInput('');
+      setEditingName(false);
+      setCopiedToast(false);
+      updateBrowserRoomQuery(null);
+    }
+  }, [room, activeRoomId]);
+
+  // Sync invite query parameter on browser navigation while on landing screen
+  useEffect(() => {
+    if (isInsideRoom) return;
+    const handlePopState = () => {
+      const nextInvite = readInviteRoomFromSearch(window.location.search);
+      setInviteRoomParam(nextInvite);
+      setRoomCodeInput(nextInvite);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isInsideRoom]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const parsedPreviewCode = useMemo(() => {
+    const raw = roomCodeInput.trim();
+    if (!raw) return '';
+    const extracted = extractRoomCodeFromInput(raw);
+    if (extracted && extracted !== raw) {
+      return extracted;
+    }
+    return '';
+  }, [roomCodeInput]);
+
+  const handleNicknameInputChange = (value: string) => {
+    setNicknameInput(value);
+    if (value.trim()) {
+      writeStoredNickname(value.trim());
+    }
+  };
+
+  const handleCreateRoom = async (e: React.FormEvent | React.MouseEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     const display = nicknameInput.trim() || 'Bạn nghe nhạc';
+    writeStoredNickname(display);
     setSubmitting(true);
     const result = await createRoom(display);
     setSubmitting(false);
@@ -85,10 +210,11 @@ export function App(): React.ReactElement {
     setErrorMsg(null);
     const targetCode = extractRoomCodeFromInput(inviteRoomParam || roomCodeInput);
     if (!targetCode) {
-      setErrorMsg('Vui lòng nhập mã phòng hoặc dán link mời.');
+      setErrorMsg('Vui lòng nhập mã phòng hoặc dán link mời hợp lệ.');
       return;
     }
     const display = nicknameInput.trim() || 'Bạn nghe nhạc';
+    writeStoredNickname(display);
     setSubmitting(true);
     const result = await joinRoom(targetCode, display);
     setSubmitting(false);
@@ -97,41 +223,81 @@ export function App(): React.ReactElement {
     }
   };
 
+  const handleSwitchFromInviteToCreate = () => {
+    setErrorMsg(null);
+    setInviteRoomParam('');
+    setRoomCodeInput('');
+    updateBrowserRoomQuery(null);
+  };
+
   const handleCopyInviteLink = async () => {
-    if (!roomId) return;
-    const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
+    if (!activeRoomId) return;
+    const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(activeRoomId)}`;
     try {
-      await navigator.clipboard.writeText(inviteUrl);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(inviteUrl);
+      }
     } catch {
-      // ignore clipboard errors in non-HTTPS contexts
+      // ignore clipboard errors in restricted contexts
     }
     setCopiedToast(true);
-    window.setTimeout(() => setCopiedToast(false), 2400);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setCopiedToast(false);
+      toastTimerRef.current = null;
+    }, 2600);
+  };
+
+  const handleLeaveRoom = () => {
+    setInviteRoomParam('');
+    setRoomCodeInput('');
+    setEditingName(false);
+    setCopiedToast(false);
+    leaveRoom();
+    updateBrowserRoomQuery(null);
   };
 
   const handleSaveNickname = (e: React.FormEvent) => {
     e.preventDefault();
-    if (editNameValue.trim()) {
-      updateNickname(editNameValue.trim());
+    const cleaned = editNameValue.trim();
+    if (cleaned) {
+      writeStoredNickname(cleaned);
+      updateNickname(cleaned);
+      setNicknameInput(cleaned);
     }
     setEditingName(false);
   };
 
-  // Landing / Onboarding Screen
-  if (!room || !roomId) {
+  // Landing & Invite-Link Onboarding Screen
+  if (!room || !activeRoomId) {
     return (
-      <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-slate-950 px-4 py-12 text-slate-100">
-        <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-indigo-600/20 blur-3xl" />
-        <div className="pointer-events-none absolute bottom-0 right-10 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div className="studio-lounge-bg relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10 text-slate-100">
+        {/* Studio ambient vinyl glow accents */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-36 left-1/2 h-[28rem] w-[28rem] -translate-x-1/2 rounded-full bg-indigo-500/15 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-24 right-8 h-80 w-80 rounded-full bg-amber-500/10 blur-3xl"
+        />
 
-        <div className="relative z-10 w-full max-w-md rounded-3xl border border-slate-800/90 bg-slate-900/85 p-8 shadow-2xl backdrop-blur-xl">
+        <div className="relative z-10 w-full max-w-md rounded-3xl border border-slate-800/90 bg-slate-900/85 p-7 shadow-2xl shadow-black/60 backdrop-blur-xl sm:p-8">
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30">
-              <Headphones className="h-7 w-7" />
+            <div className="studio-vinyl-emblem relative mb-4 flex h-16 w-16 items-center justify-center rounded-full text-amber-300">
+              <Headphones className="h-7 w-7 text-white drop-shadow" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">NgheNhacChung</h1>
-            <p className="mt-1.5 text-sm text-slate-400">
-              Phòng nghe nhạc đồng bộ thời gian thực, trò chuyện & Voice Chat trực tiếp cùng bạn bè
+            <span className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-3 py-0.5 text-[11px] font-medium tracking-wide text-indigo-300">
+              <Disc3 className="h-3 w-3 text-amber-400" />
+              Studio Vinyl Lounge
+            </span>
+            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[1.65rem]">
+              Nghe Nhạc Chung
+            </h1>
+            <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+              Không gian nghe nhạc đồng bộ thời gian thực, trò chuyện &amp; Voice Chat trực tiếp cùng bạn bè
             </p>
           </div>
 
@@ -139,9 +305,9 @@ export function App(): React.ReactElement {
             <div>
               <label
                 htmlFor="nickname-input"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
               >
-                Biệt danh của bạn
+                Biệt danh hiển thị
               </label>
               <input
                 id="nickname-input"
@@ -149,37 +315,49 @@ export function App(): React.ReactElement {
                 type="text"
                 maxLength={32}
                 value={nicknameInput}
-                onChange={(e) => setNicknameInput(e.target.value)}
-                placeholder="Ví dụ: Minh, Lan..."
-                className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30"
+                onChange={(e) => handleNicknameInputChange(e.target.value)}
+                placeholder="Nhập tên của bạn (vd: Minh, Lan...)"
+                className="w-full rounded-xl border border-slate-700/80 bg-slate-950/85 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30"
               />
             </div>
 
             {inviteRoomParam ? (
-              <form onSubmit={handleJoinRoom} className="space-y-3">
-                <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
-                  Bạn được mời vào phòng <strong className="font-semibold">#{inviteRoomParam}</strong>
+              <form onSubmit={handleJoinRoom} className="space-y-3.5">
+                <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-indigo-500/15 via-slate-900/90 to-amber-500/10 p-4">
+                  <p className="text-xs font-medium text-indigo-200/90">
+                    Lời mời tham gia phòng nghe nhạc trực tiếp
+                  </p>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <span
+                      data-testid="invited-room-code"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-slate-950/80 px-2.5 py-1 font-mono text-sm font-semibold text-amber-300"
+                    >
+                      #{inviteRoomParam}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Sẵn sàng đồng bộ</span>
+                  </div>
                 </div>
+
                 <button
                   type="submit"
                   data-testid="join-room-submit"
                   disabled={submitting}
-                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:to-violet-500 disabled:opacity-60"
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Music2 className="h-4 w-4" />
-                  {submitting
-                    ? 'Đang kết nối...'
-                    : `Vào phòng ${inviteRoomParam} & Bật âm thanh`}
+                  <Music2 className="h-4 w-4 shrink-0" />
+                  <span>
+                    {submitting
+                      ? 'Đang kết nối vào phòng...'
+                      : `Vào phòng ${inviteRoomParam} & Bật âm thanh`}
+                  </span>
                 </button>
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setInviteRoomParam('');
-                    setRoomCodeInput('');
-                  }}
-                  className="w-full text-center text-xs text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline"
+                  onClick={handleSwitchFromInviteToCreate}
+                  className="w-full cursor-pointer py-1 text-center text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline"
                 >
-                  Hoặc tạo một phòng nghe nhạc mới
+                  Hoặc tạo phòng mới / nhập mã phòng khác
                 </button>
               </form>
             ) : (
@@ -189,13 +367,13 @@ export function App(): React.ReactElement {
                   data-testid="create-room-btn"
                   disabled={submitting}
                   onClick={handleCreateRoom}
-                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:to-violet-500 disabled:opacity-60"
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Sparkles className="h-4 w-4" />
-                  {submitting ? 'Đang khởi tạo...' : 'Tạo phòng nghe nhạc mới'}
+                  <Sparkles className="h-4 w-4 shrink-0 text-amber-200" />
+                  <span>{submitting ? 'Đang khởi tạo...' : 'Tạo phòng nghe nhạc mới'}</span>
                 </button>
 
-                <div className="relative flex items-center py-1">
+                <div className="relative flex items-center py-0.5">
                   <div className="flex-grow border-t border-slate-800" />
                   <span className="mx-3 flex-shrink text-xs text-slate-500">
                     hoặc vào phòng có sẵn
@@ -203,23 +381,34 @@ export function App(): React.ReactElement {
                   <div className="flex-grow border-t border-slate-800" />
                 </div>
 
-                <form onSubmit={handleJoinRoom} className="flex gap-2">
-                  <input
-                    data-testid="room-code-input"
-                    type="text"
-                    value={roomCodeInput}
-                    onChange={(e) => setRoomCodeInput(e.target.value)}
-                    placeholder="Nhập mã phòng hoặc link mời..."
-                    className="min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-500"
-                  />
-                  <button
-                    type="submit"
-                    data-testid="join-room-submit"
-                    disabled={submitting}
-                    className="cursor-pointer rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:opacity-60"
-                  >
-                    Vào phòng
-                  </button>
+                <form onSubmit={handleJoinRoom} className="space-y-2">
+                  <div className="flex gap-2">
+                    <input
+                      data-testid="room-code-input"
+                      type="text"
+                      value={roomCodeInput}
+                      onChange={(e) => setRoomCodeInput(e.target.value)}
+                      placeholder="Mã phòng hoặc dán link mời (?room=...)"
+                      aria-label="Mã phòng hoặc link mời"
+                      className="min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="join-room-submit"
+                      disabled={submitting}
+                      className="shrink-0 cursor-pointer rounded-xl border border-slate-700 bg-slate-800/95 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-indigo-500/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Vào phòng
+                    </button>
+                  </div>
+                  {parsedPreviewCode && (
+                    <p className="px-1 text-xs text-indigo-300">
+                      Đã nhận diện mã phòng từ link mời:{' '}
+                      <span className="font-mono font-semibold text-amber-300">
+                        #{parsedPreviewCode}
+                      </span>
+                    </p>
+                  )}
                 </form>
               </>
             )}
@@ -227,21 +416,24 @@ export function App(): React.ReactElement {
             {errorMsg && (
               <p
                 role="alert"
-                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300"
+                className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
               >
                 {errorMsg}
               </p>
             )}
 
-            <div className="flex items-center justify-center gap-2 pt-1 text-xs text-slate-500">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  connected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
-                }`}
-              />
-              <span>
-                {connected ? 'Máy chủ đồng bộ sẵn sàng' : 'Đang kết nối máy chủ đồng bộ...'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-4 text-xs text-slate-400">
+              <div className="inline-flex items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    connected ? 'bg-emerald-400 shadow-sm shadow-emerald-400/60' : 'animate-pulse bg-amber-400'
+                  }`}
+                />
+                <span>
+                  {connected ? 'Máy chủ đồng bộ sẵn sàng' : 'Đang kết nối máy chủ đồng bộ...'}
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500">YouTube · SoundCloud · MP3 · Voice</span>
             </div>
           </div>
         </div>
@@ -249,74 +441,126 @@ export function App(): React.ReactElement {
     );
   }
 
-  // Active Listening Lounge Shell
+  // Active Studio Vinyl Lounge Shell
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
+    <div className="studio-lounge-bg flex min-h-screen flex-col text-slate-100">
+      {/* Subtle Amber Reconnection Banner (never unmounts workspace) */}
       {reconnecting && (
         <div
           role="status"
-          className="flex items-center justify-center gap-2 bg-amber-500/20 px-4 py-2 text-xs font-medium text-amber-200"
+          data-testid="reconnecting-banner"
+          className="flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur"
         >
-          <WifiOff className="h-3.5 w-3.5" />
-          Đang kết nối lại phòng nghe nhạc và đồng bộ vị trí bài hát...
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span>
+            Mất kết nối tạm thời — đang tự động kết nối lại phòng nghe và đồng bộ vị trí nhạc...
+          </span>
         </div>
       )}
 
-      {/* Room Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+      {/* Toast Notification for Invite Copy */}
+      {copiedToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="copy-invite-toast"
+          className="animate-studio-toast fixed top-16 right-4 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-semibold text-emerald-300 shadow-xl shadow-black/50 backdrop-blur-md sm:right-6"
+        >
+          <Check className="h-4 w-4 text-emerald-400" />
+          <span>Đã sao chép link mời!</span>
+        </div>
+      )}
+
+      {/* Active Room Studio Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white">
-              <Headphones className="h-5 w-5" />
+          {/* Brand Logo & Room Code Badge */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="studio-vinyl-emblem flex h-10 w-10 shrink-0 items-center justify-center rounded-full">
+              <Headphones className="h-5 w-5 text-white" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold tracking-tight text-white">NgheNhacChung</span>
-                <span className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-xs text-indigo-300">
-                  #{roomId}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-base font-bold tracking-tight text-white">
+                  Nghe Nhạc Chung
+                </span>
+                <span
+                  title="Mã phòng hiện tại"
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300"
+                >
+                  <span className="text-indigo-300/80">#</span>
+                  <span data-testid="active-room-id">{activeRoomId}</span>
                 </span>
               </div>
-              <p className="text-xs text-slate-400">{room.name}</p>
+              <p className="truncate text-xs text-slate-400">
+                {room.name || `Phòng nghe #${activeRoomId}`}
+              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Listener Count, Inline Nickname Editor, Copy Invite & Leave Controls */}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
             <div
               title="Số người đang trực tuyến trong phòng"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200"
             >
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />
               <Users className="h-3.5 w-3.5 text-emerald-400" />
-              <span data-testid="online-count">{room.participants.length}</span>
-              <span className="hidden sm:inline text-slate-400">đang nghe</span>
+              <span data-testid="online-count" className="font-semibold text-white">
+                {room.participants.length}
+              </span>
+              <span className="text-slate-400">người đang nghe</span>
             </div>
 
             {editingName ? (
               <form onSubmit={handleSaveNickname} className="flex items-center gap-1.5">
                 <input
+                  data-testid="edit-nickname-input"
                   type="text"
                   maxLength={32}
                   value={editNameValue}
                   onChange={(e) => setEditNameValue(e.target.value)}
-                  className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setEditingName(false);
+                    }
+                  }}
+                  aria-label="Đổi biệt danh hiển thị"
+                  className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:ring-2 focus:ring-indigo-500/30 sm:w-36"
                   autoFocus
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white"
+                  data-testid="save-nickname-btn"
+                  className="cursor-pointer rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-indigo-500"
                 >
                   Lưu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingName(false)}
+                  aria-label="Huỷ đổi tên"
+                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-400 transition hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </form>
             ) : (
               <button
                 type="button"
+                data-testid="edit-nickname-btn"
                 onClick={() => {
                   setEditNameValue(nickname);
                   setEditingName(true);
                 }}
-                className="cursor-pointer rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 transition hover:border-slate-700 hover:text-white"
+                title="Nhấn để đổi biệt danh của bạn"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white"
               >
-                Bạn: <strong className="font-semibold text-white">{nickname}</strong>
+                <span className="hidden sm:inline text-slate-400">Bạn:</span>
+                <strong className="max-w-[7.5rem] truncate font-semibold text-white">
+                  {nickname}
+                </strong>
+                <Pencil className="h-3 w-3 text-slate-400" />
               </button>
             )}
 
@@ -324,12 +568,12 @@ export function App(): React.ReactElement {
               type="button"
               data-testid="copy-invite-btn"
               onClick={handleCopyInviteLink}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500"
             >
               {copiedToast ? (
                 <>
-                  <Check className="h-3.5 w-3.5" />
-                  <span>Đã sao chép link phòng!</span>
+                  <Check className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>Đã sao chép link mời!</span>
                 </>
               ) : (
                 <>
@@ -341,61 +585,87 @@ export function App(): React.ReactElement {
 
             <button
               type="button"
-              onClick={leaveRoom}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+              data-testid="leave-room-btn"
+              onClick={handleLeaveRoom}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Rời phòng</span>
+              <span>Rời phòng</span>
             </button>
           </div>
         </div>
 
-        {/* Mobile View Switcher (keeps both trees mounted to preserve audio & WebRTC) */}
-        <div className="flex border-t border-slate-800/80 lg:hidden">
+        {/* Mobile View Switcher (< 1024px) — toggles CSS display ONLY, never unmounts DOM */}
+        <div
+          role="tablist"
+          aria-label="Chuyển đổi chế độ xem trên di động"
+          className="flex border-t border-slate-800/80 bg-slate-950/70 lg:hidden"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={mobileTab === 'player'}
+            data-testid="mobile-tab-player"
             onClick={() => setMobileTab('player')}
-            className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition ${
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
               mobileTab === 'player'
-                ? 'border-b-2 border-indigo-500 text-indigo-300'
-                : 'text-slate-400'
+                ? 'border-b-2 border-indigo-400 bg-indigo-500/10 text-white'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Radio className="h-3.5 w-3.5" />
-            Phát nhạc ({room.queue.length})
+            <span>🎵 Nghe nhạc</span>
+            {room.queue.length > 0 && (
+              <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                {room.queue.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mobileTab === 'comms'}
+            data-testid="mobile-tab-comms"
             onClick={() => setMobileTab('comms')}
-            className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition ${
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
               mobileTab === 'comms'
-                ? 'border-b-2 border-indigo-500 text-indigo-300'
-                : 'text-slate-400'
+                ? 'border-b-2 border-indigo-400 bg-indigo-500/10 text-white'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Users className="h-3.5 w-3.5" />
-            Voice & Chat ({room.messages.length})
+            <span>💬 Trò chuyện &amp; Voice</span>
+            {room.messages.length > 0 && (
+              <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                {room.messages.length}
+              </span>
+            )}
           </button>
         </div>
       </header>
 
-      {/* Main Responsive 2-Column Vinyl Lounge Layout (NEVER unmounts PlayerWorkspace or CommsPanel) */}
-      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+      {/* Responsive 2-Column Studio Vinyl Lounge (~62% PlayerWorkspace / ~38% CommsPanel on >=1024px).
+          CRITICAL: Uses CSS hidden/block so PlayerWorkspace and CommsPanel NEVER unmount! */}
+      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-start gap-6 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6">
         <div
-          className={`lg:col-span-7 xl:col-span-8 ${
-            mobileTab === 'player' ? 'block' : 'hidden lg:block'
-          }`}
+          data-testid="player-workspace-pane"
+          className={mobileTab === 'player' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}
         >
           <PlayerWorkspace />
         </div>
         <div
-          className={`lg:col-span-5 xl:col-span-4 ${
-            mobileTab === 'comms' ? 'block' : 'hidden lg:block'
-          }`}
+          data-testid="comms-panel-pane"
+          className={mobileTab === 'comms' ? 'block min-w-0 h-full' : 'hidden min-w-0 h-full lg:block'}
         >
           <CommsPanel />
         </div>
       </main>
+
+      {/* Subtle Studio Status Footer */}
+      <footer className="border-t border-slate-900/90 bg-slate-950/60 px-4 py-2.5 text-center text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <Radio className="h-3 w-3 text-indigo-400" />
+          Nghe Nhạc Chung · Đồng bộ thời gian thực &amp; P2P Voice Lounge
+        </span>
+      </footer>
     </div>
   );
 }
