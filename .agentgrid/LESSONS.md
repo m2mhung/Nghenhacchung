@@ -19,3 +19,10 @@ Mọi worker và checker đọc file này trước khi bắt đầu làm hoặc 
 ## 3. Đồng bộ kiểu toàn cục `Window` khi chạy nhiều nhánh song song
 - **Vấn đề gặp phải (T-6 + T-7):** Hai nhánh song song cùng khai báo `declare global { interface Window { __nncResolveP2PAudioUrl?: ... } }` với kiểu trả về lệch nhau (`string` vs `string | null | undefined`) gây lỗi `TS2717` khi gộp.
 - **Nguyên tắc:** Chỉ khai báo mở rộng `Window` tại một nơi chuẩn hoặc dùng đúng chữ ký đã có trong codebase, không khai báo trùng lặp khác kiểu.
+
+## 4. Đồng bộ Vercel Production CLI & Nâng `CACHE_NAME` Service Worker khi được uỷ quyền đẩy Live
+- **Vấn đề gặp phải (sau T-17):** Dự án Vercel Production (`novia12/nghe-nhac-chung` → `https://nghenhacchung.vercel.app`) **không** tự động build qua GitHub webhook từ `m2mhung/Nghenhacchung.git` mà triển khai qua Vercel CLI cục bộ (`npx --no-install vercel --prod --yes`, tài khoản đã đăng nhập sẵn). Nếu chỉ chạy `git push origin main` mà không deploy Vercel CLI thì trang live vẫn phục vụ bundle cũ.
+- **Quy tắc vận hành bắt buộc cho PM (khi có yêu cầu mới của Owner được uỷ quyền đẩy live):**
+  1. Nếu thay đổi tài nguyên app-shell / UI tĩnh liên quan tới PWA cache, nhớ yêu cầu worker tăng phiên bản `CACHE_NAME` trong `public/sw.js` để trình duyệt đã cài PWA xoá cache cũ ngay lập tức.
+  2. Ngay sau bước `git push origin main` (đã qua kiểm định độc lập + quét sạch 0 secret), chạy `npx --no-install vercel --prod --yes` để đồng bộ bản Production mới nhất lên `https://nghenhacchung.vercel.app`.
+  3. Kiểm chứng thực tế trực tiếp trên `https://nghenhacchung.vercel.app` (ví dụ gọi `/api/health`, `POST /api/rooms`, kiểm tra bundle/HTML live) đạt chuẩn 100% **trước** khi gửi báo cáo hoàn tất về Portfolio MOA.
