@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { clearMediaSession } from '../../lib/platformAudio.js';
+import { clearMediaSession, teardownPlatformAudioForSleep } from '../../lib/platformAudio.js';
 import { isStandaloneDisplayMode } from '../pwa/usePwaInstall.js';
 import { SleepShutdownScreen } from './SleepShutdownScreen.js';
 
@@ -138,6 +138,13 @@ export function SleepTimerProvider({ children }: SleepTimerProviderProps): React
     setRemainingSec(0);
     setSleepFadeFactor(0);
     setIsSleeping(true);
+
+    // Tear down body-mounted platform audio & YouTube singletons completely
+    try {
+      teardownPlatformAudioForSleep();
+    } catch {
+      // ignore platform audio teardown errors in synthetic environments
+    }
 
     // Clear OS / lock-screen MediaSession metadata & handlers safely
     try {

@@ -23,6 +23,7 @@ export interface NavigatorLike {
 
 export type AudioUnlockListener = (unlocked: boolean) => void;
 export type SyncGestureUnlockCallback = () => void;
+export type PlatformSleepCleanupCallback = () => void;
 
 export interface MediaSessionRoomSocket {
   emit(event: 'playback:play'): unknown;
@@ -60,6 +61,8 @@ let audioUnlockedState = false;
 const unlockListeners = new Set<AudioUnlockListener>();
 const syncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
 const persistentSyncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
+const sleepCleanupCallbacks = new Set<PlatformSleepCleanupCallback>();
+const persistentSleepCleanupCallbacks = new Set<PlatformSleepCleanupCallback>();
 
 function invokeSyncGestureUnlockCallbacks(): void {
   const seen = new Set<SyncGestureUnlockCallback>();
@@ -77,6 +80,26 @@ function invokeSyncGestureUnlockCallbacks(): void {
       cb();
     } catch {
       // Ignore callback errors inside user gesture turn
+    }
+  }
+}
+
+function invokeSleepCleanupCallbacks(): void {
+  const seen = new Set<PlatformSleepCleanupCallback>();
+  for (const cb of Array.from(persistentSleepCleanupCallbacks)) {
+    seen.add(cb);
+    try {
+      cb();
+    } catch {
+      // Ignore cleanup callback errors during sleep shutdown
+    }
+  }
+  for (const cb of Array.from(sleepCleanupCallbacks)) {
+    if (seen.has(cb)) continue;
+    try {
+      cb();
+    } catch {
+      // Ignore cleanup callback errors during sleep shutdown
     }
   }
 }
@@ -99,6 +122,26 @@ export function registerSyncGestureUnlock(
   syncGestureUnlockCallbacks.add(cb);
   return () => {
     syncGestureUnlockCallbacks.delete(cb);
+  };
+}
+
+/**
+ * Registers a cleanup callback invoked when `teardownPlatformAudioForSleep()` executes
+ * (e.g. pausing singleton `YT.Player` and hiding `#nnc-yt-singleton-host`).
+ */
+export function registerPlatformSleepCleanup(
+  cb: PlatformSleepCleanupCallback,
+  options?: { persistent?: boolean }
+): () => void {
+  if (options?.persistent) {
+    persistentSleepCleanupCallbacks.add(cb);
+    return () => {
+      persistentSleepCleanupCallbacks.delete(cb);
+    };
+  }
+  sleepCleanupCallbacks.add(cb);
+  return () => {
+    sleepCleanupCallbacks.delete(cb);
   };
 }
 
@@ -220,6 +263,62 @@ export function subscribeAudioUnlock(listener: AudioUnlockListener): () => void 
 }
 
 /**
+ * Tears down body-mounted platform audio & YouTube singletons when Sleep Timer shuts down:
+ * - Pauses `sharedUnlockedAudioEl`, clears its `src`, removes it from `document.body`, and resets
+ *   primed/owner/unlocked state (notifying `unlockListeners` with `false`) so `document.querySelectorAll('audio').length === 0`
+ *   during `<SleepShutdownScreen />` and subsequent wake gestures cleanly re-create & re-prime it.
+ * - Suspends `sharedAudioContext` if currently `'running'`.
+ * - Invokes registered sleep cleanup callbacks (e.g. pausing `singletonPlayer` & hiding `#nnc-yt-singleton-host`).
+ */
+export function teardownPlatformAudioForSleep(): void {
+  if (sharedUnlockedAudioEl) {
+    try {
+      sharedUnlockedAudioEl.pause();
+      sharedUnlockedAudioEl.removeAttribute('src');
+      sharedUnlockedAudioEl.playbackRate = 1;
+      sharedUnlockedAudioEl.remove();
+    } catch {
+      // Ignore DOM cleanup errors
+    }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      const strayEls = document.querySelectorAll<HTMLAudioElement>(
+        'audio[data-testid="youtube-direct-audio"]'
+      );
+      for (const el of Array.from(strayEls)) {
+        el.pause();
+        el.removeAttribute('src');
+        el.remove();
+      }
+    } catch {
+      // Ignore synthetic DOM errors
+    }
+  }
+
+  sharedUnlockedAudioEl = null;
+  sharedAudioPrimed = false;
+  sharedAudioActiveOwner = null;
+  audioUnlockedState = false;
+  notifyAudioUnlockListeners(false);
+
+  if (sharedAudioContext && String(sharedAudioContext.state) === 'running') {
+    try {
+      if (typeof sharedAudioContext.suspend === 'function') {
+        const maybePromise = sharedAudioContext.suspend();
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          void maybePromise.catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore suspend errors in partial AudioContext mocks
+    }
+  }
+
+  invokeSleepCleanupCallbacks();
+}
+
+/**
  * Resets internal singleton state for unit tests.
  */
 export function resetPlatformAudioForTests(): void {
@@ -249,6 +348,7 @@ export function resetPlatformAudioForTests(): void {
   audioUnlockedState = false;
   unlockListeners.clear();
   syncGestureUnlockCallbacks.clear();
+  sleepCleanupCallbacks.clear();
 }
 
 function primeSharedAudioSynchronously(): void {

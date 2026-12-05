@@ -3,6 +3,7 @@ import {
   applyInlineAudioAttributes,
   detectPlatformCapabilities,
   isStandaloneDisplayMode,
+  registerPlatformSleepCleanup,
   registerSyncGestureUnlock,
   releaseSharedUnlockedAudio,
 } from '../../../lib/platformAudio.js';
@@ -426,9 +427,32 @@ function syncBlessYouTubeSingleton(): void {
   }
 }
 
+function teardownYouTubeSingletonForSleep(): void {
+  activeSingletonOwner = null;
+  singletonGesturePrimed = false;
+
+  if (singletonPlayer) {
+    try {
+      singletonPlayer.pauseVideo?.();
+    } catch {
+      // ignore postMessage / mock errors during sleep teardown
+    }
+  }
+
+  if (singletonHostEl) {
+    applyHiddenSingletonHostStyles(singletonHostEl);
+  } else if (typeof document !== 'undefined') {
+    const existingHost = document.getElementById(YOUTUBE_SINGLETON_HOST_ID);
+    if (existingHost) {
+      applyHiddenSingletonHostStyles(existingHost);
+    }
+  }
+}
+
 // Register persistent synchronous unlock callback so tapping "Tạo phòng", "Vào phòng", or
 // "🔊 Bật âm thanh & đồng bộ ngay" synchronously blesses the singleton YT.Player in 0 awaits!
 registerSyncGestureUnlock(syncBlessYouTubeSingleton, { persistent: true });
+registerPlatformSleepCleanup(teardownYouTubeSingletonForSleep, { persistent: true });
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && !isJsdomEnv()) {
   const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { webdriver?: boolean }) : undefined;

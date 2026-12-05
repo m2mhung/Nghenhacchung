@@ -9,6 +9,11 @@ import {
   type TypedClientSocket,
 } from '../../../src/client/context/RoomContext.js';
 import { App } from '../../../src/client/App.js';
+import {
+  getYouTubeSingletonHostElement,
+  prewarmYouTubeSingleton,
+  resetYouTubeLoaderForTests,
+} from '../../../src/client/features/player/adapters/YouTubeAdapter.js';
 import type {
   AdapterFactory,
   PlayerAdapter,
@@ -20,6 +25,14 @@ import {
   formatSleepCountdownMmSs,
   SleepTimerProvider,
 } from '../../../src/client/features/sleep-timer/index.js';
+import {
+  isAudioUnlocked,
+  isSharedAudioPrimed,
+  resetPlatformAudioForTests,
+  subscribeAudioUnlock,
+  teardownPlatformAudioForSleep,
+  unlockPlatformAudio,
+} from '../../../src/client/lib/platformAudio.js';
 import type { PlaybackState, RoomSnapshot, TrackItem } from '../../../src/shared/types.js';
 
 interface ControllableMockAdapter extends PlayerAdapter {
@@ -193,6 +206,9 @@ function createTestRoomContext(
 
 describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integration Suite', () => {
   beforeEach(() => {
+    resetYouTubeLoaderForTests();
+    resetPlatformAudioForTests();
+    delete window.YT;
     vi.useFakeTimers();
     vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(async () => {});
     vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
@@ -202,6 +218,9 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
   });
 
   afterEach(() => {
+    resetYouTubeLoaderForTests();
+    resetPlatformAudioForTests();
+    delete window.YT;
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -610,5 +629,186 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     fireEvent.click(screen.getByTestId('sleep-custom-start-btn'));
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.queryByTestId('sleep-timer-countdown')).not.toBeInTheDocument();
+  });
+
+  it('tears down body-mounted youtube-direct-audio <audio>, suspends AudioContext, pauses/hides YT singleton on sleep shutdown, and cleanly re-primes after wake + unlockPlatformAudio()', async () => {
+    vi.spyOn(window, 'close').mockImplementation(() => {});
+
+    const createdContexts: MockAudioContext[] = [];
+    const resumeSpy = vi.fn(async function (this: MockAudioContext) {
+      this.state = 'running';
+    });
+    const suspendSpy = vi.fn(async function (this: MockAudioContext) {
+      this.state = 'suspended';
+    });
+
+    class MockAudioContext {
+      public state: AudioContextState = 'suspended';
+      public sampleRate = 44100;
+      public destination = { maxChannelCount: 2 };
+      public resume = resumeSpy;
+      public suspend = suspendSpy;
+      public close = vi.fn(async () => {
+        this.state = 'closed';
+      });
+      public createBuffer = vi.fn(() => ({ duration: 1 / 44100 } as unknown as AudioBuffer));
+      public createBufferSource = vi.fn(() => ({
+        buffer: null as AudioBuffer | null,
+        connect: vi.fn(),
+        start: vi.fn(),
+      }));
+
+      constructor() {
+        createdContexts.push(this);
+      }
+    }
+
+    const win = window as Window & typeof globalThis;
+    const savedAudioCtx = win.AudioContext;
+    Object.defineProperty(win, 'AudioContext', {
+      value: MockAudioContext,
+      configurable: true,
+      writable: true,
+    });
+
+    const ytPlaySpy = vi.fn();
+    const ytPauseSpy = vi.fn();
+
+    window.YT = {
+      Player: class MockSingletonYT {
+        constructor(
+          slot: HTMLElement | string,
+          opts: { events?: { onReady?: (e: { target: never }) => void } }
+        ) {
+          if (typeof slot !== 'string') {
+            slot.appendChild(document.createElement('iframe'));
+          }
+          opts.events?.onReady?.({ target: this as never });
+        }
+        playVideo = ytPlaySpy;
+        pauseVideo = ytPauseSpy;
+        seekTo = vi.fn();
+        getCurrentTime = () => 0;
+        getDuration = () => 180;
+        setVolume = vi.fn();
+        mute = vi.fn();
+        unMute = vi.fn();
+        isMuted = () => false;
+        getPlayerState = () => 1;
+        loadVideoById = vi.fn();
+        cueVideoById = vi.fn();
+        destroy = vi.fn();
+      } as never,
+    };
+
+    const unlockEvents: boolean[] = [];
+    const unsubscribe = subscribeAudioUnlock((unlocked) => unlockEvents.push(unlocked));
+
+    try {
+      await prewarmYouTubeSingleton();
+      const singletonHost = getYouTubeSingletonHostElement()!;
+      expect(singletonHost).toBeTruthy();
+      singletonHost.style.left = '24px';
+      singletonHost.style.pointerEvents = 'auto';
+
+      // 1. Unlock platform audio (simulating user tapping "Tạo phòng" / "Vào phòng")
+      await act(async () => {
+        await unlockPlatformAudio();
+      });
+
+      const initialDirectAudio = document.querySelector<HTMLAudioElement>(
+        'audio[data-testid="youtube-direct-audio"]'
+      );
+      expect(initialDirectAudio).not.toBeNull();
+      expect(initialDirectAudio!.parentElement).toBe(document.body);
+      expect(isSharedAudioPrimed()).toBe(true);
+      expect(isAudioUnlocked()).toBe(true);
+      expect(createdContexts[0]?.state).toBe('running');
+      expect(unlockEvents).toEqual([true]);
+
+      // 2. Render PlayerWorkspace inside SleepTimerProvider (mounts html5-audio-element alongside youtube-direct-audio)
+      const { ctx } = createTestRoomContext();
+      render(
+        <SleepTimerProvider>
+          <RoomContext.Provider value={ctx}>
+            <PlayerWorkspace />
+          </RoomContext.Provider>
+        </SleepTimerProvider>
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(document.querySelectorAll('audio').length).toBe(2);
+      ytPauseSpy.mockClear();
+
+      // 3. Start 0.05-minute (3-second) Sleep Timer and advance past expiration
+      fireEvent.click(screen.getByTestId('sleep-timer-btn'));
+      fireEvent.change(screen.getByTestId('sleep-custom-minutes-input'), {
+        target: { value: '0.05' },
+      });
+      fireEvent.click(screen.getByTestId('sleep-custom-start-btn'));
+
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+
+      // 4. Verify complete teardown: SleepShutdownScreen shown, ZERO <audio> elements remain in document!
+      expect(screen.getByTestId('sleep-shutdown-screen')).toBeInTheDocument();
+      expect(document.querySelector('audio[data-testid="youtube-direct-audio"]')).toBeNull();
+      expect(document.querySelectorAll('audio').length).toBe(0);
+      expect(isSharedAudioPrimed()).toBe(false);
+      expect(isAudioUnlocked()).toBe(false);
+      expect(suspendSpy).toHaveBeenCalledTimes(1);
+      expect(createdContexts[0]?.state).toBe('suspended');
+      expect(ytPauseSpy).toHaveBeenCalled();
+      expect(singletonHost.style.left).toBe('-9999px');
+      expect(singletonHost.style.pointerEvents).toBe('none');
+      expect(unlockEvents).toEqual([true, false]);
+
+      // 5. Wake from sleep ("Mở lại chương trình") + unlockPlatformAudio() cleanly re-creates and re-primes youtube-direct-audio
+      ytPlaySpy.mockClear();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('wake-from-sleep-btn'));
+        await unlockPlatformAudio();
+      });
+
+      expect(screen.queryByTestId('sleep-shutdown-screen')).not.toBeInTheDocument();
+      const reprimedDirectAudio = document.querySelector<HTMLAudioElement>(
+        'audio[data-testid="youtube-direct-audio"]'
+      );
+      expect(reprimedDirectAudio).not.toBeNull();
+      expect(reprimedDirectAudio).not.toBe(initialDirectAudio);
+      expect(reprimedDirectAudio!.parentElement).toBe(document.body);
+      expect((reprimedDirectAudio as HTMLAudioElement & { playsInline?: boolean }).playsInline).toBe(
+        true
+      );
+      expect(isSharedAudioPrimed()).toBe(true);
+      expect(isAudioUnlocked()).toBe(true);
+      expect(createdContexts[0]?.state).toBe('running');
+      expect(ytPlaySpy).toHaveBeenCalled();
+      expect(unlockEvents).toEqual([true, false, true]);
+
+      // Direct API idempotency check: teardownPlatformAudioForSleep() + unlockPlatformAudio()
+      act(() => {
+        teardownPlatformAudioForSleep();
+      });
+      expect(document.querySelector('audio[data-testid="youtube-direct-audio"]')).toBeNull();
+      expect(isSharedAudioPrimed()).toBe(false);
+
+      await act(async () => {
+        await unlockPlatformAudio();
+      });
+      expect(document.querySelector('audio[data-testid="youtube-direct-audio"]')).not.toBeNull();
+      expect(isSharedAudioPrimed()).toBe(true);
+    } finally {
+      unsubscribe();
+      Object.defineProperty(win, 'AudioContext', {
+        value: savedAudioCtx,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });
