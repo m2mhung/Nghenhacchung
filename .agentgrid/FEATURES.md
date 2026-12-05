@@ -13,6 +13,8 @@ Ngắn gọn: mỗi tính năng một dòng; chi tiết để ở spec (`.agentg
 | Phòng nghe nhạc & đồng bộ Socket.IO + NTP | Tạo/vào phòng, quản lý hàng chờ, đồng bộ play/pause/seek theo đồng hồ server, chat, thả cảm xúc và signaling WebRTC | `POST /api/rooms`, Socket.IO `room:join`, `sync:ping`, `queue:*`, `playback:*`, `chat:*`, `voice:*`, `tab-audio:*` | `src/server/index.ts`, `src/server/roomStore.ts`, `src/shared/types.ts`, `src/client/context/RoomContext.tsx` | `npx vitest run tests/server/roomSyncAndSignaling.test.ts` | T-1 |
 | Giải mã link nhạc đa nguồn (Link Resolver) | Phân tích link YouTube, YouTube Music, SoundCloud, link audio trực tiếp (`.mp3/.wav/.m4a/.ogg`) & lấy metadata oEmbed (có fallback offline) | `POST /api/resolve-link` hoặc Socket `queue:add` | `src/server/linkResolver.ts` | `npx vitest run tests/server/linkResolver.test.ts` | T-1 |
 | Audio Stream Proxy chống SSRF & Upload nhạc | Proxy phát nhạc hỗ trợ HTTP `Range` (`206`) cho link ngoài bị chặn CORS, ghim IP sau DNS chống SSRF/rebinding; tải file nhạc lên phòng; tạo 3 bản nhạc WAV mẫu | `GET /api/proxy-audio?url=...`, `POST /api/rooms/:roomId/upload`, `GET /api/demo-tracks` | `src/server/audioProxy.ts`, `src/server/demoTracks.ts` | `npx vitest run tests/server/audioProxy.test.ts` | T-1 |
+| Trình phát nhạc đa nguồn đồng bộ NTP & Hàng chờ cộng tác | Dán link YouTube / SoundCloud / MP3-WAV, tải file nhạc hoặc chọn nhạc mẫu để hai đầu nghe đồng bộ (tự bù lệch >0.65s), mở khoá autoplay, chỉnh âm lượng độc lập kết hợp ducking & quản lý hàng chờ | Khung trái `Trình phát nhạc đồng bộ` trong phòng nghe | `src/client/features/player/PlayerWorkspace.tsx`, `src/client/features/player/useSyncedPlayback.ts`, `src/client/features/player/adapters/` | `npx vitest run tests/client/player/` | T-2 |
+| Text Chat, Thả cảm xúc & Voice Chat WebRTC P2P + Chia sẻ âm thanh Tab | Chat tin nhắn thời gian thực, cảm xúc bay, đàm thoại WebRTC P2P (khử vọng, mute/deafen, tự giảm nhạc 28% khi nói, vòng sáng giọng nói) & phát trực tiếp âm thanh Tab trình duyệt (`getDisplayMedia`) | Khung phải `Voice Chat & Chắt chít` trong phòng nghe | `src/client/features/comms/CommsPanel.tsx`, `src/client/features/comms/useVoiceChat.ts`, `src/client/features/comms/useTabAudioShare.ts`, `src/client/features/comms/ChatBox.tsx` | `npx vitest run tests/client/comms/` | T-3 |
 | Onboarding link mời `?room=` & Giao diện Studio Vinyl Lounge | Vào phòng bằng mã hoặc dán nguyên URL mời `?room=`, sao chép link mời 1 chạm, đổi biệt danh, banner kết nối lại, bố cục desktop 2 cột & mobile chuyển tab không unmount âm thanh/WebRTC | Trang chủ `/` và `/?room=<roomId>` | `src/client/App.tsx`, `src/client/index.css`, `README.md` | `npx vitest run tests/client/app/App.test.tsx` | T-4 |
 
 ## Cách chạy và kiểm tra
@@ -20,8 +22,8 @@ Ngắn gọn: mỗi tính năng một dòng; chi tiết để ở spec (`.agentg
 - Cài đặt: `npm install`
 - Chạy app dev: `npm run dev`
 - Build & chạy bản thật: `npm run build && npm start` (mặc định `http://localhost:3000`)
-- Chạy kiểm tra kiểu & test: `npm run typecheck && npm test`
-- Kiểm tra thủ công (màn hình, lệnh, dữ liệu mẫu): Mở 2 tab trình duyệt vào `http://localhost:3000`, tạo phòng và mở link mời `?room=...` ở tab thứ hai; kiểm tra API qua `GET /api/health` và `GET /api/demo-tracks`.
+- Chạy kiểm tra kiểu & test: `npm run typecheck && npm test` (9 test files, 43 tests)
+- Kiểm tra thủ công (màn hình, lệnh, dữ liệu mẫu): Mở 2 trình duyệt vào `http://localhost:3000`, tạo phòng và mở link mời `?room=...` ở trình duyệt thứ hai; dán link nhạc hoặc chọn nhạc mẫu, gửi chat và bật Voice Chat.
 
 ## Lưu ý / trạng thái cần biết
 
