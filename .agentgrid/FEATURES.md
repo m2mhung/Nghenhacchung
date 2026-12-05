@@ -20,13 +20,14 @@ Ngắn gọn: mỗi tính năng một dòng; chi tiết để ở spec (`.agentg
 | Vercel Serverless Fluid Compute & Đồng bộ Phòng/File WebRTC P2P | Triển khai 0 chi phí lên Vercel không cần RAM/ổ đĩa server: Serverless `api/*.ts` chống SSRF ghim DNS, build sẵn 3 file WAV tĩnh, điều phối phòng qua `PeerJS` `RTCDataChannel` (tự bầu lại host) & truyền file nhạc MP3/WAV cục bộ theo chunk 64KB | Tự kích hoạt khi `/api/health` trả `mode: "serverless"` hoặc thêm `?transport=p2p` / `?transport=p2p-local` | `vercel.json`, `api/`, `src/client/transport/`, `scripts/generate-static-demo-tracks.mjs` | `npx vitest run tests/server/vercelFunctions.test.ts tests/client/transport/p2pSocketAdapter.test.ts` | T-6 |
 | Tương thích Đa nền tảng Mobile (iOS Safari, Android) & Desktop (macOS, Windows) | Mở khoá `AudioContext`/autoplay 1 chạm, `playsInline`/`webkit-playsinline`, điều khiển khoá màn hình `navigator.mediaSession`, `100dvh` + `safe-area-inset` và nhận diện thông minh `getDisplayMedia` trên máy tính vs điện thoại | Tự động nhận diện nền tảng khi vào trang chủ & phòng nghe | `src/client/lib/platformAudio.ts`, `src/client/features/player/`, `src/client/features/comms/`, `src/client/App.tsx` | `npx vitest run tests/client/platform/crossPlatformMobile.test.tsx` | T-7 |
 | Tài nguyên PWA cài đặt ra Màn hình chính & Service Worker | Manifest standalone, bộ icon PNG 192/512/maskable/apple-touch-icon, Service Worker cache app-shell (bỏ qua `/api/*`, `/socket.io/*`, `Range`) & nút `Cài App` (Android/Desktop `beforeinstallprompt` + hướng dẫn iOS Safari) | `/manifest.webmanifest`, `/sw.js`, `/icons/*`, component `InstallAppControl` | `public/manifest.webmanifest`, `public/sw.js`, `public/icons/`, `src/client/features/pwa/` | `npx vitest run tests/client/pwa/pwaInstallAndSw.test.tsx` | T-9 |
+| Thư viện bền vững, Playlist (Shuffle/Loop), Giải mã Playlist & Thống kê lượt nghe | Lưu bài hát/playlist bền vững trên IndexedDB + `localStorage`, giải mã YouTube Playlist `?list=...` / nhiều link nhiều dòng, chế độ Tuần tự / Shuffle / Loop, đếm `"Đã nghe X lần"` + Top bài nghe nhiều & Xuất/Nhập JSON | `POST /api/resolve-playlist` và module `LibraryPanel` | `src/server/playlistResolver.ts`, `api/resolve-playlist.ts`, `src/client/features/library/` | `npx vitest run tests/server/playlistResolver.test.ts tests/client/library/musicLibraryAndPlaylists.test.tsx` | T-10 |
 
 ## Cách chạy và kiểm tra
 
 - Cài đặt: `npm install`
 - Chạy app dev: `npm run dev`
 - Build & chạy bản thật: `npm run build && npm start` (mặc định `http://localhost:3000`; `npm run build` tự tạo `dist/client/demo-tracks/*.wav` cho Vercel CDN)
-- Chạy kiểm tra kiểu & unit test: `npm run typecheck && npm test` (13 test files, 69 tests)
+- Chạy kiểm tra kiểu & unit test: `npm run typecheck && npm test` (15 test files, 78 tests)
 - Chạy CLI kiểm chứng E2E 2 trình duyệt thực tế: `npm run verify:ui` (lưu ảnh chụp tại `test-results/verify-ui/`, thoát khác 0 nếu có lỗi)
 
 ## Lưu ý / trạng thái cần biết
