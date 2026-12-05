@@ -10,8 +10,11 @@ blob-report/
 .env
 .env.*
 !.env.example
+.vercel/
+.agents/
 
 # AgentGrid runtime state (keep RULES.md, MOA.md, FEATURES.md, project.json, specs/ tracked)
+.agentgrid/runtime/
 .agentgrid/wt/
 .agentgrid/host.lock
 .agentgrid/audit.log
