@@ -49,6 +49,7 @@ import {
   getSourceBadgeLabel,
   resolveEffectiveParticipantRole,
 } from './syncMath.js';
+import { SleepTimerControl, useSleepTimer } from '../sleep-timer/index.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
 
 export interface PlayerWorkspaceProps {
@@ -74,6 +75,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   } = useRoom();
 
   const library = useMusicLibrary();
+  const sleepTimer = useSleepTimer();
 
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -209,6 +211,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
   // Honor Playlist Loop ('one' | 'all') & Shuffle when room queue finishes playing
   useEffect(() => {
+    if (sleepTimer.mode === 'end-of-track' || sleepTimer.isSleeping) return;
     if (currentTrack || queue.length > 0) return;
     const prevTrack = lastNonTabTrackRef.current;
     if (!prevTrack || !socket || !canControl || !isHost) return;
@@ -252,7 +255,16 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       sourceType: nextTrack.sourceType,
       playNow: true,
     });
-  }, [canControl, currentTrack, isHost, library, queue.length, socket]);
+  }, [
+    canControl,
+    currentTrack,
+    isHost,
+    library,
+    queue.length,
+    sleepTimer.isSleeping,
+    sleepTimer.mode,
+    socket,
+  ]);
 
   // Subscribe to peer library:sync events and broadcast local playlist updates across the room
   useEffect(() => {
@@ -708,6 +720,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               Đã đồng bộ lại
             </span>
           )}
+          <SleepTimerControl currentTrack={currentTrack} />
           <span
             data-testid="sync-status-badge"
             data-playback-rate={effectivePlaybackRate}
