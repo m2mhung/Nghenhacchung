@@ -12,6 +12,9 @@ import {
   applyTheme,
   readStoredTheme,
   resolveThemeMode,
+  resetThemeStoreForTests,
+  setRoomThemeState,
+  getThemeState,
 } from '../../../src/client/features/theme';
 
 describe('theme presets', () => {
@@ -20,6 +23,7 @@ describe('theme presets', () => {
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.removeAttribute('data-mode');
     document.head.innerHTML = '<meta name="theme-color" content="#000000" />';
+    resetThemeStoreForTests();
   });
 
   it('every preset has CSS tokens in the generated stylesheet', () => {
@@ -89,5 +93,45 @@ describe('theme presets', () => {
     await user.click(screen.getByTestId('theme-picker-btn'));
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('theme-picker-panel')).toBeNull();
+  });
+
+  it('members follow the host room theme while it is on, without touching their own choice', async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'neon');
+    localStorage.setItem(MODE_STORAGE_KEY, 'dark');
+    resetThemeStoreForTests();
+    expect(document.documentElement.dataset.theme).toBe('neon');
+
+    setRoomThemeState({ enabled: true, isHost: false, themeId: 'couple', mode: 'light', updatedBy: 'Minh' });
+    expect(document.documentElement.dataset.theme).toBe('couple');
+    expect(document.documentElement.dataset.mode).toBe('light');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('neon');
+
+    const user = userEvent.setup();
+    render(<ThemePicker />);
+    await user.click(screen.getByTestId('theme-picker-btn'));
+    expect(screen.getByTestId('room-theme-locked')).toHaveTextContent('Minh');
+    expect(screen.getByTestId('theme-option-ocean')).toBeDisabled();
+
+    // Host switches room theme off -> member goes back to their own theme.
+    setRoomThemeState({ enabled: false, isHost: false, themeId: 'couple', mode: 'light' });
+    expect(document.documentElement.dataset.theme).toBe('neon');
+    expect(document.documentElement.dataset.mode).toBe('dark');
+
+    // Leaving the room clears the override.
+    setRoomThemeState(null);
+    expect(getThemeState().room).toBeNull();
+  });
+
+  it('host keeps control and sees the room toggle', async () => {
+    const user = userEvent.setup();
+    const calls: boolean[] = [];
+    setRoomThemeState({ enabled: true, isHost: true, themeId: 'vinyl', mode: 'dark' });
+    render(<ThemePicker onToggleRoomTheme={(on) => void calls.push(on)} />);
+    await user.click(screen.getByTestId('theme-picker-btn'));
+    expect(screen.queryByTestId('room-theme-locked')).toBeNull();
+    await user.click(screen.getByTestId('theme-option-ocean'));
+    expect(document.documentElement.dataset.theme).toBe('ocean');
+    await user.click(screen.getByTestId('room-theme-toggle-input'));
+    expect(calls).toEqual([false]);
   });
 });

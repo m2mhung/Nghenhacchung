@@ -407,6 +407,16 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       ack?.({ ok: true, controlMode: res.controlMode });
     });
 
+    socket.on('room:set-theme', (payload, ack) => {
+      const res = roomStore.setRoomTheme(socket.id, payload);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      io.to(res.roomId).emit('room:theme', { roomTheme: res.roomTheme });
+      ack?.({ ok: true, roomTheme: res.roomTheme });
+    });
+
     socket.on('room:set-role', (payload, ack) => {
       const res = roomStore.setParticipantRole(
         socket.id,

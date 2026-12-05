@@ -8,9 +8,11 @@ import type {
   ResolvedTrack,
   RoomControlMode,
   RoomSnapshot,
+  RoomTheme,
   TrackItem,
   VoicePeerSummary,
 } from '../shared/types.js';
+import { DEFAULT_ROOM_THEME, normalizeRoomThemeInput } from '../shared/types.js';
 
 const MAX_CHAT_HISTORY = 100;
 const MAX_CHAT_TEXT_LENGTH = 1000;
@@ -22,6 +24,7 @@ interface InternalRoom {
   name: string;
   createdAt: number;
   controlMode: RoomControlMode;
+  roomTheme: RoomTheme;
   participants: Map<string, Participant>;
   queue: TrackItem[];
   playback: PlaybackState;
@@ -93,6 +96,7 @@ export class RoomStore {
       name: input.name?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
       createdAt: now,
       controlMode: 'open',
+      roomTheme: { ...DEFAULT_ROOM_THEME },
       participants: new Map(),
       queue: [],
       playback: {
@@ -316,6 +320,33 @@ export class RoomStore {
       roomId: room.roomId,
       controlMode: room.controlMode,
       updatedBy: caller.nickname,
+      room: this.toSnapshot(room),
+    };
+  }
+
+  public setRoomTheme(
+    socketId: string,
+    input: unknown
+  ):
+    | { ok: true; roomId: string; roomTheme: RoomTheme; room: RoomSnapshot }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) {
+      return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    }
+    const caller = room.participants.get(socketId);
+    if (!caller || caller.role !== 'host') {
+      return { ok: false, error: 'Chỉ Chủ phòng mới có quyền đổi giao diện của cả phòng.' };
+    }
+    const next = normalizeRoomThemeInput(input);
+    if (!next) {
+      return { ok: false, error: 'Giao diện phòng không hợp lệ.' };
+    }
+    room.roomTheme = { ...next, updatedBy: caller.nickname };
+    return {
+      ok: true,
+      roomId: room.roomId,
+      roomTheme: { ...room.roomTheme },
       room: this.toSnapshot(room),
     };
   }
@@ -968,6 +999,7 @@ export class RoomStore {
       name: room.name,
       createdAt: room.createdAt,
       controlMode: room.controlMode,
+      roomTheme: { ...room.roomTheme },
       hostSocketId,
       participants,
       queue: room.queue.map((t) => ({ ...t })),

@@ -23,6 +23,8 @@ import type {
   RoomJoinPayload,
   RoomSetControlModeAck,
   RoomSetControlModePayload,
+  RoomSetThemeAck,
+  RoomTheme,
   RoomSetRoleAck,
   RoomSetRolePayload,
   RoomSnapshot,
@@ -37,6 +39,7 @@ import type {
   VoiceStatePayload,
   WebRTCSignalData,
 } from '../../shared/types.js';
+import { DEFAULT_ROOM_THEME, normalizeRoomThemeInput } from '../../shared/types.js';
 import {
   P2P_AUDIO_SCHEME,
   P2PFileShareController,
@@ -427,6 +430,7 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
     name: snap.name,
     createdAt: snap.createdAt,
     controlMode: snap.controlMode ?? 'open',
+    roomTheme: { ...(snap.roomTheme ?? DEFAULT_ROOM_THEME) },
     hostSocketId: snap.hostSocketId ?? null,
     participants: snap.participants.map((p) => ({ ...p })),
     queue: snap.queue.map((t) => ({ ...t })),
@@ -1843,6 +1847,7 @@ interface CoordinatorState {
   name: string;
   createdAt: number;
   controlMode: RoomControlMode;
+  roomTheme: RoomTheme;
   participants: Map<string, Participant>;
   queue: RoomSnapshot['queue'];
   playback: PlaybackState;
@@ -1873,6 +1878,7 @@ class P2PRoomCoordinator {
         name: seedSnapshot.name,
         createdAt: seedSnapshot.createdAt,
         controlMode: seedSnapshot.controlMode ?? 'open',
+        roomTheme: { ...(seedSnapshot.roomTheme ?? DEFAULT_ROOM_THEME) },
         participants: pMap,
         queue: seedSnapshot.queue.map((t) => ({ ...t })),
         playback: {
@@ -1894,6 +1900,7 @@ class P2PRoomCoordinator {
         name: roomName?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
         createdAt: now,
         controlMode: 'open',
+        roomTheme: { ...DEFAULT_ROOM_THEME },
         participants: new Map(),
         queue: [],
         playback: {
@@ -1919,6 +1926,7 @@ class P2PRoomCoordinator {
       name: this.state.name,
       createdAt: this.state.createdAt,
       controlMode: this.state.controlMode,
+      roomTheme: { ...this.state.roomTheme },
       hostSocketId,
       participants,
       queue: this.state.queue.map((t) => ({ ...t })),
@@ -2132,6 +2140,22 @@ class P2PRoomCoordinator {
       updatedBy: caller.nickname,
       room: this.getSnapshot(),
     };
+  }
+
+  public setRoomTheme(
+    socketId: string,
+    input: unknown
+  ): { ok: true; roomTheme: RoomTheme } | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller || caller.role !== 'host') {
+      return { ok: false, error: 'Chỉ Chủ phòng mới có quyền đổi giao diện của cả phòng.' };
+    }
+    const next = normalizeRoomThemeInput(input);
+    if (!next) {
+      return { ok: false, error: 'Giao diện phòng không hợp lệ.' };
+    }
+    this.state.roomTheme = { ...next, updatedBy: caller.nickname };
+    return { ok: true, roomTheme: { ...this.state.roomTheme } };
   }
 
   public setParticipantRole(
@@ -2928,6 +2952,15 @@ export function createP2PSocketAdapter(
         });
         broadcastFromHost('room:state', res.room);
         return { ok: true, controlMode: res.controlMode } satisfies RoomSetControlModeAck;
+      }
+
+      case 'room:set-theme': {
+        const res = hostCoordinator.setRoomTheme(senderSocketId, args[0]);
+        if (!res.ok) {
+          return { ok: false, error: res.error } satisfies RoomSetThemeAck;
+        }
+        broadcastFromHost('room:theme', { roomTheme: res.roomTheme });
+        return { ok: true, roomTheme: res.roomTheme } satisfies RoomSetThemeAck;
       }
 
       case 'room:set-role': {

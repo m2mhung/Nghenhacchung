@@ -16,6 +16,9 @@ import type {
   PlaybackState,
   RoomControlMode,
   RoomControlModeUpdatedPayload,
+  RoomSetThemeAck,
+  RoomSetThemePayload,
+  RoomThemeUpdatedPayload,
   RoomJoinAck,
   RoomSetControlModeAck,
   RoomSetRoleAck,
@@ -61,6 +64,7 @@ export interface RoomContextValue {
     targetSocketId: string,
     role: 'dj' | 'member'
   ) => Promise<{ ok: boolean; error?: string }>;
+  setRoomTheme?: (payload: RoomSetThemePayload) => Promise<RoomSetThemeAck>;
 }
 
 export const RoomContext = createContext<RoomContextValue | null>(null);
@@ -212,6 +216,10 @@ export function RoomProvider({
       setRoom((prev) => (prev ? { ...prev, controlMode } : prev));
     };
 
+    const handleRoomTheme = ({ roomTheme }: RoomThemeUpdatedPayload) => {
+      setRoom((prev) => (prev ? { ...prev, roomTheme } : prev));
+    };
+
     const handleQueueUpdated = (queue: TrackItem[]) => {
       setRoom((prev) => (prev ? { ...prev, queue } : prev));
     };
@@ -244,6 +252,7 @@ export function RoomProvider({
     sock.on('room:state', handleRoomState);
     sock.on('room:participants', handleParticipants);
     sock.on('room:control-mode', handleControlMode);
+    sock.on('room:theme', handleRoomTheme);
     sock.on('queue:updated', handleQueueUpdated);
     sock.on('playback:updated', handlePlaybackUpdated);
     sock.on('chat:message', handleChatMessage);
@@ -265,6 +274,7 @@ export function RoomProvider({
       sock.off('room:state', handleRoomState);
       sock.off('room:participants', handleParticipants);
       sock.off('room:control-mode', handleControlMode);
+      sock.off('room:theme', handleRoomTheme);
       sock.off('queue:updated', handleQueueUpdated);
       sock.off('playback:updated', handlePlaybackUpdated);
       sock.off('chat:message', handleChatMessage);
@@ -446,6 +456,24 @@ export function RoomProvider({
     [socket]
   );
 
+  const setRoomTheme = useCallback(
+    (payload: RoomSetThemePayload): Promise<RoomSetThemeAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('room:set-theme', payload, (ack: RoomSetThemeAck) => {
+          if (ack.ok && ack.roomTheme) {
+            const roomTheme = ack.roomTheme;
+            setRoom((prev) => (prev ? { ...prev, roomTheme } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
   const setParticipantRole = useCallback(
     (
       targetSocketId: string,
@@ -487,6 +515,7 @@ export function RoomProvider({
       updateNickname,
       setRoomControlMode,
       setParticipantRole,
+      setRoomTheme,
     }),
     [
       socket,
@@ -506,6 +535,7 @@ export function RoomProvider({
       updateNickname,
       setRoomControlMode,
       setParticipantRole,
+      setRoomTheme,
     ]
   );
 

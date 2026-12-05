@@ -21,7 +21,7 @@ import {
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
 import { InstallAppControl } from './features/pwa';
-import { ThemePicker } from './features/theme';
+import { ThemePicker, useRoomThemeSync } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
@@ -119,6 +119,7 @@ export function App(): React.ReactElement {
     createRoom,
     leaveRoom,
     updateNickname,
+    setRoomTheme,
   } = useRoom();
 
   const activeRoomId = room?.roomId ?? roomId;
@@ -131,6 +132,12 @@ export function App(): React.ReactElement {
     );
     return resolveEffectiveParticipantRole(room, self);
   }, [room, socket, userId]);
+
+  const { setRoomThemeEnabled } = useRoomThemeSync({
+    room: room ?? null,
+    isHost: myRole === 'host',
+    setRoomTheme,
+  });
 
   const [inviteRoomParam, setInviteRoomParam] = useState<string>(() =>
     readInviteRoomFromSearch(window.location.search)
@@ -602,7 +609,7 @@ export function App(): React.ReactElement {
               </button>
             )}
 
-            <ThemePicker />
+            <ThemePicker onToggleRoomTheme={setRoomThemeEnabled} />
 
             <InstallAppControl />
 

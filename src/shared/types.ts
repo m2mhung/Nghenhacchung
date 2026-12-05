@@ -25,6 +25,42 @@ export interface DemoTrack {
 export type ParticipantRole = 'host' | 'dj' | 'member';
 export type RoomControlMode = 'open' | 'host-dj-only';
 
+/**
+ * Room-wide look chosen by the host. `enabled` (default true) makes every member
+ * follow the host's theme; `themeId`/`mode` stay null until the host publishes one.
+ */
+export interface RoomTheme {
+  enabled: boolean;
+  themeId: string | null;
+  mode: 'dark' | 'light' | null;
+  updatedBy?: string;
+}
+
+export const DEFAULT_ROOM_THEME: RoomTheme = { enabled: true, themeId: null, mode: null };
+
+const ROOM_THEME_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** Validates a client-supplied room theme; returns null when it is malformed. */
+export function normalizeRoomThemeInput(input: unknown): Omit<RoomTheme, 'updatedBy'> | null {
+  if (!input || typeof input !== 'object') return null;
+  const raw = input as Record<string, unknown>;
+  if (typeof raw.enabled !== 'boolean') return null;
+  const themeId =
+    raw.themeId === undefined || raw.themeId === null
+      ? null
+      : typeof raw.themeId === 'string' && ROOM_THEME_ID_PATTERN.test(raw.themeId)
+        ? raw.themeId
+        : undefined;
+  const mode =
+    raw.mode === undefined || raw.mode === null
+      ? null
+      : raw.mode === 'dark' || raw.mode === 'light'
+        ? raw.mode
+        : undefined;
+  if (themeId === undefined || mode === undefined) return null;
+  return { enabled: raw.enabled, themeId, mode };
+}
+
 export interface PlaybackState {
   currentTrack: TrackItem | null;
   isPlaying: boolean;
@@ -73,6 +109,7 @@ export interface RoomSnapshot {
   name: string;
   createdAt: number;
   controlMode?: RoomControlMode;
+  roomTheme?: RoomTheme;
   hostSocketId?: string | null;
   participants: Participant[];
   queue: TrackItem[];
@@ -298,6 +335,22 @@ export interface RoomSetRoleAck {
   error?: string;
 }
 
+export interface RoomSetThemePayload {
+  enabled: boolean;
+  themeId?: string | null;
+  mode?: 'dark' | 'light' | null;
+}
+
+export interface RoomSetThemeAck {
+  ok: boolean;
+  roomTheme?: RoomTheme;
+  error?: string;
+}
+
+export interface RoomThemeUpdatedPayload {
+  roomTheme: RoomTheme;
+}
+
 export interface RoomControlModeUpdatedPayload {
   controlMode: RoomControlMode;
   updatedBy: string;
@@ -314,6 +367,7 @@ export interface ClientToServerEvents {
     payload: RoomSetControlModePayload,
     ack?: (res: RoomSetControlModeAck) => void
   ) => void;
+  'room:set-theme': (payload: RoomSetThemePayload, ack?: (res: RoomSetThemeAck) => void) => void;
   'room:set-role': (
     payload: RoomSetRolePayload,
     ack?: (res: RoomSetRoleAck) => void
@@ -395,6 +449,7 @@ export interface ServerToClientEvents {
   'room:state': (room: RoomSnapshot) => void;
   'room:participants': (participants: Participant[]) => void;
   'room:control-mode': (payload: RoomControlModeUpdatedPayload) => void;
+  'room:theme': (payload: RoomThemeUpdatedPayload) => void;
   'sync:pong': (payload: SyncPongPayload) => void;
 
   'queue:updated': (queue: TrackItem[]) => void;

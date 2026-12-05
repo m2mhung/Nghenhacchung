@@ -4,8 +4,10 @@ import './index.css';
 import { RoomProvider } from './context/RoomContext.js';
 import { App } from './App.js';
 import { registerServiceWorker } from './features/pwa/index.js';
+import { initThemeStore } from './features/theme/themeStore.js';
 
 void registerServiceWorker();
+initThemeStore();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
