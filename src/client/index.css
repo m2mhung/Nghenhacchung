@@ -154,7 +154,7 @@ body {
 }
 
 /* Interactive themes: see-through, unblurred panels so the effect shows behind the content. */
-:root[data-fx] .studio-lounge-bg :is(header, section, aside, [class*='backdrop-blur']):not(.fixed) {
+:root[data-fx] .studio-lounge-bg :is(section, aside, [class*='backdrop-blur']):not(.fixed, .sticky, header) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background-image: none;
