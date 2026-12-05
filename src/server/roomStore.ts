@@ -12,7 +12,7 @@ import type {
   TrackItem,
   VoicePeerSummary,
 } from '../shared/types.js';
-import { DEFAULT_ROOM_THEME, normalizeRoomThemeInput } from '../shared/types.js';
+import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../shared/types.js';
 
 const MAX_CHAT_HISTORY = 100;
 const MAX_CHAT_TEXT_LENGTH = 1000;
@@ -335,14 +335,12 @@ export class RoomStore {
       return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
     }
     const caller = room.participants.get(socketId);
-    if (!caller || caller.role !== 'host') {
-      return { ok: false, error: 'Chỉ Chủ phòng mới có quyền đổi giao diện của cả phòng.' };
+    if (!caller) {
+      return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
     }
-    const next = normalizeRoomThemeInput(input);
-    if (!next) {
-      return { ok: false, error: 'Giao diện phòng không hợp lệ.' };
-    }
-    room.roomTheme = { ...next, updatedBy: caller.nickname };
+    const res = applyRoomThemeChange(room.roomTheme, input, caller);
+    if (!res.ok) return res;
+    room.roomTheme = res.roomTheme;
     return {
       ok: true,
       roomId: room.roomId,

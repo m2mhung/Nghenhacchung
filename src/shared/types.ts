@@ -26,25 +26,36 @@ export type ParticipantRole = 'host' | 'dj' | 'member';
 export type RoomControlMode = 'open' | 'host-dj-only';
 
 /**
- * Room-wide look chosen by the host. `enabled` (default true) makes every member
- * follow the host's theme; `themeId`/`mode` stay null until the host publishes one.
+ * Room-wide look. `enabled` (default true) makes everyone in the room share one
+ * theme; `themeId`/`mode` stay null until the host publishes one.
+ * `allowMembers` (default false, host-only switch) lets anyone in the room change
+ * that shared theme for everybody.
  */
 export interface RoomTheme {
   enabled: boolean;
+  allowMembers: boolean;
   themeId: string | null;
   mode: 'dark' | 'light' | null;
   updatedBy?: string;
 }
 
-export const DEFAULT_ROOM_THEME: RoomTheme = { enabled: true, themeId: null, mode: null };
+export const DEFAULT_ROOM_THEME: RoomTheme = {
+  enabled: true,
+  allowMembers: false,
+  themeId: null,
+  mode: null,
+};
 
 const ROOM_THEME_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** Validates a client-supplied room theme; returns null when it is malformed. */
-export function normalizeRoomThemeInput(input: unknown): Omit<RoomTheme, 'updatedBy'> | null {
+export function normalizeRoomThemeInput(
+  input: unknown
+): (Omit<RoomTheme, 'updatedBy' | 'allowMembers'> & { allowMembers?: boolean }) | null {
   if (!input || typeof input !== 'object') return null;
   const raw = input as Record<string, unknown>;
   if (typeof raw.enabled !== 'boolean') return null;
+  if (raw.allowMembers !== undefined && typeof raw.allowMembers !== 'boolean') return null;
   const themeId =
     raw.themeId === undefined || raw.themeId === null
       ? null
@@ -58,7 +69,49 @@ export function normalizeRoomThemeInput(input: unknown): Omit<RoomTheme, 'update
         ? raw.mode
         : undefined;
   if (themeId === undefined || mode === undefined) return null;
-  return { enabled: raw.enabled, themeId, mode };
+  const out: Omit<RoomTheme, 'updatedBy' | 'allowMembers'> & { allowMembers?: boolean } = {
+    enabled: raw.enabled,
+    themeId,
+    mode,
+  };
+  if (typeof raw.allowMembers === 'boolean') out.allowMembers = raw.allowMembers;
+  return out;
+}
+
+/**
+ * Shared permission rule for `room:set-theme` (Node server and P2P host):
+ *  - the host may change everything, including the two switches;
+ *  - anyone else may only change the theme/mode, and only while the room theme
+ *    is on and the host allows members to change it.
+ */
+export function applyRoomThemeChange(
+  current: RoomTheme | undefined,
+  input: unknown,
+  caller: { role?: string; nickname: string }
+): { ok: true; roomTheme: RoomTheme } | { ok: false; error: string } {
+  const base: RoomTheme = { ...DEFAULT_ROOM_THEME, ...(current ?? {}) };
+  const next = normalizeRoomThemeInput(input);
+  if (!next) return { ok: false, error: 'Giao diện phòng không hợp lệ.' };
+  if (caller.role === 'host') {
+    return {
+      ok: true,
+      roomTheme: {
+        enabled: next.enabled,
+        allowMembers: next.allowMembers ?? base.allowMembers,
+        themeId: next.themeId,
+        mode: next.mode,
+        updatedBy: caller.nickname,
+      },
+    };
+  }
+  if (!base.enabled || !base.allowMembers) {
+    return { ok: false, error: 'Chủ phòng chưa cho phép mọi người đổi giao diện của phòng.' };
+  }
+  if (!next.themeId || !next.mode) return { ok: false, error: 'Giao diện phòng không hợp lệ.' };
+  return {
+    ok: true,
+    roomTheme: { ...base, themeId: next.themeId, mode: next.mode, updatedBy: caller.nickname },
+  };
 }
 
 export interface PlaybackState {
@@ -337,6 +390,8 @@ export interface RoomSetRoleAck {
 
 export interface RoomSetThemePayload {
   enabled: boolean;
+  /** Host only: let everyone in the room change the shared theme. */
+  allowMembers?: boolean;
   themeId?: string | null;
   mode?: 'dark' | 'light' | null;
 }

@@ -16,6 +16,8 @@ import {
   resetThemeStoreForTests,
   setRoomThemeState,
   getThemeState,
+  registerRoomThemePublisher,
+  chooseTheme,
 } from '../../../src/client/features/theme';
 
 describe('theme presets', () => {
@@ -115,7 +117,7 @@ describe('theme presets', () => {
     resetThemeStoreForTests();
     expect(document.documentElement.dataset.theme).toBe('neon');
 
-    setRoomThemeState({ enabled: true, isHost: false, themeId: 'couple', mode: 'light', updatedBy: 'Minh' });
+    setRoomThemeState({ enabled: true, isHost: false, allowMembers: false, themeId: 'couple', mode: 'light', updatedBy: 'Minh' });
     expect(document.documentElement.dataset.theme).toBe('couple');
     expect(document.documentElement.dataset.mode).toBe('light');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('neon');
@@ -127,7 +129,7 @@ describe('theme presets', () => {
     expect(screen.getByTestId('theme-option-ocean')).toBeDisabled();
 
     // Host switches room theme off -> member goes back to their own theme.
-    setRoomThemeState({ enabled: false, isHost: false, themeId: 'couple', mode: 'light' });
+    setRoomThemeState({ enabled: false, isHost: false, allowMembers: false, themeId: 'couple', mode: 'light' });
     expect(document.documentElement.dataset.theme).toBe('neon');
     expect(document.documentElement.dataset.mode).toBe('dark');
 
@@ -136,16 +138,62 @@ describe('theme presets', () => {
     expect(getThemeState().room).toBeNull();
   });
 
-  it('host keeps control and sees the room toggle', async () => {
+  it('host picks change the room theme for everyone, and the host sees both switches', async () => {
     const user = userEvent.setup();
-    const calls: boolean[] = [];
-    setRoomThemeState({ enabled: true, isHost: true, themeId: 'vinyl', mode: 'dark' });
-    render(<ThemePicker onToggleRoomTheme={(on) => void calls.push(on)} />);
+    const sent: string[] = [];
+    const toggles: string[] = [];
+    registerRoomThemePublisher((themeId, mode) => {
+      sent.push(`${themeId}|${mode}`);
+      return Promise.resolve({ ok: true });
+    });
+    setRoomThemeState({ enabled: true, isHost: true, allowMembers: false, themeId: 'vinyl', mode: 'dark' });
+    render(
+      <ThemePicker
+        onToggleRoomTheme={(on) => void toggles.push(`room:${on}`)}
+        onToggleAllowMembers={(on) => void toggles.push(`allow:${on}`)}
+      />
+    );
     await user.click(screen.getByTestId('theme-picker-btn'));
     expect(screen.queryByTestId('room-theme-locked')).toBeNull();
     await user.click(screen.getByTestId('theme-option-ocean'));
+    expect(sent).toEqual(['ocean|dark']);
     expect(document.documentElement.dataset.theme).toBe('ocean');
+    // Room picks never overwrite the host's own saved theme.
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+
+    await user.click(screen.getByTestId('room-theme-allow-toggle-input'));
     await user.click(screen.getByTestId('room-theme-toggle-input'));
-    expect(calls).toEqual([false]);
+    expect(toggles).toEqual(['allow:true', 'room:false']);
+  });
+
+  it('when the host allows it, a member\'s pick changes the shared room theme', async () => {
+    const user = userEvent.setup();
+    const sent: string[] = [];
+    registerRoomThemePublisher((themeId, mode) => {
+      sent.push(`${themeId}|${mode}`);
+      return Promise.resolve({ ok: true });
+    });
+    setRoomThemeState({ enabled: true, isHost: false, allowMembers: true, themeId: 'vinyl', mode: 'dark', updatedBy: 'Minh' });
+    render(<ThemePicker />);
+    await user.click(screen.getByTestId('theme-picker-btn'));
+    expect(screen.queryByTestId('room-theme-locked')).toBeNull();
+    expect(screen.getByTestId('room-theme-shared')).toBeInTheDocument();
+    expect(screen.queryByTestId('room-theme-allow-toggle')).toBeNull();
+
+    await user.click(screen.getByTestId('theme-option-forest'));
+    await user.click(screen.getByTestId('theme-mode-light'));
+    expect(sent).toEqual(['forest|dark', 'forest|light']);
+    expect(document.documentElement.dataset.theme).toBe('forest');
+    expect(document.documentElement.dataset.mode).toBe('light');
+  });
+
+  it('rolls back an optimistic room pick the server rejects', async () => {
+    registerRoomThemePublisher(() => Promise.resolve({ ok: false }));
+    setRoomThemeState({ enabled: true, isHost: false, allowMembers: true, themeId: 'vinyl', mode: 'dark' });
+    chooseTheme('sunset');
+    expect(document.documentElement.dataset.theme).toBe('sunset');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.documentElement.dataset.theme).toBe('vinyl');
   });
 });

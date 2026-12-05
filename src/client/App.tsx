@@ -22,6 +22,7 @@ import {
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
 import { InstallAppControl } from './features/pwa';
+import { InviteQrButton } from './features/invite';
 import { ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
@@ -134,7 +135,7 @@ export function App(): React.ReactElement {
     return resolveEffectiveParticipantRole(room, self);
   }, [room, socket, userId]);
 
-  const { setRoomThemeEnabled } = useRoomThemeSync({
+  const { setRoomThemeEnabled, setRoomThemeAllowMembers } = useRoomThemeSync({
     room: room ?? null,
     isHost: myRole === 'host',
     setRoomTheme,
@@ -702,9 +703,14 @@ export function App(): React.ReactElement {
               </button>
             )}
 
-            <ThemePicker onToggleRoomTheme={setRoomThemeEnabled} />
+            <ThemePicker
+              onToggleRoomTheme={setRoomThemeEnabled}
+              onToggleAllowMembers={setRoomThemeAllowMembers}
+            />
 
             <InstallAppControl />
+
+            <InviteQrButton roomId={activeRoomId} roomName={room.name} />
 
             <button
               type="button"

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import {
+  chooseMode,
+  chooseTheme,
   computeEffectiveTheme,
   getThemeState,
-  setPersonalMode,
-  setPersonalTheme,
   subscribeTheme,
   type RoomThemeState,
 } from './themeStore';
@@ -17,6 +17,10 @@ export interface UseThemeResult {
   personalThemeId: ThemeId;
   modePreference: ThemeModePreference;
   followingRoom: boolean;
+  /** Room theme on screen and this user may not change it. */
+  roomLocked: boolean;
+  /** This user's picks change the theme for the whole room. */
+  editsRoom: boolean;
   room: RoomThemeState | null;
   setThemeId: (id: ThemeId) => void;
   setModePreference: (mode: ThemeModePreference) => void;
@@ -31,8 +35,10 @@ export function useTheme(): UseThemeResult {
     personalThemeId: state.personalThemeId,
     modePreference: state.personalMode,
     followingRoom: eff.followingRoom,
+    roomLocked: eff.roomLocked,
+    editsRoom: eff.editsRoom,
     room: state.room,
-    setThemeId: setPersonalTheme,
-    setModePreference: setPersonalMode,
+    setThemeId: chooseTheme,
+    setModePreference: chooseMode,
   };
 }

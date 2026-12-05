@@ -2,8 +2,10 @@
  * Single source of truth for the active look.
  *
  *   personal  — what this user picked (saved in localStorage)
- *   room      — the host's room-wide theme; while it is active it overrides
- *               `personal` for members (never written to their storage)
+ *   room      — the room-wide theme; while it is on and published it overrides
+ *               `personal` for everyone in the room (never written to storage).
+ *               The host — and everyone, when the host allows it — changes it
+ *               through the registered room publisher.
  *
  * Every ThemePicker / hook reads the same store, and the store applies the
  * effective theme to <html>.
@@ -23,9 +25,11 @@ import {
 export interface RoomThemeState {
   /** Inside a room whose host has room-wide theme switched on. */
   enabled: boolean;
-  /** This user is the host (controls the room theme instead of following it). */
+  /** This user is the host (owns the room theme switches). */
   isHost: boolean;
-  /** Host's published theme, null until the host has published one. */
+  /** Host allows everyone in the room to change the shared theme. */
+  allowMembers: boolean;
+  /** Room's published theme, null until the host has published one. */
   themeId: ThemeId | null;
   mode: ResolvedThemeMode | null;
   updatedBy?: string;
@@ -41,9 +45,18 @@ export interface ThemeState {
 export interface EffectiveTheme {
   themeId: ThemeId;
   mode: ResolvedThemeMode;
-  /** True when a member is currently following the host's room theme. */
+  /** True while the room's shared theme is on screen. */
   followingRoom: boolean;
+  /** Room theme on screen and this user may not change it. */
+  roomLocked: boolean;
+  /** Room theme on screen and this user's picks change it for everyone. */
+  editsRoom: boolean;
 }
+
+export type RoomThemePublisher = (
+  themeId: ThemeId,
+  mode: ResolvedThemeMode
+) => Promise<{ ok: boolean }> | void;
 
 type Listener = () => void;
 
@@ -66,17 +79,74 @@ function createInitialState(): ThemeState {
 let state: ThemeState = createInitialState();
 const listeners = new Set<Listener>();
 let mediaBound = false;
+let roomPublisher: RoomThemePublisher | null = null;
+
+export function canEditRoomTheme(r: RoomThemeState | null): boolean {
+  return Boolean(r && r.enabled && (r.isHost || r.allowMembers));
+}
 
 export function computeEffectiveTheme(s: ThemeState): EffectiveTheme {
   const r = s.room;
-  if (r && r.enabled && !r.isHost && r.themeId && r.mode) {
-    return { themeId: r.themeId, mode: r.mode, followingRoom: true };
+  if (r && r.enabled && r.themeId && r.mode) {
+    const canEdit = canEditRoomTheme(r);
+    return {
+      themeId: r.themeId,
+      mode: r.mode,
+      followingRoom: true,
+      roomLocked: !canEdit,
+      editsRoom: canEdit && roomPublisher !== null,
+    };
   }
   return {
     themeId: s.personalThemeId,
     mode: resolveThemeMode(s.personalMode, s.systemPrefersDark),
     followingRoom: false,
+    roomLocked: false,
+    editsRoom: false,
   };
+}
+
+/** The room sync hook registers how to send a new shared theme to the room. */
+export function registerRoomThemePublisher(fn: RoomThemePublisher | null): void {
+  if (roomPublisher === fn) return;
+  roomPublisher = fn;
+  commit({ ...state }); // new snapshot so React re-reads `editsRoom`
+}
+
+function publishRoomTheme(themeId: ThemeId, mode: ResolvedThemeMode): void {
+  const prev = state.room;
+  if (!prev || !roomPublisher) return;
+  // Optimistic: show it now; the server's broadcast confirms (or we roll back).
+  commit({ ...state, room: { ...prev, themeId, mode } });
+  const res = roomPublisher(themeId, mode);
+  if (res && typeof res.then === 'function') {
+    void res.then((ack) => {
+      if (!ack.ok && state.room && state.room.themeId === themeId && state.room.mode === mode) {
+        commit({ ...state, room: prev });
+      }
+    });
+  }
+}
+
+/** Picker entry point: changes the room theme when this user edits it, else their own. */
+export function chooseTheme(themeId: ThemeId): void {
+  const r = state.room;
+  if (computeEffectiveTheme(state).editsRoom && r && r.mode) {
+    const suggested = getThemePreset(themeId).suggestedMode;
+    publishRoomTheme(themeId, suggested && themeId !== r.themeId ? suggested : r.mode);
+    return;
+  }
+  setPersonalTheme(themeId);
+}
+
+/** Picker entry point for dark / light / system. */
+export function chooseMode(mode: ThemeModePreference): void {
+  const r = state.room;
+  if (computeEffectiveTheme(state).editsRoom && r && r.themeId) {
+    publishRoomTheme(r.themeId, resolveThemeMode(mode, state.systemPrefersDark));
+    return;
+  }
+  setPersonalMode(mode);
 }
 
 let lastApplied = '';
@@ -131,6 +201,7 @@ export function setRoomThemeState(room: RoomThemeState | null): void {
       room &&
       prev.enabled === room.enabled &&
       prev.isHost === room.isHost &&
+      prev.allowMembers === room.allowMembers &&
       prev.themeId === room.themeId &&
       prev.mode === room.mode &&
       prev.updatedBy === room.updatedBy)
@@ -141,13 +212,22 @@ export function setRoomThemeState(room: RoomThemeState | null): void {
 }
 
 export function toRoomThemeState(
-  raw: { enabled: boolean; themeId: string | null; mode: 'dark' | 'light' | null; updatedBy?: string } | undefined,
+  raw:
+    | {
+        enabled: boolean;
+        allowMembers?: boolean;
+        themeId: string | null;
+        mode: 'dark' | 'light' | null;
+        updatedBy?: string;
+      }
+    | undefined,
   isHost: boolean
 ): RoomThemeState {
   const enabled = raw?.enabled ?? true;
   return {
     enabled,
     isHost,
+    allowMembers: raw?.allowMembers ?? false,
     themeId: raw && isThemeId(raw.themeId) ? raw.themeId : null,
     mode: raw?.mode ?? null,
     updatedBy: raw?.updatedBy,
@@ -162,6 +242,7 @@ export function initThemeStore(): void {
 /** Test helper. */
 export function resetThemeStoreForTests(): void {
   lastApplied = '';
+  roomPublisher = null;
   state = createInitialState();
   commit(state);
 }

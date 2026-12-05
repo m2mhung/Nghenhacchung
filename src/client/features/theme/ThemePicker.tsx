@@ -9,6 +9,8 @@ export interface ThemePickerProps {
   className?: string;
   /** Host only: switch the room-wide theme on/off. */
   onToggleRoomTheme?: (enabled: boolean) => void | Promise<unknown>;
+  /** Host only: let everyone in the room change the shared theme. */
+  onToggleAllowMembers?: (allow: boolean) => void | Promise<unknown>;
 }
 
 const MODE_OPTIONS: { value: ThemeModePreference; label: string; Icon: typeof Sun }[] = [
@@ -21,6 +23,7 @@ export function ThemePicker({
   placement = 'down',
   className = '',
   onToggleRoomTheme,
+  onToggleAllowMembers,
 }: ThemePickerProps) {
   const {
     themeId,
@@ -29,10 +32,14 @@ export function ThemePicker({
     setThemeId,
     setModePreference,
     followingRoom,
+    roomLocked,
+    editsRoom,
     room,
   } =
     useTheme();
-  const locked = followingRoom;
+  const locked = roomLocked;
+  const roomOn = room?.enabled ?? true;
+  const sharedForMember = Boolean(room && !room.isHost && roomOn && room.allowMembers);
   const showHostToggle = Boolean(room?.isHost && onToggleRoomTheme);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -70,7 +77,7 @@ export function ThemePicker({
         onClick={() => setOpen((v) => !v)}
         className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-indigo-500/40 hover:text-slate-100 sm:min-h-[36px]"
       >
-        {locked ? (
+        {followingRoom ? (
           <Users className="h-3.5 w-3.5 text-indigo-400" aria-label="Giao diện chung của phòng" />
         ) : (
           <Palette className="h-3.5 w-3.5 text-indigo-400" />
@@ -116,12 +123,60 @@ export function ThemePicker({
                   Áp dụng cho cả phòng
                 </span>
                 <span className="block text-[11px] leading-snug text-slate-400">
-                  {room?.enabled ?? true
-                    ? 'Mọi người trong phòng đang dùng giao diện bạn chọn.'
+                  {roomOn
+                    ? 'Mọi người trong phòng đang dùng chung một giao diện.'
                     : 'Đang tắt — mỗi người tự chọn giao diện riêng.'}
                 </span>
               </span>
             </label>
+          )}
+
+          {showHostToggle && roomOn && onToggleAllowMembers && (
+            <label
+              data-testid="room-theme-allow-toggle"
+              className="mb-3 -mt-1 flex cursor-pointer items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3"
+            >
+              <input
+                type="checkbox"
+                data-testid="room-theme-allow-toggle-input"
+                className="peer sr-only"
+                checked={room?.allowMembers ?? false}
+                onChange={(e) => void onToggleAllowMembers(e.target.checked)}
+              />
+              <span
+                aria-hidden="true"
+                className="relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full bg-slate-700 transition peer-checked:bg-indigo-600 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400 after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-slate-100 after:shadow after:transition peer-checked:after:translate-x-4"
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-slate-100">
+                  Cho mọi người cùng đổi
+                </span>
+                <span className="block text-[11px] leading-snug text-slate-400">
+                  {room?.allowMembers
+                    ? 'Ai trong phòng cũng đổi được giao diện chung.'
+                    : 'Chỉ bạn (Chủ phòng) đổi được giao diện chung.'}
+                </span>
+              </span>
+            </label>
+          )}
+
+          {sharedForMember && (
+            <div
+              data-testid="room-theme-shared"
+              className="mb-3 flex items-start gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3 text-[11px] leading-snug text-indigo-200"
+            >
+              <Users className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                Chủ phòng cho phép mọi người đổi giao diện. Bạn chọn gì, cả phòng sẽ đổi theo
+                {room?.updatedBy ? (
+                  <>
+                    {' '}
+                    — lần đổi gần nhất: <strong className="font-semibold">{room.updatedBy}</strong>
+                  </>
+                ) : null}
+                .
+              </span>
+            </div>
           )}
 
           {locked && (
@@ -214,7 +269,7 @@ export function ThemePicker({
           </fieldset>
           <p className="mt-3 text-[11px] leading-snug text-slate-500">
             {active.description}.{' '}
-            {showHostToggle && (room?.enabled ?? true)
+            {editsRoom
               ? 'Cả phòng sẽ đổi theo lựa chọn của bạn.'
               : locked
                 ? ''

@@ -39,7 +39,7 @@ import type {
   VoiceStatePayload,
   WebRTCSignalData,
 } from '../../shared/types.js';
-import { DEFAULT_ROOM_THEME, normalizeRoomThemeInput } from '../../shared/types.js';
+import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../../shared/types.js';
 import {
   P2P_AUDIO_SCHEME,
   P2PFileShareController,
@@ -430,7 +430,7 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
     name: snap.name,
     createdAt: snap.createdAt,
     controlMode: snap.controlMode ?? 'open',
-    roomTheme: { ...(snap.roomTheme ?? DEFAULT_ROOM_THEME) },
+    roomTheme: { ...DEFAULT_ROOM_THEME, ...(snap.roomTheme ?? {}) },
     hostSocketId: snap.hostSocketId ?? null,
     participants: snap.participants.map((p) => ({ ...p })),
     queue: snap.queue.map((t) => ({ ...t })),
@@ -1878,7 +1878,7 @@ class P2PRoomCoordinator {
         name: seedSnapshot.name,
         createdAt: seedSnapshot.createdAt,
         controlMode: seedSnapshot.controlMode ?? 'open',
-        roomTheme: { ...(seedSnapshot.roomTheme ?? DEFAULT_ROOM_THEME) },
+        roomTheme: { ...DEFAULT_ROOM_THEME, ...(seedSnapshot.roomTheme ?? {}) },
         participants: pMap,
         queue: seedSnapshot.queue.map((t) => ({ ...t })),
         playback: {
@@ -2147,14 +2147,12 @@ class P2PRoomCoordinator {
     input: unknown
   ): { ok: true; roomTheme: RoomTheme } | { ok: false; error: string } {
     const caller = this.state.participants.get(socketId);
-    if (!caller || caller.role !== 'host') {
-      return { ok: false, error: 'Chỉ Chủ phòng mới có quyền đổi giao diện của cả phòng.' };
+    if (!caller) {
+      return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
     }
-    const next = normalizeRoomThemeInput(input);
-    if (!next) {
-      return { ok: false, error: 'Giao diện phòng không hợp lệ.' };
-    }
-    this.state.roomTheme = { ...next, updatedBy: caller.nickname };
+    const res = applyRoomThemeChange(this.state.roomTheme, input, caller);
+    if (!res.ok) return res;
+    this.state.roomTheme = res.roomTheme;
     return { ok: true, roomTheme: { ...this.state.roomTheme } };
   }
 
