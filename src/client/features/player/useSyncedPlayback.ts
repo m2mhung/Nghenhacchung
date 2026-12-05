@@ -1,0 +1,468 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TypedClientSocket } from '../../context/RoomContext.js';
+import type { PlaybackState } from '../../../shared/types.js';
+import {
+  type AdapterFactory,
+  defaultAdapterFactory,
+  getAdapterKindForSource,
+  type PlayerAdapter,
+} from './adapters/index.js';
+import {
+  clamp01,
+  computeEffectiveVolume,
+  computeTargetPositionSec,
+  DEFAULT_USER_VOLUME,
+  DRIFT_CHECK_INTERVAL_MS,
+  evaluateDriftCorrection,
+  isAutoplayBlockedError,
+  PERIODIC_DRIFT_THRESHOLD_SEC,
+  shouldSeekOnTransition,
+  TRANSITION_SEEK_THRESHOLD_SEC,
+} from './syncMath.js';
+
+const VOLUME_STORAGE_KEY = 'nnc_music_volume';
+const MUTED_STORAGE_KEY = 'nnc_music_muted';
+
+function readStoredVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw === null) return DEFAULT_USER_VOLUME;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clamp01(parsed, DEFAULT_USER_VOLUME) : DEFAULT_USER_VOLUME;
+  } catch {
+    return DEFAULT_USER_VOLUME;
+  }
+}
+
+function readStoredMuted(): boolean {
+  try {
+    return window.localStorage.getItem(MUTED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeStorageSafe(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
+
+export interface UseSyncedPlaybackOptions {
+  playback: PlaybackState | null;
+  clockOffsetMs: number;
+  audioDuckingFactor: number;
+  socket: TypedClientSocket | null;
+  stageContainerRef: React.RefObject<HTMLElement | null>;
+  adapterFactory?: AdapterFactory;
+}
+
+export interface UseSyncedPlaybackResult {
+  localPositionSec: number;
+  durationSec: number;
+  userVolume: number;
+  isMuted: boolean;
+  effectiveVolume: number;
+  autoplayBlocked: boolean;
+  resyncFlash: boolean;
+  adapterError: string | null;
+  setUserVolume: (nextVolume: number) => void;
+  toggleMute: () => void;
+  unlockAudio: () => Promise<void>;
+  seekToPosition: (positionSec: number) => void;
+}
+
+export function useSyncedPlayback({
+  playback,
+  clockOffsetMs,
+  audioDuckingFactor,
+  socket,
+  stageContainerRef,
+  adapterFactory = defaultAdapterFactory,
+}: UseSyncedPlaybackOptions): UseSyncedPlaybackResult {
+  const [localPositionSec, setLocalPositionSec] = useState<number>(0);
+  const [durationSec, setDurationSec] = useState<number>(0);
+  const [userVolume, setUserVolumeState] = useState<number>(() => readStoredVolume());
+  const [isMuted, setIsMutedState] = useState<boolean>(() => readStoredMuted());
+  const [autoplayBlocked, setAutoplayBlocked] = useState<boolean>(false);
+  const [resyncFlash, setResyncFlash] = useState<boolean>(false);
+  const [adapterError, setAdapterError] = useState<string | null>(null);
+
+  const effectiveVolume = useMemo(
+    () => computeEffectiveVolume(userVolume, audioDuckingFactor, isMuted),
+    [userVolume, audioDuckingFactor, isMuted]
+  );
+
+  const playbackRef = useRef<PlaybackState | null>(playback);
+  playbackRef.current = playback;
+
+  const clockOffsetRef = useRef<number>(clockOffsetMs);
+  clockOffsetRef.current = clockOffsetMs;
+
+  const socketRef = useRef<TypedClientSocket | null>(socket);
+  socketRef.current = socket;
+
+  const effectiveVolumeRef = useRef<number>(effectiveVolume);
+  effectiveVolumeRef.current = effectiveVolume;
+
+  const autoplayBlockedRef = useRef<boolean>(autoplayBlocked);
+  autoplayBlockedRef.current = autoplayBlocked;
+
+  const adapterRef = useRef<PlayerAdapter | null>(null);
+  const loadedTrackIdRef = useRef<string | null>(null);
+  const isLoadingTrackRef = useRef<boolean>(false);
+  const loadOpSeqRef = useRef<number>(0);
+  const endedEmittedTrackIdRef = useRef<string | null>(null);
+  const resyncTimerRef = useRef<number | null>(null);
+  const lastUserSeekAtMsRef = useRef<number>(0);
+
+  const triggerResyncFlash = useCallback(() => {
+    setResyncFlash(true);
+    if (resyncTimerRef.current !== null) {
+      window.clearTimeout(resyncTimerRef.current);
+    }
+    resyncTimerRef.current = window.setTimeout(() => {
+      setResyncFlash(false);
+      resyncTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  const destroyCurrentAdapter = useCallback(() => {
+    if (adapterRef.current) {
+      adapterRef.current.destroy();
+      adapterRef.current = null;
+    }
+    loadedTrackIdRef.current = null;
+    isLoadingTrackRef.current = false;
+  }, []);
+
+  // Apply effectiveVolume (local volume * voice auto-ducking) immediately on change
+  useEffect(() => {
+    adapterRef.current?.setVolume(effectiveVolume);
+  }, [effectiveVolume]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      loadOpSeqRef.current += 1;
+      if (resyncTimerRef.current !== null) {
+        window.clearTimeout(resyncTimerRef.current);
+      }
+      destroyCurrentAdapter();
+    };
+  }, [destroyCurrentAdapter]);
+
+  const currentTrackId = playback?.currentTrack?.id ?? null;
+  const currentTrackUrl = playback?.currentTrack?.url ?? null;
+  const currentTrackSource = playback?.currentTrack?.sourceType ?? null;
+  const isPlaying = playback?.isPlaying ?? false;
+  const serverPositionSec = playback?.positionSec ?? 0;
+  const updatedAtServerMs = playback?.updatedAtServerMs ?? 0;
+  const playbackRate = playback?.playbackRate ?? 1;
+
+  // Reconcile adapter with authoritative server playback state transitions
+  useEffect(() => {
+    const activePlayback = playbackRef.current;
+    const track = activePlayback?.currentTrack ?? null;
+
+    if (!track || !activePlayback) {
+      loadOpSeqRef.current += 1;
+      destroyCurrentAdapter();
+      setLocalPositionSec(0);
+      setDurationSec(0);
+      setAutoplayBlocked(false);
+      setAdapterError(null);
+      endedEmittedTrackIdRef.current = null;
+      return;
+    }
+
+    const initialTargetSec = computeTargetPositionSec(
+      activePlayback,
+      clockOffsetRef.current,
+      Date.now()
+    );
+
+    const desiredKind = getAdapterKindForSource(track.sourceType);
+    const existingAdapter = adapterRef.current;
+    const isTrackChange =
+      loadedTrackIdRef.current !== track.id ||
+      !existingAdapter ||
+      existingAdapter.kind !== desiredKind;
+
+    if (isTrackChange) {
+      const opId = ++loadOpSeqRef.current;
+      isLoadingTrackRef.current = true;
+      endedEmittedTrackIdRef.current = null;
+      setAdapterError(null);
+      setDurationSec(
+        typeof track.durationSec === 'number' && track.durationSec > 0 ? track.durationSec : 0
+      );
+      setLocalPositionSec(initialTargetSec);
+
+      let adapter = existingAdapter;
+      if (!adapter || adapter.kind !== desiredKind) {
+        if (adapter) {
+          adapter.destroy();
+        }
+        adapter = adapterFactory(track.sourceType, stageContainerRef.current, {
+          onEnded: () => {
+            const latestTrack = playbackRef.current?.currentTrack;
+            if (!latestTrack) return;
+            if (endedEmittedTrackIdRef.current === latestTrack.id) return;
+            endedEmittedTrackIdRef.current = latestTrack.id;
+            socketRef.current?.emit('playback:ended', { trackId: latestTrack.id });
+          },
+          onDurationChange: (dur) => {
+            if (Number.isFinite(dur) && dur > 0) {
+              setDurationSec(dur);
+            }
+          },
+          onTimeUpdate: (pos) => {
+            if (Date.now() - lastUserSeekAtMsRef.current > 250) {
+              setLocalPositionSec(pos);
+            }
+          },
+          onAutoplayBlocked: () => {
+            setAutoplayBlocked(true);
+          },
+          onError: (msg) => {
+            setAdapterError(msg);
+          },
+        });
+        adapterRef.current = adapter;
+      }
+
+      loadedTrackIdRef.current = track.id;
+
+      void (async () => {
+        await adapter.load(track, initialTargetSec);
+        if (opId !== loadOpSeqRef.current) return;
+
+        isLoadingTrackRef.current = false;
+        const latestPb = playbackRef.current;
+        if (!latestPb || !latestPb.currentTrack || latestPb.currentTrack.id !== track.id) {
+          return;
+        }
+
+        adapter.setVolume(effectiveVolumeRef.current);
+        const liveTargetSec = computeTargetPositionSec(
+          latestPb,
+          clockOffsetRef.current,
+          Date.now()
+        );
+
+        if (
+          track.sourceType !== 'tab-stream' &&
+          shouldSeekOnTransition(adapter.getCurrentTime(), liveTargetSec, TRANSITION_SEEK_THRESHOLD_SEC)
+        ) {
+          adapter.seekTo(liveTargetSec);
+        }
+        setLocalPositionSec(liveTargetSec);
+
+        const knownDur = adapter.getDuration();
+        if (knownDur > 0) {
+          setDurationSec(knownDur);
+        }
+
+        if (latestPb.isPlaying) {
+          try {
+            await adapter.play();
+            if (opId === loadOpSeqRef.current) {
+              setAutoplayBlocked(false);
+            }
+          } catch (err: unknown) {
+            if (opId === loadOpSeqRef.current && isAutoplayBlockedError(err)) {
+              setAutoplayBlocked(true);
+            }
+          }
+        } else {
+          adapter.pause();
+        }
+      })();
+
+      return;
+    }
+
+    // Same track already loaded (or currently loading): reconcile play/pause & immediate transition seek
+    if (isLoadingTrackRef.current || !existingAdapter) {
+      return;
+    }
+
+    existingAdapter.setVolume(effectiveVolumeRef.current);
+
+    if (track.sourceType !== 'tab-stream') {
+      const localSec = existingAdapter.getCurrentTime();
+      if (shouldSeekOnTransition(localSec, initialTargetSec, TRANSITION_SEEK_THRESHOLD_SEC)) {
+        existingAdapter.seekTo(initialTargetSec);
+        setLocalPositionSec(initialTargetSec);
+      }
+    }
+
+    if (activePlayback.isPlaying) {
+      void existingAdapter
+        .play()
+        .then(() => {
+          setAutoplayBlocked(false);
+        })
+        .catch((err: unknown) => {
+          if (isAutoplayBlockedError(err)) {
+            setAutoplayBlocked(true);
+          }
+        });
+    } else {
+      existingAdapter.pause();
+      setLocalPositionSec(initialTargetSec);
+    }
+  }, [
+    currentTrackId,
+    currentTrackUrl,
+    currentTrackSource,
+    isPlaying,
+    serverPositionSec,
+    updatedAtServerMs,
+    playbackRate,
+    adapterFactory,
+    stageContainerRef,
+    destroyCurrentAdapter,
+  ]);
+
+  // Periodic NTP Drift Check (1000ms interval): corrects drift > 0.65s without jitter when <= 0.65s
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const pb = playbackRef.current;
+      const adapter = adapterRef.current;
+      if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) {
+        return;
+      }
+      if (autoplayBlockedRef.current) {
+        return;
+      }
+      if (pb.currentTrack.sourceType === 'tab-stream') {
+        return;
+      }
+      if (Date.now() - lastUserSeekAtMsRef.current < 400) {
+        return;
+      }
+
+      const targetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
+      const dur = adapter.getDuration();
+      if (dur > 0 && targetSec >= dur) {
+        return;
+      }
+
+      const localSec = adapter.getCurrentTime();
+      const check = evaluateDriftCorrection(localSec, targetSec, PERIODIC_DRIFT_THRESHOLD_SEC);
+
+      if (check.shouldSeek) {
+        adapter.seekTo(check.seekTargetSec);
+        setLocalPositionSec(check.seekTargetSec);
+        triggerResyncFlash();
+      }
+    }, DRIFT_CHECK_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [triggerResyncFlash]);
+
+  // Smooth UI time display refresh (250ms)
+  useEffect(() => {
+    const uiTimer = window.setInterval(() => {
+      const pb = playbackRef.current;
+      const adapter = adapterRef.current;
+      if (!pb || !pb.currentTrack) return;
+      if (Date.now() - lastUserSeekAtMsRef.current < 250) return;
+
+      if (autoplayBlockedRef.current || isLoadingTrackRef.current || !adapter) {
+        const estimated = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
+        setLocalPositionSec(estimated);
+        return;
+      }
+
+      const current = adapter.getCurrentTime();
+      setLocalPositionSec(current);
+      const dur = adapter.getDuration();
+      if (dur > 0) {
+        setDurationSec(dur);
+      }
+    }, 250);
+
+    return () => {
+      window.clearInterval(uiTimer);
+    };
+  }, []);
+
+  const setUserVolume = useCallback((nextVolume: number) => {
+    const clamped = clamp01(nextVolume, DEFAULT_USER_VOLUME);
+    setUserVolumeState(clamped);
+    writeStorageSafe(VOLUME_STORAGE_KEY, String(clamped));
+    if (clamped > 0) {
+      setIsMutedState(false);
+      writeStorageSafe(MUTED_STORAGE_KEY, '0');
+    }
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setIsMutedState((prev) => {
+      const next = !prev;
+      writeStorageSafe(MUTED_STORAGE_KEY, next ? '1' : '0');
+      return next;
+    });
+  }, []);
+
+  const unlockAudio = useCallback(async () => {
+    const pb = playbackRef.current;
+    const adapter = adapterRef.current;
+    if (!pb || !pb.currentTrack || !adapter) {
+      setAutoplayBlocked(false);
+      return;
+    }
+
+    const liveTargetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
+    adapter.setVolume(effectiveVolumeRef.current);
+
+    if (pb.currentTrack.sourceType !== 'tab-stream') {
+      adapter.seekTo(liveTargetSec);
+      setLocalPositionSec(liveTargetSec);
+    }
+
+    try {
+      await adapter.play();
+      setAutoplayBlocked(false);
+      triggerResyncFlash();
+    } catch (err: unknown) {
+      if (isAutoplayBlockedError(err)) {
+        setAutoplayBlocked(true);
+      }
+    }
+  }, [triggerResyncFlash]);
+
+  const seekToPosition = useCallback((positionSec: number) => {
+    const pb = playbackRef.current;
+    if (!pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
+      return;
+    }
+    const safeSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
+    lastUserSeekAtMsRef.current = Date.now();
+    setLocalPositionSec(safeSec);
+    adapterRef.current?.seekTo(safeSec);
+    socketRef.current?.emit('playback:seek', { positionSec: safeSec });
+  }, []);
+
+  return {
+    localPositionSec,
+    durationSec,
+    userVolume,
+    isMuted,
+    effectiveVolume,
+    autoplayBlocked,
+    resyncFlash,
+    adapterError,
+    setUserVolume,
+    toggleMute,
+    unlockAudio,
+    seekToPosition,
+  };
+}

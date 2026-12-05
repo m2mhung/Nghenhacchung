@@ -1,0 +1,102 @@
+import type { TrackItem, TrackSourceType } from '../../../../shared/types.js';
+
+export interface PlayerAdapterCallbacks {
+  onEnded?: () => void;
+  onDurationChange?: (durationSec: number) => void;
+  onTimeUpdate?: (positionSec: number) => void;
+  onReady?: () => void;
+  onError?: (message: string) => void;
+  onAutoplayBlocked?: () => void;
+  onProxyRetry?: (proxiedUrl: string) => void;
+}
+
+export interface PlayerAdapter {
+  readonly kind: TrackSourceType | 'html5';
+  load(track: TrackItem, startPositionSec?: number): Promise<void>;
+  play(): Promise<void>;
+  pause(): void;
+  seekTo(positionSec: number): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  setVolume(effectiveVolume: number): void;
+  destroy(): void;
+}
+
+// Browser global SDK types for YouTube IFrame API, SoundCloud Widget API & Tab Audio Stream
+export interface YouTubePlayerInstance {
+  playVideo(): void;
+  pauseVideo(): void;
+  seekTo(seconds: number, allowSeekAhead?: boolean): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  setVolume(volumePercent: number): void;
+  mute(): void;
+  unMute(): void;
+  isMuted(): boolean;
+  getPlayerState(): number;
+  loadVideoById(options: { videoId: string; startSeconds?: number } | string, startSeconds?: number): void;
+  cueVideoById(options: { videoId: string; startSeconds?: number } | string, startSeconds?: number): void;
+  destroy(): void;
+}
+
+export interface YouTubeGlobalNamespace {
+  Player: new (
+    element: HTMLElement | string,
+    options: {
+      width?: string | number;
+      height?: string | number;
+      videoId?: string;
+      playerVars?: Record<string, string | number>;
+      events?: {
+        onReady?: (event: { target: YouTubePlayerInstance }) => void;
+        onStateChange?: (event: { data: number; target: YouTubePlayerInstance }) => void;
+        onError?: (event: { data: number }) => void;
+      };
+    }
+  ) => YouTubePlayerInstance;
+  PlayerState?: {
+    UNSTARTED: number;
+    ENDED: number;
+    PLAYING: number;
+    PAUSED: number;
+    BUFFERING: number;
+    CUED: number;
+  };
+}
+
+export interface SoundCloudWidgetInstance {
+  bind(eventName: string, listener: (event?: { currentPosition?: number }) => void): void;
+  unbind(eventName: string): void;
+  load(url: string, options?: Record<string, unknown>): void;
+  play(): void;
+  pause(): void;
+  seekTo(milliseconds: number): void;
+  setVolume(volumePercent: number): void;
+  getPosition(callback: (positionMs: number) => void): void;
+  getDuration(callback: (durationMs: number) => void): void;
+  isPaused(callback: (paused: boolean) => void): void;
+}
+
+export interface SoundCloudGlobalNamespace {
+  Widget: {
+    (iframe: HTMLIFrameElement | string): SoundCloudWidgetInstance;
+    Events: {
+      READY: string;
+      PLAY: string;
+      PAUSE: string;
+      FINISH: string;
+      SEEK: string;
+      PLAY_PROGRESS: string;
+      ERROR: string;
+    };
+  };
+}
+
+declare global {
+  interface Window {
+    YT?: YouTubeGlobalNamespace;
+    onYouTubeIframeAPIReady?: () => void;
+    SC?: SoundCloudGlobalNamespace;
+    __ngheNhacTabAudioStream?: MediaStream | null;
+  }
+}
