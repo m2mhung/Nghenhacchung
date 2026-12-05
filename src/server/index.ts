@@ -1,0 +1,836 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cors from 'cors';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import { Server as SocketIOServer } from 'socket.io';
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+  VoiceSignalReceivePayload,
+  VoiceSignalSendPayload,
+  WebRTCSignalData,
+} from '../shared/types.js';
+import { type AudioProxyOptions, createAudioProxyHandler } from './audioProxy.js';
+import { ensureDemoTracks } from './demoTracks.js';
+import {
+  type LinkResolverOptions,
+  LinkResolutionError,
+  resolveMusicLink,
+} from './linkResolver.js';
+import { RoomStore } from './roomStore.js';
+
+export interface AppServerOptions {
+  demoTracksDir?: string;
+  uploadsDir?: string;
+  clientDistDir?: string;
+  dev?: boolean;
+  linkResolverOptions?: LinkResolverOptions;
+  audioProxyOptions?: AudioProxyOptions;
+}
+
+export interface AppServerInstance {
+  app: Express;
+  httpServer: http.Server;
+  io: SocketIOServer<ClientToServerEvents, ServerToClientEvents>;
+  roomStore: RoomStore;
+  start: (port?: number, host?: string) => Promise<{ port: number; url: string }>;
+  close: () => Promise<void>;
+}
+
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.ogg',
+  '.aac',
+  '.flac',
+  '.opus',
+  '.weba',
+  '.webm',
+]);
+
+function extractAck<T>(arg1?: unknown, arg2?: unknown): ((res: T) => void) | undefined {
+  if (typeof arg1 === 'function') return arg1 as (res: T) => void;
+  if (typeof arg2 === 'function') return arg2 as (res: T) => void;
+  return undefined;
+}
+
+function normalizeSignalData(payload: VoiceSignalSendPayload): WebRTCSignalData | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const src = payload.signal ?? payload;
+  const type = src.type;
+  if (type !== 'offer' && type !== 'answer' && type !== 'ice-candidate') {
+    return null;
+  }
+  return {
+    type,
+    sdp: src.sdp,
+    candidate: src.candidate,
+  };
+}
+
+function sanitizeUploadTitle(originalName: string): string {
+  const base = path.basename(originalName, path.extname(originalName));
+  const cleaned = base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.slice(0, 120) || 'Tệp nhạc tải lên';
+}
+
+export function createAppServer(options: AppServerOptions = {}): AppServerInstance {
+  const startedAtMs = Date.now();
+  const demoTracksDir =
+    options.demoTracksDir ?? path.resolve(process.cwd(), 'public', 'demo-tracks');
+  const uploadsDir = options.uploadsDir ?? path.resolve(process.cwd(), 'uploads');
+  const clientDistDir = options.clientDistDir ?? path.resolve(process.cwd(), 'dist', 'client');
+
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  const demoTracks = ensureDemoTracks(demoTracksDir);
+
+  const roomStore = new RoomStore();
+  const app = express();
+  const httpServer = http.createServer(app);
+
+  const io = new SocketIOServer<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+    cors: {
+      origin: '*',
+      methods: ['GET', 'POST'],
+    },
+  });
+
+  app.use(cors());
+  app.use(express.json({ limit: '1mb' }));
+
+  // Static melodic demo WAV tracks with HTTP Range support
+  app.use(
+    '/demo-tracks',
+    express.static(demoTracksDir, {
+      acceptRanges: true,
+      setHeaders: (res, filePath) => {
+        if (filePath.toLowerCase().endsWith('.wav')) {
+          res.setHeader('Content-Type', 'audio/wav');
+        }
+        res.setHeader('Access-Control-Allow-Origin', '*');
+      },
+    })
+  );
+
+  // Uploaded local audio files with HTTP Range support
+  app.use(
+    '/uploads',
+    express.static(uploadsDir, {
+      acceptRanges: true,
+      setHeaders: (res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    })
+  );
+
+  // Configure multer for local audio uploads (max 30MB)
+  const storage = multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      cb(null, uploadsDir);
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      const safeExt = ALLOWED_UPLOAD_EXTENSIONS.has(ext) ? ext : '.mp3';
+      const safeSlug =
+        path
+          .basename(file.originalname, path.extname(file.originalname))
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 48) || 'audio';
+      const uniquePrefix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      cb(null, `${uniquePrefix}-${safeSlug}${safeExt}`);
+    },
+  });
+
+  const uploadMiddleware = multer({
+    storage,
+    limits: {
+      fileSize: 30 * 1024 * 1024,
+      files: 1,
+    },
+    fileFilter: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      const mimeOk = typeof file.mimetype === 'string' && file.mimetype.toLowerCase().startsWith('audio/');
+      const extOk = ALLOWED_UPLOAD_EXTENSIONS.has(ext);
+      if (mimeOk || extOk) {
+        cb(null, true);
+      } else {
+        cb(new Error('Định dạng tệp không hợp lệ. Chỉ chấp nhận các tệp âm thanh (.mp3, .wav, .m4a, .ogg, .aac, .flac).'));
+      }
+    },
+  });
+
+  // REST Endpoints
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      rooms: roomStore.getRoomCount(),
+      uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+    });
+  });
+
+  app.get('/api/demo-tracks', (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      tracks: demoTracks,
+    });
+  });
+
+  app.post('/api/rooms', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { roomId?: string; name?: string; nickname?: string };
+    const defaultName =
+      typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim()
+        : typeof body.nickname === 'string' && body.nickname.trim()
+          ? `Phòng của ${body.nickname.trim().slice(0, 32)}`
+          : undefined;
+    const room = roomStore.createRoom({
+      roomId: body.roomId,
+      name: defaultName,
+    });
+    res.status(201).json({
+      ok: true,
+      roomId: room.roomId,
+      room,
+    });
+  });
+
+  app.get('/api/rooms/:roomId', (req: Request, res: Response) => {
+    const room = roomStore.getRoomSnapshot(String(req.params.roomId ?? ''));
+    if (!room) {
+      res.status(404).json({ ok: false, error: 'Không tìm thấy phòng nghe nhạc.' });
+      return;
+    }
+    res.status(200).json({ ok: true, room });
+  });
+
+  app.post('/api/resolve-link', async (req: Request, res: Response) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url : '';
+    try {
+      const track = await resolveMusicLink(url, options.linkResolverOptions);
+      res.status(200).json({ ok: true, track });
+    } catch (err) {
+      if (err instanceof LinkResolutionError) {
+        res.status(err.statusCode).json({ ok: false, error: err.message });
+        return;
+      }
+      res.status(400).json({ ok: false, error: 'Không thể phân tích đường dẫn nhạc.' });
+    }
+  });
+
+  app.get('/api/proxy-audio', createAudioProxyHandler(options.audioProxyOptions));
+
+  app.post('/api/rooms/:roomId/upload', (req: Request, res: Response) => {
+    const roomId = String(req.params.roomId ?? '');
+    roomStore.createRoom({ roomId });
+
+    uploadMiddleware.single('file')(req, res, (err: unknown) => {
+      if (err) {
+        if (err instanceof multer.MulterError) {
+          const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+          const msg =
+            err.code === 'LIMIT_FILE_SIZE'
+              ? 'Tệp tải lên vượt quá dung lượng tối đa 30MB.'
+              : `Lỗi tải tệp: ${err.message}`;
+          res.status(status).json({ ok: false, error: msg });
+          return;
+        }
+        const message = err instanceof Error ? err.message : 'Không thể tải tệp âm thanh lên.';
+        res.status(400).json({ ok: false, error: message });
+        return;
+      }
+
+      if (!req.file) {
+        res.status(400).json({ ok: false, error: 'Vui lòng đính kèm tệp âm thanh ở trường "file".' });
+        return;
+      }
+
+      const url = `/uploads/${req.file.filename}`;
+      const title = sanitizeUploadTitle(req.file.originalname);
+      res.status(201).json({
+        ok: true,
+        url,
+        title,
+      });
+    });
+  });
+
+  // Socket.IO Real-Time Sync, Chat & WebRTC Signaling
+  io.on('connection', (socket) => {
+    const cleanupSocketMembership = () => {
+      const removed = roomStore.removeSocket(socket.id);
+      if (!removed) return;
+
+      void socket.leave(removed.roomId);
+
+      if (removed.wasInVoice) {
+        socket.to(removed.roomId).emit('voice:peer-left', {
+          socketId: socket.id,
+          userId: removed.participant.userId,
+          nickname: removed.participant.nickname,
+        });
+      }
+
+      if (removed.wasTabStreamer) {
+        io.to(removed.roomId).emit('tab-audio:stopped', {
+          streamerSocketId: socket.id,
+        });
+      }
+
+      if (removed.playbackChanged) {
+        io.to(removed.roomId).emit('queue:updated', removed.queue);
+        io.to(removed.roomId).emit('playback:updated', removed.playback);
+      }
+
+      io.to(removed.roomId).emit('room:participants', removed.participants);
+      io.to(removed.roomId).emit('chat:message', removed.systemMessage);
+    };
+
+    socket.on('room:join', (payload, ack) => {
+      try {
+        if (!payload || typeof payload.roomId !== 'string' || !payload.roomId.trim()) {
+          ack?.({ ok: false, error: 'Mã phòng không hợp lệ.' });
+          return;
+        }
+
+        const existingRoomId = roomStore.getSocketRoomId(socket.id);
+        if (existingRoomId) {
+          cleanupSocketMembership();
+        }
+
+        const joined = roomStore.joinRoom({
+          socketId: socket.id,
+          roomId: payload.roomId,
+          userId: payload.userId,
+          nickname: payload.nickname,
+        });
+
+        void socket.join(joined.room.roomId);
+
+        socket.emit('room:state', joined.room);
+        socket.to(joined.room.roomId).emit('room:participants', joined.room.participants);
+        socket.to(joined.room.roomId).emit('chat:message', joined.systemMessage);
+
+        if (
+          joined.activeTabStreamerSocketId &&
+          joined.activeTabStreamerSocketId !== socket.id
+        ) {
+          io.to(joined.activeTabStreamerSocketId).emit('tab-audio:peer-joined', {
+            listenerSocketId: socket.id,
+            listenerNickname: joined.participant.nickname,
+          });
+        }
+
+        ack?.({
+          ok: true,
+          room: joined.room,
+          userId: joined.participant.userId,
+          socketId: socket.id,
+        });
+      } catch {
+        ack?.({ ok: false, error: 'Không thể tham gia phòng nghe nhạc.' });
+      }
+    });
+
+    socket.on('room:leave', (maybeAck?: unknown) => {
+      const ack = extractAck<{ ok: boolean }>(maybeAck);
+      cleanupSocketMembership();
+      ack?.({ ok: true });
+    });
+
+    socket.on('room:nickname', (payload, ack) => {
+      const updated = roomStore.updateNickname(socket.id, payload?.nickname);
+      if (!updated) {
+        ack?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
+        return;
+      }
+      io.to(updated.roomId).emit('room:participants', updated.participants);
+      ack?.({ ok: true, nickname: updated.nickname });
+    });
+
+    socket.on('sync:ping', (payload, ack) => {
+      const clientSendMs =
+        typeof payload?.clientSendMs === 'number' && Number.isFinite(payload.clientSendMs)
+          ? payload.clientSendMs
+          : Date.now();
+      const pong = {
+        clientSendMs,
+        serverNowMs: Date.now(),
+      };
+      ack?.(pong);
+      socket.emit('sync:pong', pong);
+    });
+
+    socket.on('queue:add', async (payload, ack) => {
+      try {
+        const roomId = roomStore.getSocketRoomId(socket.id);
+        if (!roomId) {
+          ack?.({ ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' });
+          return;
+        }
+
+        const resolved = await resolveMusicLink(payload?.url ?? '', options.linkResolverOptions);
+        if (typeof payload?.title === 'string' && payload.title.trim()) {
+          resolved.title = payload.title.trim().slice(0, 160);
+        }
+        if (typeof payload?.artist === 'string' && payload.artist.trim()) {
+          resolved.artist = payload.artist.trim().slice(0, 100);
+        }
+        if (typeof payload?.thumbnailUrl === 'string' && payload.thumbnailUrl.trim()) {
+          resolved.thumbnailUrl = payload.thumbnailUrl.trim();
+        }
+        if (typeof payload?.durationSec === 'number' && Number.isFinite(payload.durationSec) && payload.durationSec > 0) {
+          resolved.durationSec = payload.durationSec;
+        }
+
+        const result = roomStore.addTrack(socket.id, resolved, {
+          playNow: Boolean(payload?.playNow),
+        });
+
+        if (!result) {
+          ack?.({ ok: false, error: 'Không thể thêm bài nhạc vào phòng.' });
+          return;
+        }
+
+        if (result.stoppedTabStreamerSocketId) {
+          io.to(result.roomId).emit('tab-audio:stopped', {
+            streamerSocketId: result.stoppedTabStreamerSocketId,
+          });
+          const snap = roomStore.getRoomSnapshot(result.roomId);
+          if (snap) {
+            io.to(result.roomId).emit('room:participants', snap.participants);
+          }
+        }
+
+        io.to(result.roomId).emit('queue:updated', result.queue);
+        if (result.startedImmediately) {
+          io.to(result.roomId).emit('playback:updated', result.playback);
+        }
+
+        ack?.({
+          ok: true,
+          track: result.track,
+          playback: result.playback,
+          queue: result.queue,
+        });
+      } catch (err) {
+        const message =
+          err instanceof LinkResolutionError ? err.message : 'Đường dẫn nhạc không hợp lệ.';
+        ack?.({ ok: false, error: message });
+      }
+    });
+
+    socket.on('queue:remove', (payload, ack) => {
+      const res = roomStore.removeTrack(socket.id, payload?.trackId ?? '');
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      io.to(res.roomId).emit('queue:updated', res.queue);
+      ack?.({ ok: true });
+    });
+
+    socket.on('queue:play-track', (payload, ack) => {
+      const res = roomStore.playTrackFromQueue(socket.id, payload?.trackId ?? '');
+      if (!res) {
+        ack?.({ ok: false, error: 'Không tìm thấy bài nhạc trong hàng chờ.' });
+        return;
+      }
+      io.to(res.roomId).emit('queue:updated', res.queue);
+      io.to(res.roomId).emit('playback:updated', res.playback);
+      ack?.({ ok: true, playback: res.playback });
+    });
+
+    socket.on('playback:play', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<{ ok: boolean; playback?: import('../shared/types.js').PlaybackState }>(arg1, arg2);
+      const pos =
+        arg1 && typeof arg1 === 'object' && 'positionSec' in arg1
+          ? (arg1 as { positionSec?: number }).positionSec
+          : undefined;
+      const res = roomStore.play(socket.id, pos);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      if (res.queueChanged) {
+        io.to(res.roomId).emit('queue:updated', res.queue);
+      }
+      io.to(res.roomId).emit('playback:updated', res.playback);
+      ack?.({ ok: true, playback: res.playback });
+    });
+
+    socket.on('playback:pause', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<{ ok: boolean; playback?: import('../shared/types.js').PlaybackState }>(arg1, arg2);
+      const pos =
+        arg1 && typeof arg1 === 'object' && 'positionSec' in arg1
+          ? (arg1 as { positionSec?: number }).positionSec
+          : undefined;
+      const res = roomStore.pause(socket.id, pos);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      io.to(res.roomId).emit('playback:updated', res.playback);
+      ack?.({ ok: true, playback: res.playback });
+    });
+
+    socket.on('playback:seek', (payload, ack) => {
+      const res = roomStore.seek(socket.id, Number(payload?.positionSec ?? 0));
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      io.to(res.roomId).emit('playback:updated', res.playback);
+      ack?.({ ok: true, playback: res.playback });
+    });
+
+    socket.on('playback:next', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<{ ok: boolean; playback?: import('../shared/types.js').PlaybackState }>(arg1, arg2);
+      const res = roomStore.skipNext(socket.id);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      io.to(res.roomId).emit('queue:updated', res.queue);
+      io.to(res.roomId).emit('playback:updated', res.playback);
+      ack?.({ ok: true, playback: res.playback });
+    });
+
+    socket.on('playback:ended', (payload, ack) => {
+      const res = roomStore.handleTrackEnded(socket.id, payload?.trackId ?? '');
+      if (!res) {
+        ack?.({ ok: false, advanced: false });
+        return;
+      }
+      if (res.advanced) {
+        io.to(res.roomId).emit('queue:updated', res.queue);
+        io.to(res.roomId).emit('playback:updated', res.playback);
+      }
+      ack?.({ ok: true, advanced: res.advanced, playback: res.playback });
+    });
+
+    socket.on('chat:send', (payload, ack) => {
+      const res = roomStore.addChatMessage(socket.id, payload?.text ?? '');
+      if (!res) {
+        ack?.({ ok: false, error: 'Tin nhắn trống hoặc chưa tham gia phòng.' });
+        return;
+      }
+      io.to(res.roomId).emit('chat:message', res.message);
+      ack?.({ ok: true, message: res.message });
+    });
+
+    socket.on('chat:react', (payload, ack) => {
+      const res = roomStore.createReaction(socket.id, payload?.emoji ?? '');
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      io.to(res.roomId).emit('chat:reaction', res.reaction);
+      ack?.({ ok: true, reaction: res.reaction });
+    });
+
+    socket.on('voice:join', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<import('../shared/types.js').VoiceJoinAck>(arg1, arg2);
+      const initialState =
+        arg1 && typeof arg1 === 'object'
+          ? (arg1 as { isMuted?: boolean; isDeafened?: boolean })
+          : undefined;
+      const res = roomStore.joinVoice(socket.id, initialState);
+      if (!res) {
+        ack?.({ ok: false, peerSocketIds: [], peers: [], error: 'Bạn chưa tham gia phòng.' });
+        return;
+      }
+
+      socket.to(res.roomId).emit('voice:peer-joined', {
+        socketId: socket.id,
+        userId: res.participant.userId,
+        nickname: res.participant.nickname,
+      });
+      io.to(res.roomId).emit('room:participants', res.participants);
+
+      ack?.({
+        ok: true,
+        peerSocketIds: res.existingPeers.map((p) => p.socketId),
+        peers: res.existingPeers,
+      });
+    });
+
+    socket.on('voice:leave', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<{ ok: boolean }>(arg1, arg2);
+      const res = roomStore.leaveVoice(socket.id);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      if (res.wasInVoice) {
+        socket.to(res.roomId).emit('voice:peer-left', {
+          socketId: socket.id,
+          userId: res.participant.userId,
+          nickname: res.participant.nickname,
+        });
+      }
+      io.to(res.roomId).emit('room:participants', res.participants);
+      ack?.({ ok: true });
+    });
+
+    socket.on('voice:state', (payload, ack) => {
+      const res = roomStore.updateVoiceState(socket.id, {
+        isMuted: Boolean(payload?.isMuted),
+        isDeafened: Boolean(payload?.isDeafened),
+      });
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      socket.to(res.roomId).emit('voice:peer-state', {
+        socketId: socket.id,
+        isMuted: res.participant.isMuted,
+        isDeafened: res.participant.isDeafened,
+      });
+      io.to(res.roomId).emit('room:participants', res.participants);
+      ack?.({ ok: true });
+    });
+
+    socket.on('voice:signal', (payload, ack) => {
+      const targetSocketId = payload?.targetSocketId;
+      if (typeof targetSocketId !== 'string' || !targetSocketId) {
+        ack?.({ ok: false, error: 'Thiếu targetSocketId.' });
+        return;
+      }
+      const sender = roomStore.canRelayInSameRoom(socket.id, targetSocketId);
+      if (!sender) {
+        ack?.({ ok: false, error: 'Peer đích không cùng phòng.' });
+        return;
+      }
+      const normalized = normalizeSignalData(payload);
+      if (!normalized) {
+        ack?.({ ok: false, error: 'Dữ liệu tín hiệu WebRTC không hợp lệ.' });
+        return;
+      }
+      const outbound: VoiceSignalReceivePayload = {
+        fromSocketId: socket.id,
+        fromNickname: sender.nickname,
+        signal: normalized,
+        type: normalized.type,
+        sdp: normalized.sdp,
+        candidate: normalized.candidate,
+      };
+      io.to(targetSocketId).emit('voice:signal', outbound);
+      ack?.({ ok: true });
+    });
+
+    socket.on('tab-audio:start', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<import('../shared/types.js').TabAudioStartAck>(arg1, arg2);
+      const title =
+        arg1 && typeof arg1 === 'object' && 'title' in arg1
+          ? (arg1 as { title?: string }).title
+          : undefined;
+      const res = roomStore.startTabAudio(socket.id, title);
+      if (!res) {
+        ack?.({ ok: false, peerSocketIds: [], error: 'Bạn chưa tham gia phòng.' });
+        return;
+      }
+
+      if (res.previousStreamerSocketId) {
+        io.to(res.roomId).emit('tab-audio:stopped', {
+          streamerSocketId: res.previousStreamerSocketId,
+        });
+      }
+
+      io.to(res.roomId).emit('tab-audio:started', {
+        streamerSocketId: socket.id,
+        streamerName: res.streamer.nickname,
+        title: res.title,
+      });
+      io.to(res.roomId).emit('room:participants', res.participants);
+      io.to(res.roomId).emit('playback:updated', res.playback);
+
+      ack?.({
+        ok: true,
+        peerSocketIds: res.peerSocketIds,
+      });
+    });
+
+    socket.on('tab-audio:stop', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<{ ok: boolean }>(arg1, arg2);
+      const res = roomStore.stopTabAudio(socket.id);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      if (res.wasStreaming) {
+        io.to(res.roomId).emit('tab-audio:stopped', {
+          streamerSocketId: socket.id,
+        });
+        io.to(res.roomId).emit('room:participants', res.participants);
+        io.to(res.roomId).emit('queue:updated', res.queue);
+        io.to(res.roomId).emit('playback:updated', res.playback);
+      }
+      ack?.({ ok: true });
+    });
+
+    socket.on('tab-audio:signal', (payload, ack) => {
+      const targetSocketId = payload?.targetSocketId;
+      if (typeof targetSocketId !== 'string' || !targetSocketId) {
+        ack?.({ ok: false, error: 'Thiếu targetSocketId.' });
+        return;
+      }
+      const sender = roomStore.canRelayInSameRoom(socket.id, targetSocketId);
+      if (!sender) {
+        ack?.({ ok: false, error: 'Peer đích không cùng phòng.' });
+        return;
+      }
+      const normalized = normalizeSignalData(payload);
+      if (!normalized) {
+        ack?.({ ok: false, error: 'Dữ liệu tín hiệu Tab Audio không hợp lệ.' });
+        return;
+      }
+      const outbound: VoiceSignalReceivePayload = {
+        fromSocketId: socket.id,
+        fromNickname: sender.nickname,
+        signal: normalized,
+        type: normalized.type,
+        sdp: normalized.sdp,
+        candidate: normalized.candidate,
+      };
+      io.to(targetSocketId).emit('tab-audio:signal', outbound);
+      ack?.({ ok: true });
+    });
+
+    socket.on('disconnect', () => {
+      cleanupSocketMembership();
+    });
+  });
+
+  let viteDevServerClose: (() => Promise<void>) | null = null;
+  let frontendMounted = false;
+
+  const mountFrontendIfNeeded = async () => {
+    if (frontendMounted) return;
+    frontendMounted = true;
+
+    if (options.dev) {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true, hmr: { server: httpServer } },
+        appType: 'spa',
+      });
+      viteDevServerClose = () => vite.close();
+      app.use(vite.middlewares);
+      return;
+    }
+
+    if (fs.existsSync(path.join(clientDistDir, 'index.html'))) {
+      app.use(express.static(clientDistDir));
+      app.get('*', (req: Request, res: Response, next: NextFunction) => {
+        if (
+          req.path.startsWith('/api/') ||
+          req.path.startsWith('/socket.io/') ||
+          req.path.startsWith('/demo-tracks/') ||
+          req.path.startsWith('/uploads/')
+        ) {
+          next();
+          return;
+        }
+        res.sendFile(path.join(clientDistDir, 'index.html'));
+      });
+    }
+  };
+
+  // Mount static client synchronously if not in Vite dev mode so programmatic `httpServer.listen(0)` works immediately
+  if (!options.dev && fs.existsSync(path.join(clientDistDir, 'index.html'))) {
+    frontendMounted = true;
+    app.use(express.static(clientDistDir));
+    app.get('*', (req: Request, res: Response, next: NextFunction) => {
+      if (
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/socket.io/') ||
+        req.path.startsWith('/demo-tracks/') ||
+        req.path.startsWith('/uploads/')
+      ) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(clientDistDir, 'index.html'));
+    });
+  }
+
+  const start = async (port = 0, host = '0.0.0.0'): Promise<{ port: number; url: string }> => {
+    await mountFrontendIfNeeded();
+    if (!httpServer.listening) {
+      await new Promise<void>((resolve, reject) => {
+        httpServer.once('error', reject);
+        httpServer.listen(port, host, () => {
+          httpServer.off('error', reject);
+          resolve();
+        });
+      });
+    }
+    const addr = httpServer.address() as AddressInfo;
+    const boundPort = addr.port;
+    const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host;
+    return {
+      port: boundPort,
+      url: `http://${displayHost}:${boundPort}`,
+    };
+  };
+
+  const close = async (): Promise<void> => {
+    if (viteDevServerClose) {
+      await viteDevServerClose();
+      viteDevServerClose = null;
+    }
+    await new Promise<void>((resolve) => {
+      io.close(() => resolve());
+    });
+    if (httpServer.listening) {
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+      });
+    }
+  };
+
+  return {
+    app,
+    httpServer,
+    io,
+    roomStore,
+    start,
+    close,
+  };
+}
+
+const currentFilePath = path.resolve(fileURLToPath(import.meta.url));
+const entryFilePath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+
+if (currentFilePath === entryFilePath) {
+  const port = process.env.PORT ? Number(process.env.PORT) : 3000;
+  const isDev = process.argv.includes('--dev');
+  const server = createAppServer({ dev: isDev });
+
+  server
+    .start(port)
+    .then(({ port: boundPort }) => {
+      console.log(
+        `[NgheNhacChung] Server đang chạy tại http://localhost:${boundPort} (${isDev ? 'dev' : 'production'})`
+      );
+    })
+    .catch((err) => {
+      console.error('[NgheNhacChung] Không thể khởi động server:', err);
+      process.exit(1);
+    });
+
+  const gracefulShutdown = () => {
+    server.close().finally(() => process.exit(0));
+  };
+  process.on('SIGINT', gracefulShutdown);
+  process.on('SIGTERM', gracefulShutdown);
+}

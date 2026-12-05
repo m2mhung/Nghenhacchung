@@ -1,0 +1,357 @@
+export type TrackSourceType = 'audio' | 'youtube' | 'soundcloud' | 'upload' | 'tab-stream';
+
+export interface TrackItem {
+  id: string;
+  url: string;
+  title: string;
+  artist?: string;
+  thumbnailUrl?: string;
+  sourceType: TrackSourceType;
+  externalId?: string;
+  durationSec?: number;
+  addedBy: string;
+  addedAt: number;
+}
+
+export type ResolvedTrack = Omit<TrackItem, 'id' | 'addedBy' | 'addedAt'>;
+
+export interface DemoTrack {
+  url: string;
+  title: string;
+  artist: string;
+  durationSec: number;
+}
+
+export interface PlaybackState {
+  currentTrack: TrackItem | null;
+  isPlaying: boolean;
+  positionSec: number;
+  updatedAtServerMs: number;
+  playbackRate: number;
+  controllerName?: string;
+  lastAction?: string;
+}
+
+export interface Participant {
+  socketId: string;
+  userId: string;
+  nickname: string;
+  joinedAt: number;
+  inVoice: boolean;
+  isMuted: boolean;
+  isDeafened: boolean;
+  isSharingTabAudio: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: number;
+  kind: 'user' | 'system';
+}
+
+export interface ReactionEvent {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  emoji: string;
+  createdAt: number;
+}
+
+export interface RoomSnapshot {
+  roomId: string;
+  name: string;
+  createdAt: number;
+  participants: Participant[];
+  queue: TrackItem[];
+  playback: PlaybackState;
+  messages: ChatMessage[];
+  activeTabStreamerSocketId: string | null;
+}
+
+// REST API Contracts
+export interface HealthResponse {
+  ok: true;
+  rooms: number;
+  uptimeSec: number;
+}
+
+export interface CreateRoomRequest {
+  roomId?: string;
+  name?: string;
+  nickname?: string;
+}
+
+export interface CreateRoomResponse {
+  ok: true;
+  roomId: string;
+  room: RoomSnapshot;
+}
+
+export interface GetRoomResponse {
+  ok: boolean;
+  room?: RoomSnapshot;
+  error?: string;
+}
+
+export interface DemoTracksResponse {
+  ok: true;
+  tracks: DemoTrack[];
+}
+
+export interface ResolveLinkResponse {
+  ok: boolean;
+  track?: ResolvedTrack;
+  error?: string;
+}
+
+export interface UploadAudioResponse {
+  ok: boolean;
+  url?: string;
+  title?: string;
+  error?: string;
+}
+
+// Socket.IO Payloads & Acknowledgements
+export interface RoomJoinPayload {
+  roomId: string;
+  userId?: string;
+  nickname: string;
+}
+
+export interface RoomJoinAck {
+  ok: boolean;
+  room?: RoomSnapshot;
+  userId?: string;
+  socketId?: string;
+  error?: string;
+}
+
+export interface SyncPingPayload {
+  clientSendMs: number;
+}
+
+export interface SyncPongPayload {
+  clientSendMs: number;
+  serverNowMs: number;
+}
+
+export interface QueueAddPayload {
+  url: string;
+  title?: string;
+  artist?: string;
+  thumbnailUrl?: string;
+  durationSec?: number;
+  sourceType?: TrackSourceType;
+  playNow?: boolean;
+}
+
+export interface QueueAddAck {
+  ok: boolean;
+  track?: TrackItem;
+  playback?: PlaybackState;
+  queue?: TrackItem[];
+  error?: string;
+}
+
+export interface QueueTrackActionPayload {
+  trackId: string;
+}
+
+export interface PlaybackSeekPayload {
+  positionSec: number;
+}
+
+export interface PlaybackPositionPayload {
+  positionSec?: number;
+}
+
+export interface PlaybackEndedPayload {
+  trackId: string;
+}
+
+export interface PlaybackEndedAck {
+  ok: boolean;
+  advanced: boolean;
+  playback?: PlaybackState;
+}
+
+export interface ChatSendPayload {
+  text: string;
+}
+
+export interface ChatSendAck {
+  ok: boolean;
+  message?: ChatMessage;
+  error?: string;
+}
+
+export interface ChatReactPayload {
+  emoji: string;
+}
+
+export interface VoicePeerSummary {
+  socketId: string;
+  userId: string;
+  nickname: string;
+  isMuted: boolean;
+  isDeafened: boolean;
+}
+
+export interface VoiceJoinAck {
+  ok: boolean;
+  peerSocketIds: string[];
+  peers: VoicePeerSummary[];
+  error?: string;
+}
+
+export interface VoiceStatePayload {
+  isMuted: boolean;
+  isDeafened: boolean;
+}
+
+export interface VoicePeerEventPayload {
+  socketId: string;
+  userId: string;
+  nickname: string;
+}
+
+export interface WebRTCSignalData {
+  type: 'offer' | 'answer' | 'ice-candidate';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit | null;
+}
+
+export interface VoiceSignalSendPayload {
+  targetSocketId: string;
+  signal?: WebRTCSignalData;
+  type?: 'offer' | 'answer' | 'ice-candidate';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit | null;
+}
+
+export interface VoiceSignalReceivePayload {
+  fromSocketId: string;
+  fromNickname: string;
+  signal: WebRTCSignalData;
+  type: 'offer' | 'answer' | 'ice-candidate';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit | null;
+}
+
+export interface TabAudioStartPayload {
+  title?: string;
+}
+
+export interface TabAudioStartAck {
+  ok: boolean;
+  peerSocketIds: string[];
+  error?: string;
+}
+
+export interface TabAudioStartedPayload {
+  streamerSocketId: string;
+  streamerName: string;
+  title: string;
+}
+
+export interface TabAudioStoppedPayload {
+  streamerSocketId: string;
+}
+
+export interface TabAudioPeerJoinedPayload {
+  listenerSocketId: string;
+  listenerNickname: string;
+}
+
+export interface ClientToServerEvents {
+  'room:join': (payload: RoomJoinPayload, ack?: (res: RoomJoinAck) => void) => void;
+  'room:leave': (ack?: (res: { ok: boolean }) => void) => void;
+  'room:nickname': (
+    payload: { nickname: string },
+    ack?: (res: { ok: boolean; nickname?: string; error?: string }) => void
+  ) => void;
+  'sync:ping': (payload: SyncPingPayload, ack?: (res: SyncPongPayload) => void) => void;
+
+  'queue:add': (payload: QueueAddPayload, ack?: (res: QueueAddAck) => void) => void;
+  'queue:remove': (payload: QueueTrackActionPayload, ack?: (res: { ok: boolean }) => void) => void;
+  'queue:play-track': (
+    payload: QueueTrackActionPayload,
+    ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void
+  ) => void;
+
+  'playback:play': (
+    ...args:
+      | [ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+      | [payload: PlaybackPositionPayload, ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+  ) => void;
+  'playback:pause': (
+    ...args:
+      | [ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+      | [payload: PlaybackPositionPayload, ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+  ) => void;
+  'playback:seek': (
+    payload: PlaybackSeekPayload,
+    ack?: (res: { ok: boolean; playback?: PlaybackState }) => void
+  ) => void;
+  'playback:next': (
+    ...args:
+      | [ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+      | [payload: Record<string, never>, ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+  ) => void;
+  'playback:ended': (payload: PlaybackEndedPayload, ack?: (res: PlaybackEndedAck) => void) => void;
+
+  'chat:send': (payload: ChatSendPayload, ack?: (res: ChatSendAck) => void) => void;
+  'chat:react': (payload: ChatReactPayload, ack?: (res: { ok: boolean; reaction?: ReactionEvent }) => void) => void;
+
+  'voice:join': (
+    ...args:
+      | [ack?: (res: VoiceJoinAck) => void]
+      | [payload: Partial<VoiceStatePayload>, ack?: (res: VoiceJoinAck) => void]
+  ) => void;
+  'voice:leave': (
+    ...args:
+      | [ack?: (res: { ok: boolean }) => void]
+      | [payload: Record<string, never>, ack?: (res: { ok: boolean }) => void]
+  ) => void;
+  'voice:state': (payload: VoiceStatePayload, ack?: (res: { ok: boolean }) => void) => void;
+  'voice:signal': (payload: VoiceSignalSendPayload, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+
+  'tab-audio:start': (
+    ...args:
+      | [ack?: (res: TabAudioStartAck) => void]
+      | [payload: TabAudioStartPayload, ack?: (res: TabAudioStartAck) => void]
+  ) => void;
+  'tab-audio:stop': (
+    ...args:
+      | [ack?: (res: { ok: boolean }) => void]
+      | [payload: Record<string, never>, ack?: (res: { ok: boolean }) => void]
+  ) => void;
+  'tab-audio:signal': (payload: VoiceSignalSendPayload, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+}
+
+export interface ServerToClientEvents {
+  'room:state': (room: RoomSnapshot) => void;
+  'room:participants': (participants: Participant[]) => void;
+  'sync:pong': (payload: SyncPongPayload) => void;
+
+  'queue:updated': (queue: TrackItem[]) => void;
+  'playback:updated': (playback: PlaybackState) => void;
+
+  'chat:message': (message: ChatMessage) => void;
+  'chat:reaction': (reaction: ReactionEvent) => void;
+
+  'voice:peer-joined': (peer: VoicePeerEventPayload) => void;
+  'voice:peer-left': (peer: VoicePeerEventPayload) => void;
+  'voice:peer-state': (state: { socketId: string; isMuted: boolean; isDeafened: boolean }) => void;
+  'voice:signal': (payload: VoiceSignalReceivePayload) => void;
+
+  'tab-audio:started': (payload: TabAudioStartedPayload) => void;
+  'tab-audio:stopped': (payload: TabAudioStoppedPayload) => void;
+  'tab-audio:peer-joined': (payload: TabAudioPeerJoinedPayload) => void;
+  'tab-audio:signal': (payload: VoiceSignalReceivePayload) => void;
+}
