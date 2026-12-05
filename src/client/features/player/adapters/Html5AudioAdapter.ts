@@ -1,5 +1,9 @@
 import type { TrackItem } from '../../../../shared/types.js';
 import {
+  applyInlineAudioAttributes,
+  resolvePlatformAudioUrl,
+} from '../../../lib/platformAudio.js';
+import {
   buildAudioProxyUrl,
   clamp01,
   DEFAULT_USER_VOLUME,
@@ -14,6 +18,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
   private readonly audio: HTMLAudioElement;
   private readonly callbacks: PlayerAdapterCallbacks;
   private originalUrl = '';
+  private resolvedUrl = '';
   private fallbackDurationSec = 0;
   private retriedWithProxy = false;
   private pendingSeekSec: number | null = null;
@@ -93,7 +98,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.audio = document.createElement('audio');
     this.audio.preload = 'auto';
     this.audio.crossOrigin = 'anonymous';
-    this.audio.setAttribute('playsinline', 'true');
+    applyInlineAudioAttributes(this.audio);
     this.audio.setAttribute('data-testid', 'html5-audio-element');
     this.audio.style.display = 'none';
     this.audio.volume = this.volume;
@@ -116,6 +121,8 @@ export class Html5AudioAdapter implements PlayerAdapter {
     if (this.destroyed) return;
 
     this.originalUrl = track.url;
+    const resolvedUrl = resolvePlatformAudioUrl(track.url);
+    this.resolvedUrl = resolvedUrl;
     this.fallbackDurationSec =
       typeof track.durationSec === 'number' && Number.isFinite(track.durationSec) && track.durationSec > 0
         ? track.durationSec
@@ -128,8 +135,9 @@ export class Html5AudioAdapter implements PlayerAdapter {
 
     this.audio.crossOrigin = 'anonymous';
     this.audio.preload = 'auto';
+    applyInlineAudioAttributes(this.audio);
     this.audio.volume = this.volume;
-    this.audio.src = track.url;
+    this.audio.src = resolvedUrl;
 
     if (safeStart >= 0) {
       try {
@@ -148,6 +156,14 @@ export class Html5AudioAdapter implements PlayerAdapter {
     if (this.destroyed) return;
     this.wantsPlay = true;
     this.audio.volume = this.volume;
+
+    if (!this.retriedWithProxy && this.originalUrl) {
+      const latestResolved = resolvePlatformAudioUrl(this.originalUrl);
+      if (latestResolved && latestResolved !== this.resolvedUrl) {
+        this.resolvedUrl = latestResolved;
+        this.audio.src = latestResolved;
+      }
+    }
 
     try {
       const playPromise = this.audio.play();

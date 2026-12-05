@@ -16,6 +16,7 @@ import {
 import { useRoom } from './context/RoomContext';
 import { PlayerWorkspace } from './features/player/PlayerWorkspace';
 import { CommsPanel } from './features/comms/CommsPanel';
+import { unlockPlatformAudio } from './lib/platformAudio';
 
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
 
@@ -194,6 +195,7 @@ export function App(): React.ReactElement {
 
   const handleCreateRoom = async (e: React.FormEvent | React.MouseEvent) => {
     e.preventDefault();
+    void unlockPlatformAudio();
     setErrorMsg(null);
     const display = nicknameInput.trim() || 'Bạn nghe nhạc';
     writeStoredNickname(display);
@@ -207,6 +209,7 @@ export function App(): React.ReactElement {
 
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
+    void unlockPlatformAudio();
     setErrorMsg(null);
     const targetCode = extractRoomCodeFromInput(inviteRoomParam || roomCodeInput);
     if (!targetCode) {
@@ -273,7 +276,7 @@ export function App(): React.ReactElement {
   // Landing & Invite-Link Onboarding Screen
   if (!room || !activeRoomId) {
     return (
-      <div className="studio-lounge-bg relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10 text-slate-100">
+      <div className="studio-lounge-bg relative flex min-h-screen min-h-[100dvh] flex-col items-center justify-center overflow-hidden px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100">
         {/* Studio ambient vinyl glow accents */}
         <div
           aria-hidden="true"
@@ -284,7 +287,7 @@ export function App(): React.ReactElement {
           className="pointer-events-none absolute -bottom-24 right-8 h-80 w-80 rounded-full bg-amber-500/10 blur-3xl"
         />
 
-        <div className="relative z-10 w-full max-w-md rounded-3xl border border-slate-800/90 bg-slate-900/85 p-7 shadow-2xl shadow-black/60 backdrop-blur-xl sm:p-8">
+        <div className="relative z-10 my-8 w-full max-w-md rounded-3xl border border-slate-800/90 bg-slate-900/85 p-7 shadow-2xl shadow-black/60 backdrop-blur-xl sm:p-8">
           <div className="mb-6 flex flex-col items-center text-center">
             <div className="studio-vinyl-emblem relative mb-4 flex h-16 w-16 items-center justify-center rounded-full text-amber-300">
               <Headphones className="h-7 w-7 text-white drop-shadow" />
@@ -317,7 +320,7 @@ export function App(): React.ReactElement {
                 value={nicknameInput}
                 onChange={(e) => handleNicknameInputChange(e.target.value)}
                 placeholder="Nhập tên của bạn (vd: Minh, Lan...)"
-                className="w-full rounded-xl border border-slate-700/80 bg-slate-950/85 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30"
+                className="min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-slate-950/85 px-4 py-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/30 sm:text-sm"
               />
             </div>
 
@@ -342,7 +345,8 @@ export function App(): React.ReactElement {
                   type="submit"
                   data-testid="join-room-submit"
                   disabled={submitting}
-                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={() => void unlockPlatformAudio()}
+                  className="flex min-h-[44px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Music2 className="h-4 w-4 shrink-0" />
                   <span>
@@ -355,7 +359,7 @@ export function App(): React.ReactElement {
                 <button
                   type="button"
                   onClick={handleSwitchFromInviteToCreate}
-                  className="w-full cursor-pointer py-1 text-center text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline"
+                  className="min-h-[44px] w-full cursor-pointer touch-manipulation py-1 text-center text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline sm:min-h-0"
                 >
                   Hoặc tạo phòng mới / nhập mã phòng khác
                 </button>
@@ -367,7 +371,7 @@ export function App(): React.ReactElement {
                   data-testid="create-room-btn"
                   disabled={submitting}
                   onClick={handleCreateRoom}
-                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="flex min-h-[44px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-400 hover:via-violet-400 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Sparkles className="h-4 w-4 shrink-0 text-amber-200" />
                   <span>{submitting ? 'Đang khởi tạo...' : 'Tạo phòng nghe nhạc mới'}</span>
@@ -390,13 +394,14 @@ export function App(): React.ReactElement {
                       onChange={(e) => setRoomCodeInput(e.target.value)}
                       placeholder="Mã phòng hoặc dán link mời (?room=...)"
                       aria-label="Mã phòng hoặc link mời"
-                      className="min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25 sm:text-sm"
                     />
                     <button
                       type="submit"
                       data-testid="join-room-submit"
                       disabled={submitting}
-                      className="shrink-0 cursor-pointer rounded-xl border border-slate-700 bg-slate-800/95 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-indigo-500/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      onClick={() => void unlockPlatformAudio()}
+                      className="min-h-[44px] shrink-0 cursor-pointer touch-manipulation rounded-xl border border-slate-700 bg-slate-800/95 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-indigo-500/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       Vào phòng
                     </button>
@@ -443,7 +448,7 @@ export function App(): React.ReactElement {
 
   // Active Studio Vinyl Lounge Shell
   return (
-    <div className="studio-lounge-bg flex min-h-screen flex-col text-slate-100">
+    <div className="studio-lounge-bg flex min-h-screen min-h-[100dvh] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100">
       {/* Subtle Amber Reconnection Banner (never unmounts workspace) */}
       {reconnecting && (
         <div
@@ -554,7 +559,7 @@ export function App(): React.ReactElement {
                   setEditingName(true);
                 }}
                 title="Nhấn để đổi biệt danh của bạn"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white"
+                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white sm:min-h-[36px]"
               >
                 <span className="hidden sm:inline text-slate-400">Bạn:</span>
                 <strong className="max-w-[7.5rem] truncate font-semibold text-white">
@@ -568,7 +573,7 @@ export function App(): React.ReactElement {
               type="button"
               data-testid="copy-invite-btn"
               onClick={handleCopyInviteLink}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500"
+              className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500 sm:min-h-[36px]"
             >
               {copiedToast ? (
                 <>
@@ -587,7 +592,7 @@ export function App(): React.ReactElement {
               type="button"
               data-testid="leave-room-btn"
               onClick={handleLeaveRoom}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+              className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Rời phòng</span>
@@ -607,7 +612,7 @@ export function App(): React.ReactElement {
             aria-selected={mobileTab === 'player'}
             data-testid="mobile-tab-player"
             onClick={() => setMobileTab('player')}
-            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
+            className={`flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
               mobileTab === 'player'
                 ? 'border-b-2 border-indigo-400 bg-indigo-500/10 text-white'
                 : 'text-slate-400 hover:text-slate-200'
@@ -626,7 +631,7 @@ export function App(): React.ReactElement {
             aria-selected={mobileTab === 'comms'}
             data-testid="mobile-tab-comms"
             onClick={() => setMobileTab('comms')}
-            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
+            className={`flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 py-2.5 text-xs font-semibold transition ${
               mobileTab === 'comms'
                 ? 'border-b-2 border-indigo-400 bg-indigo-500/10 text-white'
                 : 'text-slate-400 hover:text-slate-200'

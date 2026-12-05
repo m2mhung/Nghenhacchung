@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useRoom } from '../../context/RoomContext.js';
+import {
+  applyInlineAudioAttributes,
+  unlockPlatformAudio,
+} from '../../lib/platformAudio.js';
 import type {
   VoiceJoinAck,
   VoicePeerEventPayload,
@@ -553,7 +557,7 @@ export function useVoiceChat(rtcConfig: RTCConfiguration = DEFAULT_VOICE_RTC_CON
         if (!entry.audioEl && typeof document !== 'undefined') {
           const audioEl = document.createElement('audio');
           audioEl.autoplay = true;
-          audioEl.setAttribute('playsinline', 'true');
+          applyInlineAudioAttributes(audioEl);
           audioEl.dataset.testid = `voice-peer-audio-${peerSocketId}`;
           const mountNode = audioContainerRef.current ?? document.body;
           mountNode.appendChild(audioEl);
@@ -630,6 +634,7 @@ export function useVoiceChat(rtcConfig: RTCConfiguration = DEFAULT_VOICE_RTC_CON
   );
 
   const joinVoice = useCallback(async () => {
+    void unlockPlatformAudio();
     if (inVoiceRef.current || isJoiningRef.current) return;
     if (!socketRef.current) {
       setErrorMessage('Chưa kết nối tới máy chủ phòng nghe nhạc.');

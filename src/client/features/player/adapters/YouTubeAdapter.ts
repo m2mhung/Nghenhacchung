@@ -198,6 +198,12 @@ export class YouTubeAdapter implements PlayerAdapter {
                 return;
               }
               this.ready = true;
+              const iframeEl = this.mountWrapper?.querySelector('iframe');
+              if (iframeEl) {
+                iframeEl.setAttribute('playsinline', '1');
+                iframeEl.setAttribute('webkit-playsinline', 'true');
+                iframeEl.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+              }
               this.applyVolumeToPlayer();
               if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
                 try {

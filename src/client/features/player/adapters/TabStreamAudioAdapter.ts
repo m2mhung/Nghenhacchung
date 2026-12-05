@@ -1,4 +1,5 @@
 import type { TrackItem } from '../../../../shared/types.js';
+import { applyInlineAudioAttributes } from '../../../lib/platformAudio.js';
 import {
   clamp01,
   DEFAULT_USER_VOLUME,
@@ -48,7 +49,7 @@ export class TabStreamAudioAdapter implements PlayerAdapter {
     if (!this.ownAudio) {
       const audio = document.createElement('audio');
       audio.autoplay = true;
-      audio.setAttribute('playsinline', 'true');
+      applyInlineAudioAttributes(audio);
       audio.setAttribute('data-testid', 'tab-stream-audio-element');
       audio.style.display = 'none';
       audio.volume = this.volume;
@@ -74,6 +75,7 @@ export class TabStreamAudioAdapter implements PlayerAdapter {
       if (this.ownAudio && this.ownAudio.srcObject) {
         this.ownAudio.srcObject = null;
       }
+      applyInlineAudioAttributes(externalEl);
       externalEl.volume = this.volume;
       return externalEl;
     }

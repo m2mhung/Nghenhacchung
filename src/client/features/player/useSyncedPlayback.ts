@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TypedClientSocket } from '../../context/RoomContext.js';
 import type { PlaybackState } from '../../../shared/types.js';
 import {
+  clearMediaSession,
+  detectPlatformCapabilities,
+  isAudioUnlocked,
+  syncMediaSession,
+  unlockPlatformAudio,
+} from '../../lib/platformAudio.js';
+import {
   type AdapterFactory,
   defaultAdapterFactory,
   getAdapterKindForSource,
@@ -151,11 +158,15 @@ export function useSyncedPlayback({
         window.clearTimeout(resyncTimerRef.current);
       }
       destroyCurrentAdapter();
+      clearMediaSession();
     };
   }, [destroyCurrentAdapter]);
 
   const currentTrackId = playback?.currentTrack?.id ?? null;
   const currentTrackUrl = playback?.currentTrack?.url ?? null;
+  const currentTrackTitle = playback?.currentTrack?.title ?? null;
+  const currentTrackArtist = playback?.currentTrack?.artist ?? null;
+  const currentTrackThumbnail = playback?.currentTrack?.thumbnailUrl ?? null;
   const currentTrackSource = playback?.currentTrack?.sourceType ?? null;
   const isPlaying = playback?.isPlaying ?? false;
   const serverPositionSec = playback?.positionSec ?? 0;
@@ -267,6 +278,12 @@ export function useSyncedPlayback({
         }
 
         if (latestPb.isPlaying) {
+          const requiresMobileGestureUnlock =
+            detectPlatformCapabilities().isMobile && !isAudioUnlocked();
+          if (requiresMobileGestureUnlock) {
+            setAutoplayBlocked(true);
+            return;
+          }
           try {
             await adapter.play();
             if (opId === loadOpSeqRef.current) {
@@ -301,6 +318,10 @@ export function useSyncedPlayback({
     }
 
     if (activePlayback.isPlaying) {
+      if (detectPlatformCapabilities().isMobile && !isAudioUnlocked()) {
+        setAutoplayBlocked(true);
+        return;
+      }
       void existingAdapter
         .play()
         .then(() => {
@@ -413,6 +434,8 @@ export function useSyncedPlayback({
   }, []);
 
   const unlockAudio = useCallback(async () => {
+    await unlockPlatformAudio();
+
     const pb = playbackRef.current;
     const adapter = adapterRef.current;
     if (!pb || !pb.currentTrack || !adapter) {
@@ -450,6 +473,60 @@ export function useSyncedPlayback({
     adapterRef.current?.seekTo(safeSec);
     socketRef.current?.emit('playback:seek', { positionSec: safeSec });
   }, []);
+
+  // Synchronize OS / Lock-Screen / AirPods / Media Keys via navigator.mediaSession
+  useEffect(() => {
+    const activePb = playbackRef.current;
+    const track = activePb?.currentTrack ?? null;
+    const estimatedPos = track
+      ? computeTargetPositionSec(activePb, clockOffsetRef.current, Date.now())
+      : 0;
+    const effectiveDur =
+      durationSec > 0
+        ? durationSec
+        : typeof track?.durationSec === 'number' && track.durationSec > 0
+          ? track.durationSec
+          : 0;
+
+    syncMediaSession({
+      track,
+      isPlaying: Boolean(activePb?.isPlaying && track),
+      positionSec: estimatedPos,
+      durationSec: effectiveDur,
+      playbackRate: activePb?.playbackRate ?? 1,
+      socket,
+      onPlay: () => {
+        const latestTrack = playbackRef.current?.currentTrack;
+        if (latestTrack?.sourceType === 'tab-stream') return;
+        socketRef.current?.emit('playback:play');
+      },
+      onPause: () => {
+        const latestTrack = playbackRef.current?.currentTrack;
+        if (latestTrack?.sourceType === 'tab-stream') return;
+        socketRef.current?.emit('playback:pause');
+      },
+      onNext: () => {
+        socketRef.current?.emit('playback:next');
+      },
+      onSeek: (targetSec: number) => {
+        seekToPosition(targetSec);
+      },
+    });
+  }, [
+    currentTrackId,
+    currentTrackUrl,
+    currentTrackTitle,
+    currentTrackArtist,
+    currentTrackThumbnail,
+    currentTrackSource,
+    isPlaying,
+    serverPositionSec,
+    updatedAtServerMs,
+    durationSec,
+    playbackRate,
+    socket,
+    seekToPosition,
+  ]);
 
   return {
     localPositionSec,
