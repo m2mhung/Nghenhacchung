@@ -27,6 +27,10 @@ import {
   resolvePlaylistOrLinks,
 } from './playlistResolver.js';
 import { RoomStore } from './roomStore.js';
+import {
+  createYouTubeAudioStreamHandler,
+  type YouTubeAudioStreamOptions,
+} from './youtubeAudioStream.js';
 
 export interface AppServerOptions {
   demoTracksDir?: string;
@@ -36,6 +40,7 @@ export interface AppServerOptions {
   linkResolverOptions?: LinkResolverOptions;
   playlistResolverOptions?: PlaylistResolverOptions;
   audioProxyOptions?: AudioProxyOptions;
+  youtubeAudioOptions?: YouTubeAudioStreamOptions;
 }
 
 export interface AppServerInstance {
@@ -264,6 +269,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   });
 
   app.get('/api/proxy-audio', createAudioProxyHandler(options.audioProxyOptions));
+  app.get('/api/youtube-audio', createYouTubeAudioStreamHandler(options.youtubeAudioOptions));
 
   app.post('/api/rooms/:roomId/upload', (req: Request, res: Response) => {
     const roomId = String(req.params.roomId ?? '');
@@ -301,6 +307,9 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   });
 
   // Socket.IO Real-Time Sync, Chat & WebRTC Signaling
+  const roomQueueAddLocks = new Map<string, Promise<void>>();
+  const roomAutoAdvanceGuard = new Map<string, { trackId: string; advancedAtMs: number }>();
+
   io.on('connection', (socket) => {
     const cleanupSocketMembership = () => {
       const removed = roomStore.removeSocket(socket.id);
@@ -447,69 +456,101 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       socket.emit('sync:pong', pong);
     });
 
-    socket.on('queue:add', async (payload, ack) => {
-      try {
-        const roomId = roomStore.getSocketRoomId(socket.id);
-        if (!roomId) {
-          ack?.({ ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' });
-          return;
-        }
-
-        const perm = roomStore.canControlPlayback(socket.id);
-        if (!perm.ok) {
-          ack?.({ ok: false, error: perm.error });
-          return;
-        }
-
-        const resolved = await resolveMusicLink(payload?.url ?? '', options.linkResolverOptions);
-        if (typeof payload?.title === 'string' && payload.title.trim()) {
-          resolved.title = payload.title.trim().slice(0, 160);
-        }
-        if (typeof payload?.artist === 'string' && payload.artist.trim()) {
-          resolved.artist = payload.artist.trim().slice(0, 100);
-        }
-        if (typeof payload?.thumbnailUrl === 'string' && payload.thumbnailUrl.trim()) {
-          resolved.thumbnailUrl = payload.thumbnailUrl.trim();
-        }
-        if (typeof payload?.durationSec === 'number' && Number.isFinite(payload.durationSec) && payload.durationSec > 0) {
-          resolved.durationSec = payload.durationSec;
-        }
-
-        const result = roomStore.addTrack(socket.id, resolved, {
-          playNow: Boolean(payload?.playNow),
-        });
-
-        if (!result) {
-          ack?.({ ok: false, error: 'Không thể thêm bài nhạc vào phòng.' });
-          return;
-        }
-
-        if (result.stoppedTabStreamerSocketId) {
-          io.to(result.roomId).emit('tab-audio:stopped', {
-            streamerSocketId: result.stoppedTabStreamerSocketId,
-          });
-          const snap = roomStore.getRoomSnapshot(result.roomId);
-          if (snap) {
-            io.to(result.roomId).emit('room:participants', snap.participants);
-          }
-        }
-
-        io.to(result.roomId).emit('queue:updated', result.queue);
-        if (result.startedImmediately) {
-          io.to(result.roomId).emit('playback:updated', result.playback);
-        }
-
-        ack?.({
-          ok: true,
-          track: result.track,
-          playback: result.playback,
-          queue: result.queue,
-        });
-      } catch (err) {
-        const message =
-          err instanceof LinkResolutionError ? err.message : 'Đường dẫn nhạc không hợp lệ.';
-        ack?.({ ok: false, error: message });
+    socket.on('queue:add', (payload, ack) => {
+      const roomId = roomStore.getSocketRoomId(socket.id);
+      if (!roomId) {
+        ack?.({ ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' });
+        return;
       }
+
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
+
+      const prevLock = roomQueueAddLocks.get(roomId) ?? Promise.resolve();
+      const nextLock = prevLock
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const currentRoomId = roomStore.getSocketRoomId(socket.id);
+            if (!currentRoomId || currentRoomId !== roomId) {
+              ack?.({ ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' });
+              return;
+            }
+            const currentPerm = roomStore.canControlPlayback(socket.id);
+            if (!currentPerm.ok) {
+              ack?.({ ok: false, error: currentPerm.error });
+              return;
+            }
+
+            const resolved = await resolveMusicLink(
+              payload?.url ?? '',
+              options.linkResolverOptions
+            );
+            if (typeof payload?.title === 'string' && payload.title.trim()) {
+              resolved.title = payload.title.trim().slice(0, 160);
+            }
+            if (typeof payload?.artist === 'string' && payload.artist.trim()) {
+              resolved.artist = payload.artist.trim().slice(0, 100);
+            }
+            if (typeof payload?.thumbnailUrl === 'string' && payload.thumbnailUrl.trim()) {
+              resolved.thumbnailUrl = payload.thumbnailUrl.trim();
+            }
+            if (
+              typeof payload?.durationSec === 'number' &&
+              Number.isFinite(payload.durationSec) &&
+              payload.durationSec > 0
+            ) {
+              resolved.durationSec = payload.durationSec;
+            }
+
+            const result = roomStore.addTrack(socket.id, resolved, {
+              playNow: Boolean(payload?.playNow),
+            });
+
+            if (!result) {
+              ack?.({ ok: false, error: 'Không thể thêm bài nhạc vào phòng.' });
+              return;
+            }
+
+            if (result.stoppedTabStreamerSocketId) {
+              io.to(result.roomId).emit('tab-audio:stopped', {
+                streamerSocketId: result.stoppedTabStreamerSocketId,
+              });
+              const snap = roomStore.getRoomSnapshot(result.roomId);
+              if (snap) {
+                io.to(result.roomId).emit('room:participants', snap.participants);
+              }
+            }
+
+            io.to(result.roomId).emit('queue:updated', result.queue);
+            if (result.startedImmediately) {
+              io.to(result.roomId).emit('playback:updated', result.playback);
+            }
+
+            ack?.({
+              ok: true,
+              track: result.track,
+              playback: result.playback,
+              queue: result.queue,
+            });
+          } catch (err) {
+            const message =
+              err instanceof LinkResolutionError
+                ? err.message
+                : 'Đường dẫn nhạc không hợp lệ.';
+            ack?.({ ok: false, error: message });
+          }
+        })
+        .finally(() => {
+          if (roomQueueAddLocks.get(roomId) === nextLock) {
+            roomQueueAddLocks.delete(roomId);
+          }
+        });
+
+      roomQueueAddLocks.set(roomId, nextLock);
     });
 
     socket.on('queue:remove', (payload, ack) => {
@@ -631,12 +672,42 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('playback:ended', (payload, ack) => {
-      const res = roomStore.handleTrackEnded(socket.id, payload?.trackId ?? '');
+      const requestedTrackId = payload?.trackId ?? '';
+      const roomId = roomStore.getSocketRoomId(socket.id);
+      if (roomId && requestedTrackId) {
+        const guard = roomAutoAdvanceGuard.get(roomId);
+        if (
+          guard &&
+          guard.trackId === requestedTrackId &&
+          Date.now() - guard.advancedAtMs < 800
+        ) {
+          const snap = roomStore.getRoomSnapshot(roomId);
+          const curDur = snap?.playback.currentTrack?.durationSec;
+          if (
+            snap &&
+            snap.playback.positionSec < 1 &&
+            (typeof curDur !== 'number' || curDur <= 0 || curDur > 1.5)
+          ) {
+            ack?.({ ok: true, advanced: false, playback: snap.playback });
+            return;
+          }
+        }
+      }
+
+      const res = roomStore.handleTrackEnded(socket.id, requestedTrackId);
       if (!res) {
         ack?.({ ok: false, advanced: false });
         return;
       }
       if (res.advanced) {
+        if (res.playback.currentTrack) {
+          roomAutoAdvanceGuard.set(res.roomId, {
+            trackId: res.playback.currentTrack.id,
+            advancedAtMs: Date.now(),
+          });
+        } else {
+          roomAutoAdvanceGuard.delete(res.roomId);
+        }
         io.to(res.roomId).emit('queue:updated', res.queue);
         io.to(res.roomId).emit('playback:updated', res.playback);
       }

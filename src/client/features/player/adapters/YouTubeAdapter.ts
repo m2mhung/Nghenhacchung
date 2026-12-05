@@ -1,5 +1,18 @@
+import {
+  acquireSharedUnlockedAudio,
+  applyInlineAudioAttributes,
+  detectPlatformCapabilities,
+  isStandaloneDisplayMode,
+  registerSyncGestureUnlock,
+  releaseSharedUnlockedAudio,
+} from '../../../lib/platformAudio.js';
 import type { TrackItem } from '../../../../shared/types.js';
-import { clamp01, DEFAULT_USER_VOLUME, extractYouTubeVideoIdClient } from '../syncMath.js';
+import {
+  clamp01,
+  DEFAULT_USER_VOLUME,
+  extractYouTubeVideoIdClient,
+  isAutoplayBlockedError,
+} from '../syncMath.js';
 import type {
   PlayerAdapter,
   PlayerAdapterCallbacks,
@@ -8,11 +21,155 @@ import type {
 } from './types.js';
 
 const YOUTUBE_IFRAME_API_URL = 'https://www.youtube.com/iframe_api';
+export const YOUTUBE_SINGLETON_HOST_ID = 'nnc-yt-singleton-host';
+export const DEFAULT_DIRECT_AUDIO_TIMEOUT_MS = 3000;
+export const DEFAULT_IOS_WATCHDOG_MS = 650;
+
+export interface YouTubeAdapterOptions {
+  preferDirectAudio?: boolean;
+  directAudioTimeoutMs?: number;
+  watchdogTimeoutMs?: number;
+  persistentSingleton?: boolean;
+  startPaused?: boolean;
+  waitForMediaMetadata?: boolean;
+}
 
 let youtubeApiPromise: Promise<YouTubeGlobalNamespace> | null = null;
 
+// Persistent singleton YT.Player state (never destroyed / never reparented in production)
+let singletonHostEl: HTMLDivElement | null = null;
+let singletonSlotEl: HTMLDivElement | null = null;
+let singletonPlayer: YouTubePlayerInstance | null = null;
+let singletonReady = false;
+let singletonInitPromise: Promise<YouTubePlayerInstance | null> | null = null;
+let singletonLoadedVideoId: string | null = null;
+let singletonGesturePrimed = false;
+let activeSingletonOwner: YouTubeAdapter | null = null;
+
+function isJsdomEnv(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent ?? '')) {
+    return true;
+  }
+  if (typeof process !== 'undefined' && Boolean(process.env?.VITEST)) {
+    return true;
+  }
+  return false;
+}
+
+function shouldUseSingletonByDefault(): boolean {
+  if (!isJsdomEnv()) {
+    return true;
+  }
+  const caps = detectPlatformCapabilities();
+  return caps.isMobile || isStandaloneDisplayMode();
+}
+
+function shouldPreferDirectAudioByDefault(): boolean {
+  const caps = detectPlatformCapabilities();
+  return caps.isMobile || isStandaloneDisplayMode();
+}
+
+function createAutoplayBlockedDomException(): Error {
+  if (typeof DOMException === 'function') {
+    return new DOMException('YouTube iOS autoplay blocked', 'NotAllowedError');
+  }
+  const fallbackErr = new Error('YouTube iOS autoplay blocked');
+  fallbackErr.name = 'NotAllowedError';
+  return fallbackErr;
+}
+
+function applyHiddenSingletonHostStyles(host: HTMLElement): void {
+  host.style.position = 'fixed';
+  host.style.width = '1px';
+  host.style.height = '1px';
+  host.style.opacity = '0.001';
+  host.style.pointerEvents = 'none';
+  host.style.left = '-9999px';
+  host.style.top = '0px';
+  host.style.overflow = 'hidden';
+  host.style.zIndex = '-1';
+}
+
+function applyIframeInlineAllowAttributes(root: ParentNode | null | undefined): void {
+  if (!root) return;
+  const iframeEl = root.querySelector('iframe');
+  if (iframeEl) {
+    iframeEl.setAttribute('playsinline', '1');
+    iframeEl.setAttribute('webkit-playsinline', 'true');
+    iframeEl.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+  }
+}
+
+export function getYouTubeSingletonHostElement(): HTMLDivElement | null {
+  return singletonHostEl;
+}
+
+function ensureSingletonHostMounted(): { host: HTMLDivElement; slot: HTMLDivElement } | null {
+  if (typeof document === 'undefined' || !document.body) {
+    return null;
+  }
+
+  let host = singletonHostEl;
+  if (!host || !host.isConnected) {
+    const existing = document.getElementById(YOUTUBE_SINGLETON_HOST_ID) as HTMLDivElement | null;
+    if (existing) {
+      host = existing;
+    } else {
+      host = document.createElement('div');
+      host.id = YOUTUBE_SINGLETON_HOST_ID;
+      applyHiddenSingletonHostStyles(host);
+      document.body.appendChild(host);
+    }
+    singletonHostEl = host;
+  }
+
+  let slot = singletonSlotEl;
+  if (!slot || !host.contains(slot)) {
+    slot = host.querySelector<HTMLDivElement>('[data-nnc-yt-singleton-slot="true"]');
+    if (!slot) {
+      slot = document.createElement('div');
+      slot.setAttribute('data-nnc-yt-singleton-slot', 'true');
+      slot.style.width = '100%';
+      slot.style.height = '100%';
+      host.appendChild(slot);
+    }
+    singletonSlotEl = slot;
+  }
+
+  return { host, slot };
+}
+
 export function resetYouTubeLoaderForTests(): void {
   youtubeApiPromise = null;
+  activeSingletonOwner = null;
+  singletonInitPromise = null;
+  singletonReady = false;
+  singletonLoadedVideoId = null;
+  singletonGesturePrimed = false;
+
+  if (singletonPlayer) {
+    try {
+      singletonPlayer.destroy();
+    } catch {
+      // ignore mock destroy errors
+    }
+    singletonPlayer = null;
+  }
+
+  if (singletonHostEl) {
+    try {
+      singletonHostEl.remove();
+    } catch {
+      // ignore DOM removal errors
+    }
+    singletonHostEl = null;
+  }
+  singletonSlotEl = null;
+
+  if (typeof document !== 'undefined') {
+    document.getElementById(YOUTUBE_SINGLETON_HOST_ID)?.remove();
+  }
 }
 
 export function loadYouTubeIframeApi(): Promise<YouTubeGlobalNamespace> {
@@ -24,7 +181,7 @@ export function loadYouTubeIframeApi(): Promise<YouTubeGlobalNamespace> {
   }
 
   youtubeApiPromise = new Promise<YouTubeGlobalNamespace>((resolve, reject) => {
-    if (typeof document === 'undefined') {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
       youtubeApiPromise = null;
       reject(new Error('Không có môi trường trình duyệt để tải YouTube API.'));
       return;
@@ -88,16 +245,241 @@ export function loadYouTubeIframeApi(): Promise<YouTubeGlobalNamespace> {
   return youtubeApiPromise;
 }
 
+async function ensureSingletonYouTubePlayer(
+  initialVideoId?: string,
+  initialStartSec = 0
+): Promise<{ player: YouTubePlayerInstance | null; createdWithVideoId: string | null }> {
+  if (singletonPlayer && singletonReady) {
+    return { player: singletonPlayer, createdWithVideoId: null };
+  }
+
+  if (singletonInitPromise) {
+    const existing = await singletonInitPromise;
+    return { player: existing, createdWithVideoId: null };
+  }
+
+  const createdWithVideoId = initialVideoId ?? null;
+
+  singletonInitPromise = (async (): Promise<YouTubePlayerInstance | null> => {
+    const mounted = ensureSingletonHostMounted();
+    if (!mounted) {
+      singletonInitPromise = null;
+      return null;
+    }
+
+    let yt: YouTubeGlobalNamespace;
+    try {
+      yt = await loadYouTubeIframeApi();
+    } catch (err) {
+      singletonInitPromise = null;
+      throw err;
+    }
+
+    // Re-check in case resetYouTubeLoaderForTests ran across await
+    const currentMounted = ensureSingletonHostMounted();
+    if (!currentMounted) {
+      singletonInitPromise = null;
+      return null;
+    }
+
+    return new Promise<YouTubePlayerInstance | null>((resolve) => {
+      let settled = false;
+      const done = (instance: YouTubePlayerInstance | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(instance);
+      };
+
+      const readyFallbackTimer = window.setTimeout(() => {
+        singletonInitPromise = null;
+        done(singletonPlayer);
+      }, 4000);
+
+      try {
+        const playerVars: Record<string, string | number> = {
+          playsinline: 1,
+          autoplay: 1,
+          controls: 0,
+          rel: 0,
+          modestbranding: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
+        };
+        if (initialStartSec > 0) {
+          playerVars.start = Math.floor(initialStartSec);
+        }
+
+        let created: YouTubePlayerInstance | null = null;
+        created = new yt.Player(currentMounted.slot, {
+          width: '100%',
+          height: '100%',
+          ...(initialVideoId ? { videoId: initialVideoId } : {}),
+          playerVars,
+          events: {
+            onReady: (event) => {
+              window.clearTimeout(readyFallbackTimer);
+              const targetInstance =
+                (event?.target as YouTubePlayerInstance | undefined) ?? created ?? singletonPlayer;
+              if (targetInstance) {
+                singletonPlayer = targetInstance;
+              }
+              singletonReady = true;
+              singletonLoadedVideoId = initialVideoId ?? singletonLoadedVideoId;
+              applyIframeInlineAllowAttributes(currentMounted.host);
+              activeSingletonOwner?.notifySingletonReady();
+              done(singletonPlayer);
+            },
+            onStateChange: (event) => {
+              activeSingletonOwner?.notifySingletonStateChange(event.data);
+            },
+            onError: () => {
+              window.clearTimeout(readyFallbackTimer);
+              activeSingletonOwner?.notifySingletonError();
+              done(singletonPlayer);
+            },
+          },
+        });
+
+        if (!singletonPlayer) {
+          singletonPlayer = created;
+        }
+        applyIframeInlineAllowAttributes(currentMounted.host);
+      } catch {
+        window.clearTimeout(readyFallbackTimer);
+        singletonInitPromise = null;
+        activeSingletonOwner?.notifySingletonConstructError();
+        done(null);
+      }
+    });
+  })();
+
+  const player = await singletonInitPromise;
+  return { player, createdWithVideoId };
+}
+
+/**
+ * Eagerly preloads `https://www.youtube.com/iframe_api` and initializes the persistent
+ * `#nnc-yt-singleton-host` `YT.Player` so user tap gestures can synchronously bless it.
+ */
+export async function prewarmYouTubeSingleton(): Promise<YouTubePlayerInstance | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return null;
+  }
+  try {
+    const { player } = await ensureSingletonYouTubePlayer();
+    return player;
+  } catch {
+    return null;
+  }
+}
+
+function syncBlessYouTubeSingleton(): void {
+  if (typeof window === 'undefined') return;
+
+  if (singletonPlayer && singletonReady) {
+    const desiredVol = activeSingletonOwner?.getDesiredVolume() ?? DEFAULT_USER_VOLUME;
+    const pct = Math.round(clamp01(desiredVol, DEFAULT_USER_VOLUME) * 100);
+
+    try {
+      singletonPlayer.unMute?.();
+      singletonPlayer.setVolume?.(pct);
+      if (pct === 0) {
+        singletonPlayer.mute?.();
+      }
+    } catch {
+      // ignore transient postMessage errors
+    }
+
+    if (
+      activeSingletonOwner &&
+      !activeSingletonOwner.isDestroyed() &&
+      activeSingletonOwner.wantsPlayNow() &&
+      activeSingletonOwner.getActiveLayer() === 'iframe'
+    ) {
+      try {
+        singletonPlayer.playVideo();
+        singletonGesturePrimed = true;
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (!singletonGesturePrimed) {
+      try {
+        singletonPlayer.playVideo();
+        singletonPlayer.pauseVideo();
+        singletonGesturePrimed = true;
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+
+  // Kick off background singleton prewarm on first user gesture if not yet initialized
+  if (!isJsdomEnv() && !singletonInitPromise) {
+    const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { webdriver?: boolean }) : undefined;
+    if (!nav?.webdriver || window.YT?.Player) {
+      void prewarmYouTubeSingleton();
+    }
+  }
+}
+
+// Register persistent synchronous unlock callback so tapping "Tạo phòng", "Vào phòng", or
+// "🔊 Bật âm thanh & đồng bộ ngay" synchronously blesses the singleton YT.Player in 0 awaits!
+registerSyncGestureUnlock(syncBlessYouTubeSingleton, { persistent: true });
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !isJsdomEnv()) {
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { webdriver?: boolean }) : undefined;
+  const forcePrewarm = (window as Window & { __nncForcePrewarmYouTube?: boolean }).__nncForcePrewarmYouTube;
+  if (!nav?.webdriver || forcePrewarm || window.YT?.Player) {
+    if (document.readyState === 'loading') {
+      document.addEventListener(
+        'DOMContentLoaded',
+        () => {
+          void prewarmYouTubeSingleton();
+        },
+        { once: true }
+      );
+    } else {
+      queueMicrotask(() => {
+        void prewarmYouTubeSingleton();
+      });
+    }
+  }
+}
+
+interface PendingWatchdog {
+  timerId: number;
+  settleResolve: () => void;
+  settleReject: (err: Error) => void;
+}
+
 export class YouTubeAdapter implements PlayerAdapter {
   public readonly kind = 'youtube' as const;
 
   private readonly container: HTMLElement | null;
   private readonly callbacks: PlayerAdapterCallbacks;
-  private mountWrapper: HTMLDivElement | null = null;
+  private readonly options: YouTubeAdapterOptions;
+  private readonly useSingleton: boolean;
+  private readonly preferDirectAudio: boolean;
+  private readonly audioOwnerToken = Symbol('YouTubeDirectAudioOwner');
+
+  private activeLayer: 'none' | 'audio' | 'iframe' = 'none';
+  private frameMarkerEl: HTMLDivElement | null = null;
+  private legacyMountWrapper: HTMLDivElement | null = null;
   private player: YouTubePlayerInstance | null = null;
+  private audioEl: HTMLAudioElement | null = null;
+  private cleanupAudioListeners: (() => void) | null = null;
+  private directAudioAbortController: AbortController | null = null;
+  private cleanupAlignmentObservers: (() => void) | null = null;
+  private pendingWatchdog: PendingWatchdog | null = null;
+
   private ready = false;
   private destroyed = false;
   private wantsPlay = false;
+  private loadSeq = 0;
   private pendingSeekSec: number | null = null;
   private lastKnownPositionSec = 0;
   private fallbackDurationSec = 0;
@@ -105,9 +487,212 @@ export class YouTubeAdapter implements PlayerAdapter {
   private playbackRate = 1;
   private currentVideoId: string | null = null;
 
-  constructor(container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}) {
+  constructor(
+    container: HTMLElement | null,
+    callbacks: PlayerAdapterCallbacks = {},
+    options: YouTubeAdapterOptions = {}
+  ) {
     this.container = container;
     this.callbacks = callbacks;
+    this.options = options;
+    this.useSingleton =
+      typeof options.persistentSingleton === 'boolean'
+        ? options.persistentSingleton
+        : shouldUseSingletonByDefault();
+    this.preferDirectAudio =
+      typeof options.preferDirectAudio === 'boolean'
+        ? options.preferDirectAudio
+        : shouldPreferDirectAudioByDefault();
+  }
+
+  public isDestroyed(): boolean {
+    return this.destroyed;
+  }
+
+  public wantsPlayNow(): boolean {
+    return this.wantsPlay;
+  }
+
+  public getDesiredVolume(): number {
+    return this.volume;
+  }
+
+  public getActiveLayer(): 'none' | 'audio' | 'iframe' {
+    return this.activeLayer;
+  }
+
+  private ensureFrameMarker(): void {
+    if (!this.container) return;
+    if (this.frameMarkerEl && this.container.contains(this.frameMarkerEl)) {
+      this.updateFrameMarkerVisual();
+      return;
+    }
+    this.removeFrameMarker();
+    const marker = document.createElement('div');
+    marker.className = 'h-full w-full';
+    marker.setAttribute('data-testid', 'youtube-player-frame');
+    this.container.appendChild(marker);
+    this.frameMarkerEl = marker;
+    this.updateFrameMarkerVisual();
+  }
+
+  private updateFrameMarkerVisual(): void {
+    if (!this.frameMarkerEl) return;
+    const targetMode = this.activeLayer === 'audio' ? 'audio' : 'iframe';
+    if (this.frameMarkerEl.dataset.nncLayerMode === targetMode) {
+      return;
+    }
+    this.frameMarkerEl.dataset.nncLayerMode = targetMode;
+    if (targetMode === 'audio') {
+      this.frameMarkerEl.innerHTML =
+        '<div style="display:flex;height:100%;width:100%;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;text-align:center;background:radial-gradient(circle at 50% 35%, rgba(99,102,241,0.26), rgba(15,23,42,0.96) 72%);color:#e2e8f0;">' +
+        '<div style="display:inline-flex;align-items:center;gap:6px;border-radius:9999px;border:1px solid rgba(129,140,248,0.35);background:rgba(79,70,229,0.18);padding:4px 12px;font-size:11px;font-weight:600;color:#c7d2fe;">' +
+        '🔊 Luồng âm thanh YouTube trực tiếp (iOS / PWA)' +
+        '</div>' +
+        '<div style="font-size:12px;color:#94a3b8;max-width:280px;line-height:1.45;">' +
+        'Phát tức thì không cần chạm khung YouTube &amp; tiếp tục phát khi chuyển tab hoặc khoá màn hình' +
+        '</div>' +
+        '</div>';
+    } else {
+      this.frameMarkerEl.innerHTML = '';
+    }
+  }
+
+  private removeFrameMarker(): void {
+    if (this.frameMarkerEl) {
+      this.frameMarkerEl.remove();
+      this.frameMarkerEl = null;
+    }
+  }
+
+  private cancelWatchdog(resolvePending = true): void {
+    if (!this.pendingWatchdog) return;
+    const wd = this.pendingWatchdog;
+    this.pendingWatchdog = null;
+    window.clearTimeout(wd.timerId);
+    if (resolvePending) {
+      wd.settleResolve();
+    }
+  }
+
+  private detachDirectAudio(): void {
+    if (this.directAudioAbortController) {
+      this.directAudioAbortController.abort();
+      this.directAudioAbortController = null;
+    }
+    if (this.cleanupAudioListeners) {
+      this.cleanupAudioListeners();
+      this.cleanupAudioListeners = null;
+    }
+    if (this.audioEl) {
+      releaseSharedUnlockedAudio(this.audioOwnerToken);
+      this.audioEl = null;
+    }
+  }
+
+  private stopAlignmentSync(): void {
+    if (this.cleanupAlignmentObservers) {
+      this.cleanupAlignmentObservers();
+      this.cleanupAlignmentObservers = null;
+    }
+  }
+
+  private syncSingletonHostPosition(): void {
+    if (!singletonHostEl) return;
+
+    if (
+      this.destroyed ||
+      activeSingletonOwner !== this ||
+      this.activeLayer !== 'iframe' ||
+      !this.container ||
+      !this.container.isConnected
+    ) {
+      applyHiddenSingletonHostStyles(singletonHostEl);
+      return;
+    }
+
+    let hiddenByCss = false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      try {
+        const style = window.getComputedStyle(this.container);
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          Number(style.opacity) === 0
+        ) {
+          hiddenByCss = true;
+        }
+      } catch {
+        // ignore style inspection errors
+      }
+    }
+
+    const rect = this.container.getBoundingClientRect();
+    if (hiddenByCss || rect.width < 8 || rect.height < 8) {
+      applyHiddenSingletonHostStyles(singletonHostEl);
+      return;
+    }
+
+    singletonHostEl.style.position = 'fixed';
+    singletonHostEl.style.left = `${Math.round(rect.left)}px`;
+    singletonHostEl.style.top = `${Math.round(rect.top)}px`;
+    singletonHostEl.style.width = `${Math.round(rect.width)}px`;
+    singletonHostEl.style.height = `${Math.round(rect.height)}px`;
+    singletonHostEl.style.opacity = '1';
+    singletonHostEl.style.pointerEvents = 'auto';
+    singletonHostEl.style.overflow = 'hidden';
+    singletonHostEl.style.borderRadius = '12px';
+    singletonHostEl.style.zIndex = '20';
+  }
+
+  private startAlignmentSync(): void {
+    this.stopAlignmentSync();
+    if (!this.useSingleton || typeof window === 'undefined') {
+      return;
+    }
+
+    const sync = () => this.syncSingletonHostPosition();
+    sync();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function' && this.container) {
+      try {
+        resizeObserver = new ResizeObserver(sync);
+        resizeObserver.observe(this.container);
+        if (document.body) {
+          resizeObserver.observe(document.body);
+        }
+      } catch {
+        resizeObserver = null;
+      }
+    }
+
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver === 'function' && this.container) {
+      try {
+        mutationObserver = new MutationObserver(sync);
+        let node: HTMLElement | null = this.container;
+        while (node && node !== document.documentElement) {
+          mutationObserver.observe(node, {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'hidden'],
+          });
+          node = node.parentElement;
+        }
+      } catch {
+        mutationObserver = null;
+      }
+    }
+
+    window.addEventListener('resize', sync, { passive: true });
+    window.addEventListener('scroll', sync, { capture: true, passive: true });
+
+    this.cleanupAlignmentObservers = () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('scroll', sync, { capture: true });
+    };
   }
 
   public async load(track: TrackItem, startPositionSec = 0): Promise<void> {
@@ -119,23 +704,392 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
 
+    const opSeq = ++this.loadSeq;
+    this.wantsPlay = false;
+    this.ready = false;
+    const wasIframeLayer = this.activeLayer === 'iframe';
+    this.activeLayer = 'none';
+    this.cancelWatchdog(true);
+    this.detachDirectAudio();
+    this.stopAlignmentSync();
+
+    // Synchronously pause any previously playing iframe track before async Layer-2 probing
+    // so the outgoing track cannot hit ENDED (0) mid-probe and prematurely skip the new track!
+    if (wasIframeLayer && this.player) {
+      try {
+        this.player.pauseVideo();
+      } catch {
+        // ignore
+      }
+    } else if (this.useSingleton && activeSingletonOwner === this && singletonPlayer && singletonReady) {
+      try {
+        singletonPlayer.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
+
     const safeStart = Number.isFinite(startPositionSec) ? Math.max(0, startPositionSec) : 0;
     this.lastKnownPositionSec = safeStart;
     this.pendingSeekSec = safeStart;
-    this.wantsPlay = false;
     this.playbackRate = 1;
     this.fallbackDurationSec =
-      typeof track.durationSec === 'number' && Number.isFinite(track.durationSec) && track.durationSec > 0
+      typeof track.durationSec === 'number' &&
+      Number.isFinite(track.durationSec) &&
+      track.durationSec > 0
         ? track.durationSec
         : 0;
     this.currentVideoId = videoId;
 
+    if (this.useSingleton) {
+      this.ensureFrameMarker();
+      if (singletonHostEl) {
+        applyHiddenSingletonHostStyles(singletonHostEl);
+      }
+    }
+
+    // Layer 2 (Primary on iOS / Android / Standalone PWA): Direct <audio playsInline> stream
+    if (this.preferDirectAudio) {
+      const attemptStartedMs = Date.now();
+      const loadedViaAudio = await this.tryLoadDirectAudioLayer(videoId, safeStart, opSeq);
+      if (this.destroyed || opSeq !== this.loadSeq) {
+        return;
+      }
+      if (loadedViaAudio) {
+        return;
+      }
+      // Seamless automatic fallback to Layer 1 (YT.Player singleton) at live target timestamp
+      const elapsedSec = Math.max(0, (Date.now() - attemptStartedMs) / 1000);
+      const liveFallbackStartSec = safeStart + elapsedSec;
+      this.lastKnownPositionSec = liveFallbackStartSec;
+      this.pendingSeekSec = liveFallbackStartSec;
+      await this.loadIframeLayer(videoId, liveFallbackStartSec, opSeq);
+      return;
+    }
+
+    await this.loadIframeLayer(videoId, safeStart, opSeq);
+  }
+
+  private applyAudioElementSettings(el: HTMLAudioElement): void {
+    applyInlineAudioAttributes(el);
+    const clampedVol = clamp01(this.volume, DEFAULT_USER_VOLUME);
+    el.volume = clampedVol;
+    el.muted = clampedVol <= 0;
+    try {
+      (el as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = true;
+      (el as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+      el.defaultPlaybackRate = this.playbackRate;
+      el.playbackRate = this.playbackRate;
+    } catch {
+      // ignore unsupported pitch/rate setters
+    }
+  }
+
+  private async tryLoadDirectAudioLayer(
+    videoId: string,
+    safeStart: number,
+    opSeq: number
+  ): Promise<boolean> {
+    const audioEl = acquireSharedUnlockedAudio(this.audioOwnerToken);
+    if (!audioEl) {
+      return false;
+    }
+
+    const timeoutMs = Math.max(
+      250,
+      this.options.directAudioTimeoutMs ?? DEFAULT_DIRECT_AUDIO_TIMEOUT_MS
+    );
+    const attemptStartMs = Date.now();
+    const streamUrl = `/api/youtube-audio?videoId=${encodeURIComponent(videoId)}`;
+
+    const abortController = new AbortController();
+    this.directAudioAbortController = abortController;
+
+    // Fast probe so 502/403/400/timeout falls back immediately in both browsers and unit tests
+    if (typeof fetch === 'function') {
+      const probeTimer = window.setTimeout(() => {
+        abortController.abort();
+      }, timeoutMs);
+
+      try {
+        const probeRes = await fetch(streamUrl, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-1' },
+          signal: abortController.signal,
+        });
+        window.clearTimeout(probeTimer);
+
+        if (this.destroyed || opSeq !== this.loadSeq) {
+          releaseSharedUnlockedAudio(this.audioOwnerToken);
+          return false;
+        }
+
+        const contentType = (probeRes.headers.get('content-type') ?? '').toLowerCase();
+        if (
+          !probeRes.ok ||
+          contentType.startsWith('application/json') ||
+          contentType.startsWith('text/html')
+        ) {
+          try {
+            void probeRes.body?.cancel();
+          } catch {
+            // ignore
+          }
+          releaseSharedUnlockedAudio(this.audioOwnerToken);
+          return false;
+        }
+
+        try {
+          void probeRes.body?.cancel();
+        } catch {
+          // ignore
+        }
+      } catch {
+        window.clearTimeout(probeTimer);
+        releaseSharedUnlockedAudio(this.audioOwnerToken);
+        return false;
+      }
+    }
+
+    if (this.destroyed || opSeq !== this.loadSeq) {
+      releaseSharedUnlockedAudio(this.audioOwnerToken);
+      return false;
+    }
+
+    this.audioEl = audioEl;
+    this.applyAudioElementSettings(audioEl);
+
+    const switchRuntimeToIframe = () => {
+      if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') {
+        return;
+      }
+      const resumeSec = this.getCurrentTime();
+      const shouldAutoPlay = this.wantsPlay;
+      this.detachDirectAudio();
+      void (async () => {
+        await this.loadIframeLayer(videoId, resumeSec, opSeq);
+        if (this.destroyed || opSeq !== this.loadSeq) return;
+        if (shouldAutoPlay) {
+          void this.play().catch(() => {
+            // onAutoplayBlocked already notified by watchdog if blocked
+          });
+        }
+      })();
+    };
+
+    const onTimeUpdate = () => {
+      if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') return;
+      const cur = audioEl.currentTime;
+      if (Number.isFinite(cur) && cur >= 0) {
+        this.lastKnownPositionSec = cur;
+        this.callbacks.onTimeUpdate?.(cur);
+      }
+    };
+
+    const onDurationChange = () => {
+      if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') return;
+      const dur = audioEl.duration;
+      if (Number.isFinite(dur) && dur > 0) {
+        this.callbacks.onDurationChange?.(dur);
+      }
+    };
+
+    const onLoadedMetadata = () => {
+      if (this.destroyed || opSeq !== this.loadSeq) return;
+      if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
+        try {
+          audioEl.currentTime = this.pendingSeekSec;
+          this.lastKnownPositionSec = this.pendingSeekSec;
+          this.pendingSeekSec = null;
+        } catch {
+          // keep pendingSeekSec for canplay
+        }
+      } else {
+        this.pendingSeekSec = null;
+      }
+      const dur = audioEl.duration;
+      if (Number.isFinite(dur) && dur > 0) {
+        this.callbacks.onDurationChange?.(dur);
+      }
+    };
+
+    const onEnded = () => {
+      if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') return;
+      this.wantsPlay = false;
+      this.callbacks.onEnded?.();
+    };
+
+    let initialLoadSettled = false;
+    let resolveInitialLoad: ((ok: boolean) => void) | null = null;
+
+    const onError = () => {
+      if (this.destroyed || opSeq !== this.loadSeq) return;
+      if (!initialLoadSettled && resolveInitialLoad) {
+        initialLoadSettled = true;
+        resolveInitialLoad(false);
+        return;
+      }
+      switchRuntimeToIframe();
+    };
+
+    audioEl.addEventListener('timeupdate', onTimeUpdate);
+    audioEl.addEventListener('durationchange', onDurationChange);
+    audioEl.addEventListener('loadedmetadata', onLoadedMetadata);
+    audioEl.addEventListener('ended', onEnded);
+    audioEl.addEventListener('error', onError);
+
+    this.cleanupAudioListeners = () => {
+      audioEl.removeEventListener('timeupdate', onTimeUpdate);
+      audioEl.removeEventListener('durationchange', onDurationChange);
+      audioEl.removeEventListener('loadedmetadata', onLoadedMetadata);
+      audioEl.removeEventListener('ended', onEnded);
+      audioEl.removeEventListener('error', onError);
+    };
+
+    audioEl.src = streamUrl;
+
+    const skipMetadataWait =
+      this.options.waitForMediaMetadata === false ||
+      (this.options.waitForMediaMetadata !== true && isJsdomEnv());
+
+    if (skipMetadataWait) {
+      initialLoadSettled = true;
+      this.activeLayer = 'audio';
+      this.ready = true;
+      this.updateFrameMarkerVisual();
+      if (safeStart > 0) {
+        try {
+          audioEl.currentTime = safeStart;
+          this.pendingSeekSec = null;
+        } catch {
+          // ignore
+        }
+      } else {
+        this.pendingSeekSec = null;
+      }
+      this.callbacks.onReady?.();
+      return true;
+    }
+
+    try {
+      audioEl.load();
+    } catch {
+      // ignore if load() not implemented in mock
+    }
+
+    const remainingMs = Math.max(250, timeoutMs - (Date.now() - attemptStartMs));
+
+    const metadataReady = await new Promise<boolean>((resolve) => {
+      resolveInitialLoad = resolve;
+
+      if (audioEl.readyState >= 1) {
+        initialLoadSettled = true;
+        resolve(true);
+        return;
+      }
+
+      const finish = (ok: boolean) => {
+        if (initialLoadSettled) return;
+        initialLoadSettled = true;
+        window.clearTimeout(timer);
+        audioEl.removeEventListener('loadedmetadata', handleReady);
+        audioEl.removeEventListener('canplay', handleReady);
+        resolve(ok);
+      };
+
+      const handleReady = () => finish(true);
+      audioEl.addEventListener('loadedmetadata', handleReady, { once: true });
+      audioEl.addEventListener('canplay', handleReady, { once: true });
+
+      const timer = window.setTimeout(() => {
+        finish(false);
+      }, remainingMs);
+    });
+
+    if (!metadataReady || this.destroyed || opSeq !== this.loadSeq) {
+      this.detachDirectAudio();
+      return false;
+    }
+
+    this.activeLayer = 'audio';
+    this.ready = true;
+    this.updateFrameMarkerVisual();
+    onLoadedMetadata();
+    this.callbacks.onReady?.();
+    return true;
+  }
+
+  private async loadIframeLayer(
+    videoId: string,
+    safeStart: number,
+    opSeq: number
+  ): Promise<void> {
+    if (this.destroyed || opSeq !== this.loadSeq) return;
+
+    if (this.useSingleton) {
+      // Pause previous audio layer if any, claim singleton ownership, and align visually
+      activeSingletonOwner = this;
+      this.activeLayer = 'iframe';
+      this.ensureFrameMarker();
+      this.updateFrameMarkerVisual();
+
+      let singletonRes: { player: YouTubePlayerInstance | null; createdWithVideoId: string | null };
+      try {
+        singletonRes = await ensureSingletonYouTubePlayer(videoId, safeStart);
+      } catch (err: unknown) {
+        if (!this.destroyed && opSeq === this.loadSeq) {
+          this.callbacks.onError?.(
+            err instanceof Error ? err.message : 'Không thể khởi tạo trình phát YouTube.'
+          );
+        }
+        return;
+      }
+
+      if (this.destroyed || opSeq !== this.loadSeq) return;
+
+      const player = singletonRes.player;
+      if (!player) {
+        this.callbacks.onError?.('Lỗi khởi tạo khung phát YouTube.');
+        return;
+      }
+
+      this.player = player;
+      this.ready = singletonReady;
+      this.startAlignmentSync();
+
+      if (singletonReady) {
+        // When reusing an existing or prewarmed singleton YT.Player, load the requested videoId
+        if (singletonRes.createdWithVideoId !== videoId) {
+          try {
+            if (this.options.startPaused && !this.wantsPlay) {
+              player.cueVideoById({ videoId, startSeconds: safeStart });
+            } else {
+              player.loadVideoById({ videoId, startSeconds: safeStart });
+            }
+            singletonLoadedVideoId = videoId;
+          } catch {
+            this.callbacks.onError?.('Không thể chuyển video YouTube.');
+            return;
+          }
+        } else {
+          singletonLoadedVideoId = videoId;
+        }
+
+        this.applyPostReadyIframeState();
+        this.callbacks.onReady?.();
+      }
+      return;
+    }
+
+    // Non-singleton legacy container mount (desktop jsdom unit tests)
+    this.activeLayer = 'iframe';
     if (this.player && this.ready) {
       try {
-        this.player.cueVideoById({
-          videoId,
-          startSeconds: safeStart,
-        });
+        if (this.options.startPaused && !this.wantsPlay) {
+          this.player.cueVideoById({ videoId, startSeconds: safeStart });
+        } else {
+          this.player.loadVideoById({ videoId, startSeconds: safeStart });
+        }
         this.applyVolumeToPlayer();
       } catch {
         this.callbacks.onError?.('Không thể chuyển video YouTube.');
@@ -147,7 +1101,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     try {
       yt = await loadYouTubeIframeApi();
     } catch (err: unknown) {
-      if (!this.destroyed) {
+      if (!this.destroyed && opSeq === this.loadSeq) {
         this.callbacks.onError?.(
           err instanceof Error ? err.message : 'Không thể khởi tạo trình phát YouTube.'
         );
@@ -155,16 +1109,16 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
 
-    if (this.destroyed) return;
+    if (this.destroyed || opSeq !== this.loadSeq) return;
 
-    this.cleanupMountWrapper();
+    this.cleanupLegacyMountWrapper();
     const wrapper = document.createElement('div');
     wrapper.className = 'h-full w-full';
     wrapper.setAttribute('data-testid', 'youtube-player-frame');
     const mountSlot = document.createElement('div');
     wrapper.appendChild(mountSlot);
     (this.container ?? document.body).appendChild(wrapper);
-    this.mountWrapper = wrapper;
+    this.legacyMountWrapper = wrapper;
 
     await new Promise<void>((resolve) => {
       let resolved = false;
@@ -175,16 +1129,17 @@ export class YouTubeAdapter implements PlayerAdapter {
         }
       };
 
-      // Safety fallback in case YT IFrame never triggers onReady (e.g. restricted embed)
       const readyFallbackTimer = window.setTimeout(done, 4000);
 
       try {
-        this.player = new yt.Player(mountSlot, {
+        let createdLegacy: YouTubePlayerInstance | null = null;
+        createdLegacy = new yt.Player(mountSlot, {
           width: '100%',
           height: '100%',
           videoId,
           playerVars: {
             playsinline: 1,
+            autoplay: 1,
             controls: 0,
             rel: 0,
             modestbranding: 1,
@@ -193,80 +1148,127 @@ export class YouTubeAdapter implements PlayerAdapter {
             start: Math.floor(safeStart),
           },
           events: {
-            onReady: () => {
+            onReady: (event) => {
               window.clearTimeout(readyFallbackTimer);
-              if (this.destroyed) {
+              if (this.destroyed || opSeq !== this.loadSeq) {
                 done();
                 return;
               }
+              const targetInstance =
+                (event?.target as YouTubePlayerInstance | undefined) ??
+                createdLegacy ??
+                this.player;
+              if (targetInstance) {
+                this.player = targetInstance;
+              }
               this.ready = true;
-              const iframeEl = this.mountWrapper?.querySelector('iframe');
-              if (iframeEl) {
-                iframeEl.setAttribute('playsinline', '1');
-                iframeEl.setAttribute('webkit-playsinline', 'true');
-                iframeEl.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
-              }
-              this.applyVolumeToPlayer();
-              if (Math.abs(this.playbackRate - 1) > 0.0005) {
-                try {
-                  this.player?.setPlaybackRate?.(this.playbackRate);
-                } catch {
-                  // ignore
-                }
-              }
-              if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
-                try {
-                  this.player?.seekTo(this.pendingSeekSec, true);
-                } catch {
-                  // ignore
-                }
-              }
-              const dur = this.getDuration();
-              if (dur > 0) {
-                this.callbacks.onDurationChange?.(dur);
-              }
-              if (this.wantsPlay) {
-                try {
-                  this.player?.playVideo();
-                } catch {
-                  // ignore
-                }
-              }
+              applyIframeInlineAllowAttributes(this.legacyMountWrapper);
+              this.applyPostReadyIframeState();
               this.callbacks.onReady?.();
               done();
             },
             onStateChange: (event) => {
-              if (this.destroyed) return;
-              const state = event.data;
-              // YT.PlayerState: ENDED = 0, PLAYING = 1, PAUSED = 2, BUFFERING = 3, CUED = 5
-              if (state === 0) {
-                this.wantsPlay = false;
-                this.callbacks.onEnded?.();
-              } else if (state === 1) {
-                this.pendingSeekSec = null;
-                const dur = this.getDuration();
-                if (dur > 0) {
-                  this.callbacks.onDurationChange?.(dur);
-                }
-              }
+              this.notifySingletonStateChange(event.data);
             },
             onError: () => {
               window.clearTimeout(readyFallbackTimer);
-              if (!this.destroyed) {
-                this.callbacks.onError?.(
-                  'Video YouTube này không cho phép nhúng hoặc hiện không khả dụng.'
-                );
-              }
+              this.notifySingletonError();
               done();
             },
           },
         });
+        if (!this.player) {
+          this.player = createdLegacy;
+        }
       } catch {
         window.clearTimeout(readyFallbackTimer);
         this.callbacks.onError?.('Lỗi khởi tạo khung phát YouTube.');
         done();
       }
     });
+  }
+
+  private applyPostReadyIframeState(): void {
+    this.applyVolumeToPlayer();
+    if (Math.abs(this.playbackRate - 1) > 0.0005) {
+      try {
+        this.player?.setPlaybackRate?.(this.playbackRate);
+      } catch {
+        // ignore
+      }
+    }
+    if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
+      try {
+        this.player?.seekTo(this.pendingSeekSec, true);
+      } catch {
+        // ignore
+      }
+    }
+    const dur = this.getDuration();
+    if (dur > 0) {
+      this.callbacks.onDurationChange?.(dur);
+    }
+    if (this.wantsPlay) {
+      try {
+        this.player?.playVideo();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public notifySingletonReady(): void {
+    if (this.destroyed || this.activeLayer !== 'iframe') return;
+    this.player = singletonPlayer;
+    this.ready = true;
+    this.syncSingletonHostPosition();
+    this.applyPostReadyIframeState();
+    this.callbacks.onReady?.();
+  }
+
+  public notifySingletonStateChange(state: number): void {
+    if (this.destroyed || this.activeLayer !== 'iframe') return;
+    // YT.PlayerState: UNSTARTED = -1, ENDED = 0, PLAYING = 1, PAUSED = 2, BUFFERING = 3, CUED = 5
+    if (state === 1 || state === 3) {
+      this.cancelWatchdog(true);
+    }
+    if (state === 0) {
+      this.wantsPlay = false;
+      this.cancelWatchdog(true);
+      this.callbacks.onEnded?.();
+    } else if (state === 1) {
+      this.pendingSeekSec = null;
+      const dur = this.getDuration();
+      if (dur > 0) {
+        this.callbacks.onDurationChange?.(dur);
+      }
+    }
+  }
+
+  public notifySingletonError(): void {
+    if (this.destroyed || this.activeLayer !== 'iframe') return;
+    this.cancelWatchdog(true);
+    this.callbacks.onError?.(
+      'Video YouTube này không cho phép nhúng hoặc hiện không khả dụng.'
+    );
+  }
+
+  public notifySingletonConstructError(): void {
+    if (this.destroyed || this.activeLayer !== 'iframe') return;
+    this.cancelWatchdog(true);
+    this.callbacks.onError?.('Lỗi khởi tạo khung phát YouTube.');
+  }
+
+  private safeGetPlayerState(): number | null {
+    if (!this.player || typeof this.player.getPlayerState !== 'function') {
+      return null;
+    }
+    try {
+      const state = this.player.getPlayerState();
+      return typeof state === 'number' && Number.isFinite(state) ? state : null;
+    } catch {
+      return null;
+    }
   }
 
   private applyVolumeToPlayer(): void {
@@ -287,19 +1289,142 @@ export class YouTubeAdapter implements PlayerAdapter {
   public async play(): Promise<void> {
     if (this.destroyed) return;
     this.wantsPlay = true;
-    if (this.player && this.ready) {
-      this.applyVolumeToPlayer();
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      const audioEl = this.audioEl;
+      this.applyAudioElementSettings(audioEl);
+      if (this.pendingSeekSec !== null && audioEl.readyState >= 1) {
+        try {
+          audioEl.currentTime = this.pendingSeekSec;
+          this.pendingSeekSec = null;
+        } catch {
+          // ignore
+        }
+      }
+
       try {
+        const playPromise = audioEl.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          await playPromise;
+        }
+        return;
+      } catch (err: unknown) {
+        if (this.destroyed) return;
+        if (isAutoplayBlockedError(err)) {
+          this.callbacks.onAutoplayBlocked?.();
+          throw err;
+        }
+        const maybeName = (err as { name?: string })?.name;
+        if (maybeName === 'AbortError') {
+          return;
+        }
+        // Stream / codec error during play() -> seamlessly fall back to Layer 1 YT.Player
+        if (this.currentVideoId) {
+          const videoId = this.currentVideoId;
+          const resumeSec = this.getCurrentTime();
+          const opSeq = this.loadSeq;
+          this.detachDirectAudio();
+          await this.loadIframeLayer(videoId, resumeSec, opSeq);
+          if (this.destroyed || opSeq !== this.loadSeq || !this.wantsPlay) {
+            return;
+          }
+          // Continue into Layer 1 play() below
+        } else {
+          return;
+        }
+      }
+    }
+
+    if (this.activeLayer === 'iframe' && this.player && this.ready) {
+      this.cancelWatchdog(true);
+      this.syncSingletonHostPosition();
+      this.applyVolumeToPlayer();
+      if (Math.abs(this.playbackRate - 1) > 0.0005) {
+        try {
+          this.player.setPlaybackRate?.(this.playbackRate);
+        } catch {
+          // ignore
+        }
+      }
+
+      const preState = this.safeGetPlayerState();
+      try {
+        if (preState === 5 && this.currentVideoId) {
+          this.player.loadVideoById({
+            videoId: this.currentVideoId,
+            startSeconds: this.pendingSeekSec ?? this.lastKnownPositionSec,
+          });
+        } else if (
+          this.pendingSeekSec !== null &&
+          this.pendingSeekSec > 0 &&
+          preState !== 1
+        ) {
+          this.player.seekTo(this.pendingSeekSec, true);
+        }
         this.player.playVideo();
       } catch {
-        // ignore
+        // ignore synchronous postMessage exceptions
       }
+
+      const immediateState = this.safeGetPlayerState();
+      if (immediateState === null || immediateState === 1 || immediateState === 3) {
+        return;
+      }
+
+      const watchdogMs = Math.max(
+        50,
+        this.options.watchdogTimeoutMs ?? DEFAULT_IOS_WATCHDOG_MS
+      );
+
+      await new Promise<void>((resolve, reject) => {
+        const timerId = window.setTimeout(() => {
+          if (!this.pendingWatchdog || this.pendingWatchdog.timerId !== timerId) {
+            return;
+          }
+          this.pendingWatchdog = null;
+
+          if (this.destroyed || !this.wantsPlay || this.activeLayer !== 'iframe') {
+            resolve();
+            return;
+          }
+
+          const stateAfterWatchdog = this.safeGetPlayerState();
+          if (
+            stateAfterWatchdog === -1 ||
+            stateAfterWatchdog === 5 ||
+            stateAfterWatchdog === 2
+          ) {
+            this.callbacks.onAutoplayBlocked?.();
+            reject(createAutoplayBlockedDomException());
+            return;
+          }
+
+          resolve();
+        }, watchdogMs);
+
+        this.pendingWatchdog = {
+          timerId,
+          settleResolve: resolve,
+          settleReject: reject,
+        };
+      });
     }
   }
 
   public pause(): void {
     if (this.destroyed) return;
     this.wantsPlay = false;
+    this.cancelWatchdog(true);
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      try {
+        this.audioEl.pause();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     if (this.player && this.ready) {
       try {
         this.player.pauseVideo();
@@ -315,6 +1440,18 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.lastKnownPositionSec = target;
     this.pendingSeekSec = target;
 
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      if (this.audioEl.readyState >= 1 || isJsdomEnv()) {
+        try {
+          this.audioEl.currentTime = target;
+          this.pendingSeekSec = null;
+        } catch {
+          // keep pendingSeekSec for loadedmetadata
+        }
+      }
+      return;
+    }
+
     if (this.player && this.ready) {
       try {
         this.player.seekTo(target, true);
@@ -326,10 +1463,29 @@ export class YouTubeAdapter implements PlayerAdapter {
 
   public getCurrentTime(): number {
     if (this.destroyed) return 0;
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      if (this.pendingSeekSec !== null && this.audioEl.readyState < 1 && !isJsdomEnv()) {
+        return this.pendingSeekSec;
+      }
+      const cur = this.audioEl.currentTime;
+      if (Number.isFinite(cur) && cur > 0) {
+        this.lastKnownPositionSec = cur;
+        return cur;
+      }
+      if (this.pendingSeekSec !== null) {
+        return this.pendingSeekSec;
+      }
+      if (Number.isFinite(cur) && cur >= 0) {
+        return cur;
+      }
+      return this.lastKnownPositionSec;
+    }
+
     if (this.player && this.ready) {
       try {
-        const state = typeof this.player.getPlayerState === 'function' ? this.player.getPlayerState() : 1;
-        // When unstarted (-1) or cued (5), YT returns 0 even if startSeconds was set
+        const state =
+          typeof this.player.getPlayerState === 'function' ? this.player.getPlayerState() : 1;
         const current = this.player.getCurrentTime();
         if (Number.isFinite(current) && current > 0) {
           this.lastKnownPositionSec = current;
@@ -350,6 +1506,15 @@ export class YouTubeAdapter implements PlayerAdapter {
 
   public getDuration(): number {
     if (this.destroyed) return 0;
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      const dur = this.audioEl.duration;
+      if (Number.isFinite(dur) && dur > 0) {
+        return dur;
+      }
+      return this.fallbackDurationSec;
+    }
+
     if (this.player && this.ready) {
       try {
         const dur = this.player.getDuration();
@@ -365,6 +1530,11 @@ export class YouTubeAdapter implements PlayerAdapter {
 
   public setVolume(effectiveVolume: number): void {
     this.volume = clamp01(effectiveVolume, DEFAULT_USER_VOLUME);
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      this.audioEl.volume = this.volume;
+      this.audioEl.muted = this.volume <= 0;
+      return;
+    }
     this.applyVolumeToPlayer();
   }
 
@@ -373,6 +1543,17 @@ export class YouTubeAdapter implements PlayerAdapter {
     const rounded = Math.round(safeRate * 10000) / 10000;
     if (Math.abs(this.playbackRate - rounded) <= 0.0005) return;
     this.playbackRate = rounded;
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      try {
+        this.audioEl.defaultPlaybackRate = rounded;
+        this.audioEl.playbackRate = rounded;
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     if (this.player && this.ready && typeof this.player.setPlaybackRate === 'function') {
       try {
         this.player.setPlaybackRate(rounded);
@@ -384,6 +1565,15 @@ export class YouTubeAdapter implements PlayerAdapter {
 
   public getPlaybackRate(): number {
     if (this.destroyed) return 1;
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      const current = this.audioEl.playbackRate;
+      if (Number.isFinite(current) && current > 0) {
+        return current;
+      }
+      return this.playbackRate;
+    }
+
     if (this.player && this.ready && typeof this.player.getPlaybackRate === 'function') {
       try {
         const current = this.player.getPlaybackRate();
@@ -397,8 +1587,8 @@ export class YouTubeAdapter implements PlayerAdapter {
     return this.playbackRate;
   }
 
-  private cleanupMountWrapper(): void {
-    if (this.player) {
+  private cleanupLegacyMountWrapper(): void {
+    if (this.player && !this.useSingleton) {
       try {
         this.player.destroy();
       } catch {
@@ -406,9 +1596,9 @@ export class YouTubeAdapter implements PlayerAdapter {
       }
       this.player = null;
     }
-    if (this.mountWrapper) {
-      this.mountWrapper.remove();
-      this.mountWrapper = null;
+    if (this.legacyMountWrapper) {
+      this.legacyMountWrapper.remove();
+      this.legacyMountWrapper = null;
     }
     this.ready = false;
   }
@@ -418,6 +1608,34 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.destroyed = true;
     this.wantsPlay = false;
     this.currentVideoId = null;
-    this.cleanupMountWrapper();
+    this.loadSeq += 1;
+
+    this.cancelWatchdog(true);
+    this.detachDirectAudio();
+    this.stopAlignmentSync();
+    this.removeFrameMarker();
+
+    if (this.useSingleton) {
+      if (activeSingletonOwner === this) {
+        activeSingletonOwner = null;
+        if (singletonPlayer && singletonReady) {
+          try {
+            singletonPlayer.pauseVideo();
+          } catch {
+            // ignore
+          }
+        }
+        if (singletonHostEl) {
+          applyHiddenSingletonHostStyles(singletonHostEl);
+        }
+      }
+      this.player = null;
+      this.ready = false;
+      this.activeLayer = 'none';
+      return;
+    }
+
+    this.cleanupLegacyMountWrapper();
+    this.activeLayer = 'none';
   }
 }

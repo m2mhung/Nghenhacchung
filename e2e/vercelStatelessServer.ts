@@ -10,6 +10,8 @@ import { GET as getProxyAudio } from '../api/proxy-audio.js';
 import { POST as postResolveLink } from '../api/resolve-link.js';
 import { POST as postResolvePlaylist } from '../api/resolve-playlist.js';
 import { POST as postRooms } from '../api/rooms.js';
+import { GET as getYouTubeAudio } from '../api/youtube-audio.js';
+import type { YouTubeAudioStreamOptions } from '../src/server/youtubeAudioStream.js';
 
 export interface VercelReadinessSummary {
   vercelJsonValid: boolean;
@@ -26,6 +28,7 @@ const EXPECTED_API_FUNCTIONS: Array<{ relPath: string; method: 'GET' | 'POST' }>
   { relPath: 'api/resolve-link.ts', method: 'POST' },
   { relPath: 'api/resolve-playlist.ts', method: 'POST' },
   { relPath: 'api/proxy-audio.ts', method: 'GET' },
+  { relPath: 'api/youtube-audio.ts', method: 'GET' },
 ];
 
 const EXPECTED_STATIC_DEMO_WAVS = [
@@ -266,8 +269,9 @@ export interface StatelessVercelServerInstance {
  */
 export function createVercelStatelessServer(options: {
   clientDistDir: string;
+  youtubeAudioOptions?: YouTubeAudioStreamOptions;
 }): StatelessVercelServerInstance {
-  const { clientDistDir } = options;
+  const { clientDistDir, youtubeAudioOptions } = options;
   let socketIoAttempts = 0;
   const apiInvocationCounts: Record<string, number> = {
     health: 0,
@@ -276,6 +280,7 @@ export function createVercelStatelessServer(options: {
     resolveLink: 0,
     resolvePlaylist: 0,
     proxyAudio: 0,
+    youtubeAudio: 0,
   };
 
   let baseOrigin = 'http://127.0.0.1:0';
@@ -330,6 +335,12 @@ export function createVercelStatelessServer(options: {
           apiInvocationCounts.proxyAudio += 1;
           const webReq = await toWebRequest(req, baseOrigin);
           await writeWebResponse(await getProxyAudio(webReq), res);
+          return;
+        }
+        if (pathname === '/api/youtube-audio' && method === 'GET') {
+          apiInvocationCounts.youtubeAudio += 1;
+          const webReq = await toWebRequest(req, baseOrigin);
+          await writeWebResponse(await getYouTubeAudio(webReq, youtubeAudioOptions), res);
           return;
         }
 

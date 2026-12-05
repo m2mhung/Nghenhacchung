@@ -22,6 +22,7 @@ export interface NavigatorLike {
 }
 
 export type AudioUnlockListener = (unlocked: boolean) => void;
+export type SyncGestureUnlockCallback = () => void;
 
 export interface MediaSessionRoomSocket {
   emit(event: 'playback:play'): unknown;
@@ -46,10 +47,142 @@ export interface SyncMediaSessionOptions {
 
 type AudioContextConstructor = typeof AudioContext;
 
+// Minimal valid 46-byte 1-sample 16-bit PCM mono silent RIFF/WAVE data URI for synchronous iOS <audio> priming
+export const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 let sharedAudioContext: AudioContext | null = null;
 let sharedAudioContextCtor: AudioContextConstructor | null = null;
+let sharedUnlockedAudioEl: HTMLAudioElement | null = null;
+let sharedAudioPrimed = false;
+let sharedAudioActiveOwner: symbol | null = null;
 let audioUnlockedState = false;
 const unlockListeners = new Set<AudioUnlockListener>();
+const syncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
+const persistentSyncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
+
+function invokeSyncGestureUnlockCallbacks(): void {
+  const seen = new Set<SyncGestureUnlockCallback>();
+  for (const cb of Array.from(persistentSyncGestureUnlockCallbacks)) {
+    seen.add(cb);
+    try {
+      cb();
+    } catch {
+      // Ignore callback errors inside user gesture turn
+    }
+  }
+  for (const cb of Array.from(syncGestureUnlockCallbacks)) {
+    if (seen.has(cb)) continue;
+    try {
+      cb();
+    } catch {
+      // Ignore callback errors inside user gesture turn
+    }
+  }
+}
+
+/**
+ * Registers a synchronous callback invoked inside `unlockPlatformAudio()` strictly BEFORE
+ * any `await` or `.then()` boundary so cross-origin iframes (e.g. singleton `YT.Player`)
+ * retain WebKit Transient User Activation on iOS Safari / Standalone PWA.
+ */
+export function registerSyncGestureUnlock(
+  cb: SyncGestureUnlockCallback,
+  options?: { persistent?: boolean }
+): () => void {
+  if (options?.persistent) {
+    persistentSyncGestureUnlockCallbacks.add(cb);
+    return () => {
+      persistentSyncGestureUnlockCallbacks.delete(cb);
+    };
+  }
+  syncGestureUnlockCallbacks.add(cb);
+  return () => {
+    syncGestureUnlockCallbacks.delete(cb);
+  };
+}
+
+/**
+ * Returns the persistent pre-unlocked `<audio playsInline>` singleton element used for
+ * direct YouTube audio streaming (Layer 2) on iOS Safari, Android & Standalone PWA.
+ */
+export function getSharedUnlockedAudioElement(): HTMLAudioElement | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  if (!sharedUnlockedAudioEl) {
+    const el = document.createElement('audio');
+    applyInlineAudioAttributes(el);
+    el.preload = 'auto';
+    el.setAttribute('preload', 'auto');
+    el.setAttribute('data-testid', 'youtube-direct-audio');
+    el.style.display = 'none';
+    sharedUnlockedAudioEl = el;
+  }
+  if (document.body && !sharedUnlockedAudioEl.isConnected) {
+    try {
+      document.body.appendChild(sharedUnlockedAudioEl);
+    } catch {
+      // Ignore synthetic DOM environments without appendChild support
+    }
+  }
+  return sharedUnlockedAudioEl;
+}
+
+export function acquireSharedUnlockedAudio(owner: symbol): HTMLAudioElement | null {
+  const el = getSharedUnlockedAudioElement();
+  if (!el) return null;
+  sharedAudioActiveOwner = owner;
+  return el;
+}
+
+export function releaseSharedUnlockedAudio(owner: symbol): void {
+  if (sharedAudioActiveOwner !== owner) return;
+  sharedAudioActiveOwner = null;
+  if (sharedUnlockedAudioEl) {
+    try {
+      sharedUnlockedAudioEl.pause();
+      sharedUnlockedAudioEl.removeAttribute('src');
+      sharedUnlockedAudioEl.playbackRate = 1;
+    } catch {
+      // Ignore teardown errors
+    }
+  }
+}
+
+export function isSharedAudioPrimed(): boolean {
+  return sharedAudioPrimed;
+}
+
+/**
+ * Detects Standalone PWA display mode (`Add to Home Screen` on iOS Safari `navigator.standalone`
+ * or standard `(display-mode: standalone)` media query).
+ */
+export function isStandaloneDisplayMode(
+  win: (Window & typeof globalThis) | undefined = typeof window !== 'undefined' ? window : undefined,
+  nav?: (NavigatorLike & { standalone?: boolean }) | null
+): boolean {
+  const effectiveNav =
+    nav === undefined
+      ? typeof navigator !== 'undefined'
+        ? (navigator as unknown as NavigatorLike & { standalone?: boolean })
+        : undefined
+      : nav ?? undefined;
+
+  if (effectiveNav?.standalone === true) {
+    return true;
+  }
+  if (win && typeof win.matchMedia === 'function') {
+    try {
+      if (win.matchMedia('(display-mode: standalone)')?.matches) {
+        return true;
+      }
+    } catch {
+      // Ignore matchMedia errors in partial mocks
+    }
+  }
+  return false;
+}
 
 function notifyAudioUnlockListeners(unlocked: boolean): void {
   for (const listener of Array.from(unlockListeners)) {
@@ -99,19 +232,133 @@ export function resetPlatformAudioForTests(): void {
       // Ignore close errors in mocks
     }
   }
+  if (sharedUnlockedAudioEl) {
+    try {
+      sharedUnlockedAudioEl.pause();
+      sharedUnlockedAudioEl.removeAttribute('src');
+      sharedUnlockedAudioEl.remove();
+    } catch {
+      // Ignore DOM cleanup errors
+    }
+  }
   sharedAudioContext = null;
   sharedAudioContextCtor = null;
+  sharedUnlockedAudioEl = null;
+  sharedAudioPrimed = false;
+  sharedAudioActiveOwner = null;
   audioUnlockedState = false;
   unlockListeners.clear();
+  syncGestureUnlockCallbacks.clear();
+}
+
+function primeSharedAudioSynchronously(): void {
+  if (sharedAudioActiveOwner !== null || sharedAudioPrimed) {
+    return;
+  }
+  const audioEl = getSharedUnlockedAudioElement();
+  if (!audioEl) {
+    return;
+  }
+  try {
+    const existingAttrSrc = audioEl.getAttribute('src');
+    if (!existingAttrSrc) {
+      audioEl.src = SILENT_WAV_DATA_URI;
+    }
+    audioEl.muted = false;
+    const playResult = audioEl.play();
+    audioEl.pause();
+    sharedAudioPrimed = true;
+    if (playResult && typeof (playResult as Promise<void>).catch === 'function') {
+      void (playResult as Promise<void>).catch(() => {});
+    }
+  } catch {
+    // Ignore synchronous prime errors in partial DOM mocks
+  }
 }
 
 /**
- * Unlocks Web Audio (`AudioContext` / `webkitAudioContext`) and iOS Safari / Android Chrome
- * media playback on a user tap/click gesture by resuming any suspended/interrupted context
- * and playing a 1-frame silent buffer.
+ * Unlocks Web Audio (`AudioContext` / `webkitAudioContext`), shared `<audio playsInline>`,
+ * and registered synchronous gesture callbacks (e.g. singleton `YT.Player`) on a user
+ * tap/click gesture strictly BEFORE any `await` tick.
  */
 export async function unlockPlatformAudio(): Promise<boolean> {
   const AudioCtx = getAudioContextConstructor();
+  let ctx: AudioContext | null = sharedAudioContext;
+  let constructFailed = false;
+
+  if (AudioCtx) {
+    try {
+      if (!ctx || ctx.state === 'closed' || sharedAudioContextCtor !== AudioCtx) {
+        ctx = new AudioCtx();
+        sharedAudioContext = ctx;
+        sharedAudioContextCtor = AudioCtx;
+      }
+    } catch {
+      ctx = null;
+      constructFailed = true;
+    }
+  } else {
+    ctx = null;
+  }
+
+  // 1. Synchronously resume AudioContext & start 1-sample silent buffer BEFORE any await
+  let resumePromise: Promise<void> | null = null;
+  if (ctx) {
+    const stateStr = String(ctx.state ?? '');
+    if (
+      (stateStr === 'suspended' || stateStr === 'interrupted') &&
+      typeof ctx.resume === 'function'
+    ) {
+      try {
+        const maybePromise = ctx.resume();
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          resumePromise = maybePromise;
+        }
+      } catch {
+        resumePromise = null;
+      }
+    }
+
+    try {
+      if (
+        typeof ctx.createBuffer === 'function' &&
+        typeof ctx.createBufferSource === 'function'
+      ) {
+        const sampleRate =
+          typeof ctx.sampleRate === 'number' &&
+          Number.isFinite(ctx.sampleRate) &&
+          ctx.sampleRate > 0
+            ? ctx.sampleRate
+            : 22050;
+        const silentBuffer = ctx.createBuffer(1, 1, sampleRate);
+        const source = ctx.createBufferSource();
+        source.buffer = silentBuffer;
+        if (ctx.destination && typeof source.connect === 'function') {
+          source.connect(ctx.destination);
+        }
+        if (typeof source.start === 'function') {
+          source.start(0);
+        }
+      }
+    } catch {
+      // Ignore partial AudioContext mocks or transient buffer errors
+    }
+  }
+
+  // 2. Synchronously prime the shared native <audio playsInline> element if idle BEFORE any await
+  primeSharedAudioSynchronously();
+
+  // 3. Synchronously invoke all registered gesture-unlock callbacks BEFORE any await
+  invokeSyncGestureUnlockCallbacks();
+
+  // Now safe to await AudioContext resume completion
+  if (resumePromise) {
+    try {
+      await resumePromise;
+    } catch {
+      // Ignore if browser still requires another direct gesture
+    }
+  }
 
   if (!AudioCtx) {
     if (!audioUnlockedState) {
@@ -121,57 +368,12 @@ export async function unlockPlatformAudio(): Promise<boolean> {
     return true;
   }
 
-  let ctx = sharedAudioContext;
-  try {
-    if (!ctx || ctx.state === 'closed' || sharedAudioContextCtor !== AudioCtx) {
-      ctx = new AudioCtx();
-      sharedAudioContext = ctx;
-      sharedAudioContextCtor = AudioCtx;
-    }
-  } catch {
-    // Graceful fallback if AudioContext cannot be constructed in restricted/headless environments
+  if (constructFailed || !ctx) {
     if (!audioUnlockedState) {
       audioUnlockedState = true;
       notifyAudioUnlockListeners(true);
     }
     return false;
-  }
-
-  // Play a 1-frame silent buffer synchronously within the user gesture turn before awaiting resume()
-  // so iOS Safari unlocks both Web Audio and HTML5/iframe audio output.
-  try {
-    if (
-      typeof ctx.createBuffer === 'function' &&
-      typeof ctx.createBufferSource === 'function'
-    ) {
-      const sampleRate =
-        typeof ctx.sampleRate === 'number' && Number.isFinite(ctx.sampleRate) && ctx.sampleRate > 0
-          ? ctx.sampleRate
-          : 22050;
-      const silentBuffer = ctx.createBuffer(1, 1, sampleRate);
-      const source = ctx.createBufferSource();
-      source.buffer = silentBuffer;
-      if (ctx.destination && typeof source.connect === 'function') {
-        source.connect(ctx.destination);
-      }
-      if (typeof source.start === 'function') {
-        source.start(0);
-      }
-    }
-  } catch {
-    // Ignore partial AudioContext mocks or transient buffer errors
-  }
-
-  const stateStr = String(ctx.state ?? '');
-  if (
-    (stateStr === 'suspended' || stateStr === 'interrupted') &&
-    typeof ctx.resume === 'function'
-  ) {
-    try {
-      await ctx.resume();
-    } catch {
-      // Ignore if browser still requires another direct gesture
-    }
   }
 
   const nowRunning = !ctx.state || ctx.state === 'running';
