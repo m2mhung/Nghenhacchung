@@ -85,14 +85,14 @@ function attach(sdk: FirebaseSdk) {
   });
 }
 
-async function start(): Promise<FirebaseSdk | null> {
+async function start(silent = false): Promise<FirebaseSdk | null> {
   if (!state.configured) return null;
   try {
     const sdk = await loadFirebase();
     attach(sdk);
     return sdk;
   } catch {
-    setState({ ready: true, busy: false, error: 'Không tải được dịch vụ đăng nhập.' });
+    setState(silent ? { ready: true } : { ready: true, busy: false, error: 'Không tải được dịch vụ đăng nhập.' });
     return null;
   }
 }
@@ -103,13 +103,13 @@ export function initAccount(): void {
     setState({ ready: true });
     return;
   }
-  if (readHint()) void start();
+  if (readHint()) void start(true);
   else setState({ ready: true });
 }
 
 /** Warm the SDK (e.g. when a sign-in button appears) so the tap can open the popup at once. */
 export function preloadAccount(): void {
-  if (state.configured) void start();
+  if (state.configured) void start(true);
 }
 
 export async function signInWithGoogle(): Promise<void> {
