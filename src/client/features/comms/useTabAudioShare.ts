@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useRoom } from '../../context/RoomContext.js';
+import {
+  applyInlineAudioAttributes,
+  detectPlatformCapabilities,
+  unlockPlatformAudio,
+} from '../../lib/platformAudio.js';
 import type {
   TabAudioPeerJoinedPayload,
   TabAudioStartAck,
@@ -259,6 +264,7 @@ export function useTabAudioShare(
 
           const audioEl = remoteTabAudioRef.current;
           if (audioEl) {
+            applyInlineAudioAttributes(audioEl);
             audioEl.volume = clamp01(audioDuckingFactorRef.current);
             try {
               audioEl.srcObject = remoteStream;
@@ -305,6 +311,7 @@ export function useTabAudioShare(
   }, [cleanupLocalShareState]);
 
   const startTabShare = useCallback(async () => {
+    void unlockPlatformAudio();
     if (isSharingLocalRef.current || isStartingShareRef.current) return;
     setTabHintMessage(null);
 
@@ -313,8 +320,15 @@ export function useTabAudioShare(
       return;
     }
 
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
-      setTabHintMessage('Trình duyệt hiện tại không hỗ trợ chia sẻ âm thanh Tab.');
+    const platformCaps = detectPlatformCapabilities();
+    if (
+      !platformCaps.canCaptureTabAudio ||
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getDisplayMedia
+    ) {
+      setTabHintMessage(
+        'Trình duyệt hiện tại không hỗ trợ phát trực tiếp âm thanh Tab. Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính.'
+      );
       return;
     }
 
@@ -367,7 +381,12 @@ export function useTabAudioShare(
       }
       isStartingShareRef.current = false;
       setIsStartingShare(false);
-      setTabHintMessage(MISSING_TAB_AUDIO_HINT);
+      const osTip = platformCaps.isMacOS
+        ? " Trên macOS, hãy chọn thẻ 'Tab trình duyệt' (Chrome/Safari Tab) thay vì chia sẻ toàn màn hình."
+        : platformCaps.isWindows
+          ? " Trên Windows Chrome/Edge, hãy bật tuỳ chọn 'Share tab audio' hoặc 'Share system audio' ở góc dưới."
+          : '';
+      setTabHintMessage(`${MISSING_TAB_AUDIO_HINT}${osTip}`);
       return;
     }
 
@@ -413,9 +432,10 @@ export function useTabAudioShare(
     setTabHintMessage(null);
   }, []);
 
-  // Sync Auto-Ducking volume onto remote Tab Audio <audio> element
+  // Sync Auto-Ducking volume & inline playback attributes onto remote Tab Audio <audio> element
   useEffect(() => {
     if (remoteTabAudioRef.current) {
+      applyInlineAudioAttributes(remoteTabAudioRef.current);
       remoteTabAudioRef.current.volume = clamp01(audioDuckingFactor);
     }
   }, [audioDuckingFactor]);

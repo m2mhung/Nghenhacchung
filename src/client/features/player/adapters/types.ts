@@ -98,5 +98,6 @@ declare global {
     onYouTubeIframeAPIReady?: () => void;
     SC?: SoundCloudGlobalNamespace;
     __ngheNhacTabAudioStream?: MediaStream | null;
+    __nncResolveP2PAudioUrl?: (url: string) => string | null | undefined;
   }
 }

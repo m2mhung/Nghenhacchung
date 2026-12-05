@@ -131,7 +131,7 @@ export function ChatBox({
               data-testid={`reaction-btn-${emoji}`}
               aria-label={`Thả cảm xúc ${emoji}`}
               onClick={() => onSendReaction(emoji)}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-base transition hover:scale-115 hover:bg-slate-800 active:scale-95"
+              className="flex min-h-[44px] min-w-[40px] cursor-pointer touch-manipulation items-center justify-center rounded-lg text-base transition hover:scale-115 hover:bg-slate-800 active:scale-95 sm:min-h-[32px] sm:min-w-[32px]"
             >
               {emoji}
             </button>
@@ -149,14 +149,14 @@ export function ChatBox({
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Nhập tin nhắn chắt chít..."
           aria-label="Nhập tin nhắn trò chuyện"
-          className="min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25"
+          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 sm:text-xs"
         />
         <button
           type="submit"
           data-testid="chat-send-btn"
           disabled={!draft.trim()}
           aria-label="Gửi tin nhắn"
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
           <span>Gửi</span>

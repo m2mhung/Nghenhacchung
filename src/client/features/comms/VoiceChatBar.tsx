@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   AlertCircle,
   Headphones,
@@ -13,6 +13,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  applyInlineAudioAttributes,
+  detectPlatformCapabilities,
+  type PlatformCapabilities,
+  unlockPlatformAudio,
+} from '../../lib/platformAudio.js';
 import type { VoicePeerConnectionStatus } from './useVoiceChat.js';
 
 export interface VoiceChatBarProps {
@@ -46,6 +52,7 @@ export interface VoiceChatBarProps {
   onStartTabShare: () => void;
   onStopTabShare: () => void;
   remoteTabAudioRef: React.RefObject<HTMLAudioElement | null>;
+  platformCapabilities?: PlatformCapabilities;
 }
 
 export function VoiceChatBar({
@@ -77,11 +84,18 @@ export function VoiceChatBar({
   onStartTabShare,
   onStopTabShare,
   remoteTabAudioRef,
+  platformCapabilities,
 }: VoiceChatBarProps): React.ReactElement {
+  const capabilities = platformCapabilities ?? detectPlatformCapabilities();
+  const showDesktopTabShareButton = capabilities.canCaptureTabAudio || isSharingLocalTab;
   const peerStatusEntries = Object.entries(peerStatuses);
   const connectingCount = peerStatusEntries.filter(([, s]) => s === 'connecting').length;
   const failedCount = peerStatusEntries.filter(([, s]) => s === 'failed').length;
   const volumePercent = Math.round(voiceVolume * 100);
+
+  useEffect(() => {
+    applyInlineAudioAttributes(remoteTabAudioRef.current);
+  }, [remoteTabAudioRef]);
 
   return (
     <section
@@ -96,6 +110,7 @@ export function VoiceChatBar({
         ref={remoteTabAudioRef}
         autoPlay
         playsInline
+        {...{ 'webkit-playsinline': 'true' }}
         data-testid="tab-audio-player"
         className="hidden"
       />
@@ -107,8 +122,11 @@ export function VoiceChatBar({
             type="button"
             data-testid="voice-join-btn"
             disabled={isJoining}
-            onClick={onJoinVoice}
-            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
+            onClick={() => {
+              void unlockPlatformAudio();
+              onJoinVoice();
+            }}
+            className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
           >
             <PhoneCall className="h-4 w-4" />
             <span>{isJoining ? 'Đang kết nối micro...' : 'Tham gia Voice Chat'}</span>
@@ -137,7 +155,7 @@ export function VoiceChatBar({
                 type="button"
                 data-testid="voice-leave-btn"
                 onClick={onLeaveVoice}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[36px]"
               >
                 <PhoneOff className="h-3.5 w-3.5" />
                 <span>Rời Voice</span>
@@ -150,7 +168,7 @@ export function VoiceChatBar({
                 data-testid="voice-mute-btn"
                 aria-pressed={isMuted}
                 onClick={onToggleMute}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                   isMuted
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                     : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -174,7 +192,7 @@ export function VoiceChatBar({
                 data-testid="voice-deafen-btn"
                 aria-pressed={isDeafened}
                 onClick={onToggleDeafen}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                   isDeafened
                     ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
                     : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -233,7 +251,7 @@ export function VoiceChatBar({
             step={1}
             value={volumePercent}
             onChange={(e) => onChangeVoiceVolume(Number(e.target.value) / 100)}
-            className="h-1.5 min-w-0 flex-1 cursor-pointer accent-indigo-500"
+            className="nnc-touch-range h-1.5 min-w-0 flex-1 cursor-pointer touch-manipulation accent-indigo-500"
           />
           <span className="w-9 text-right font-mono text-[11px] text-slate-300">
             {volumePercent}%
@@ -247,7 +265,7 @@ export function VoiceChatBar({
             aria-checked={autoDuckEnabled}
             data-testid="auto-duck-toggle"
             onClick={onToggleAutoDuck}
-            className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300 transition hover:text-white"
+            className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 text-xs text-slate-300 transition hover:text-white sm:min-h-[36px]"
           >
             <span
               className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
@@ -268,32 +286,43 @@ export function VoiceChatBar({
             )}
           </button>
 
-          {/* Live Browser Tab Audio Share Button */}
-          <button
-            type="button"
-            data-testid="share-tab-audio-btn"
-            data-sharing={isSharingLocalTab ? 'true' : 'false'}
-            disabled={isStartingShare}
-            onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
-              isSharingLocalTab
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'
-            }`}
-          >
-            {isSharingLocalTab ? (
-              <>
-                <Square className="h-3 w-3 fill-current" />
-                <span>Dừng chia sẻ Tab</span>
-              </>
-            ) : (
-              <>
-                <ScreenShare className="h-3.5 w-3.5" />
-                <span>{isStartingShare ? 'Đang chọn Tab...' : 'Chia sẻ âm thanh Tab'}</span>
-              </>
-            )}
-          </button>
+          {/* Smart Live Browser Tab Audio Share UI (Desktop getDisplayMedia vs Mobile Info Note) */}
+          {showDesktopTabShareButton && (
+            <button
+              type="button"
+              data-testid="share-tab-audio-btn"
+              data-sharing={isSharingLocalTab ? 'true' : 'false'}
+              disabled={isStartingShare}
+              onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
+              className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 sm:min-h-[36px] ${
+                isSharingLocalTab
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'
+              }`}
+            >
+              {isSharingLocalTab ? (
+                <>
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>Dừng chia sẻ Tab</span>
+                </>
+              ) : (
+                <>
+                  <ScreenShare className="h-3.5 w-3.5" />
+                  <span>{isStartingShare ? 'Đang chọn Tab...' : 'Chia sẻ âm thanh Tab'}</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
+
+        {!showDesktopTabShareButton && (
+          <p
+            data-testid="mobile-tab-audio-note"
+            className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
+          >
+            Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc &amp; Voice/Text chat.
+          </p>
+        )}
       </div>
 
       {/* Tab Audio Share Active Banner */}
