@@ -72,6 +72,7 @@ export interface UseSyncedPlaybackResult {
   userVolume: number;
   isMuted: boolean;
   effectiveVolume: number;
+  effectivePlaybackRate: number;
   autoplayBlocked: boolean;
   resyncFlash: boolean;
   adapterError: string | null;
@@ -93,6 +94,7 @@ export function useSyncedPlayback({
   const [durationSec, setDurationSec] = useState<number>(0);
   const [userVolume, setUserVolumeState] = useState<number>(() => readStoredVolume());
   const [isMuted, setIsMutedState] = useState<boolean>(() => readStoredMuted());
+  const [effectivePlaybackRate, setEffectivePlaybackRate] = useState<number>(1);
   const [autoplayBlocked, setAutoplayBlocked] = useState<boolean>(false);
   const [resyncFlash, setResyncFlash] = useState<boolean>(false);
   const [adapterError, setAdapterError] = useState<string | null>(null);
@@ -124,6 +126,16 @@ export function useSyncedPlayback({
   const endedEmittedTrackIdRef = useRef<string | null>(null);
   const resyncTimerRef = useRef<number | null>(null);
   const lastUserSeekAtMsRef = useRef<number>(0);
+  const appliedPlaybackRateRef = useRef<number>(1);
+
+  const resetAppliedPlaybackRate = useCallback((adapter: PlayerAdapter | null, nextRate = 1) => {
+    const safeRate = Number.isFinite(nextRate) && nextRate > 0 ? nextRate : 1;
+    if (Math.abs(appliedPlaybackRateRef.current - safeRate) > 0.0005) {
+      appliedPlaybackRateRef.current = safeRate;
+      setEffectivePlaybackRate(safeRate);
+      adapter?.setPlaybackRate?.(safeRate);
+    }
+  }, []);
 
   const triggerResyncFlash = useCallback(() => {
     setResyncFlash(true);
@@ -181,6 +193,8 @@ export function useSyncedPlayback({
     if (!track || !activePlayback) {
       loadOpSeqRef.current += 1;
       destroyCurrentAdapter();
+      appliedPlaybackRateRef.current = 1;
+      setEffectivePlaybackRate(1);
       setLocalPositionSec(0);
       setDurationSec(0);
       setAutoplayBlocked(false);
@@ -258,6 +272,15 @@ export function useSyncedPlayback({
         }
 
         adapter.setVolume(effectiveVolumeRef.current);
+        const baseRate =
+          Number.isFinite(latestPb.playbackRate) && latestPb.playbackRate > 0
+            ? latestPb.playbackRate
+            : 1;
+        appliedPlaybackRateRef.current = baseRate;
+        setEffectivePlaybackRate(baseRate);
+        if (Math.abs(baseRate - 1) > 0.0005) {
+          adapter.setPlaybackRate?.(baseRate);
+        }
         const liveTargetSec = computeTargetPositionSec(
           latestPb,
           clockOffsetRef.current,
@@ -308,10 +331,15 @@ export function useSyncedPlayback({
     }
 
     existingAdapter.setVolume(effectiveVolumeRef.current);
+    const activeBaseRate =
+      Number.isFinite(activePlayback.playbackRate) && activePlayback.playbackRate > 0
+        ? activePlayback.playbackRate
+        : 1;
 
     if (track.sourceType !== 'tab-stream') {
       const localSec = existingAdapter.getCurrentTime();
       if (shouldSeekOnTransition(localSec, initialTargetSec, TRANSITION_SEEK_THRESHOLD_SEC)) {
+        resetAppliedPlaybackRate(existingAdapter, activeBaseRate);
         existingAdapter.seekTo(initialTargetSec);
         setLocalPositionSec(initialTargetSec);
       }
@@ -333,6 +361,7 @@ export function useSyncedPlayback({
           }
         });
     } else {
+      resetAppliedPlaybackRate(existingAdapter, activeBaseRate);
       existingAdapter.pause();
       setLocalPositionSec(initialTargetSec);
     }
@@ -347,9 +376,13 @@ export function useSyncedPlayback({
     adapterFactory,
     stageContainerRef,
     destroyCurrentAdapter,
+    resetAppliedPlaybackRate,
   ]);
 
-  // Periodic NTP Drift Check (1000ms interval): corrects drift > 0.65s without jitter when <= 0.65s
+  // 3-Tier Smooth NTP Drift Controller (1000ms interval):
+  // - < 80ms: hold playbackRate = 1.0 (zero touch; restores 1.0x once < 50ms)
+  // - 80ms..600ms: smooth proportional playbackRate clamped to [0.97, 1.03] without seeking
+  // - > 600ms: immediate seekTo(targetSec) + reset playbackRate = 1.0
   useEffect(() => {
     const timer = window.setInterval(() => {
       const pb = playbackRef.current;
@@ -373,20 +406,37 @@ export function useSyncedPlayback({
         return;
       }
 
+      const baseRate =
+        Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
       const localSec = adapter.getCurrentTime();
-      const check = evaluateDriftCorrection(localSec, targetSec, PERIODIC_DRIFT_THRESHOLD_SEC);
+      const check = evaluateDriftCorrection(
+        localSec,
+        targetSec,
+        PERIODIC_DRIFT_THRESHOLD_SEC,
+        appliedPlaybackRateRef.current,
+        baseRate
+      );
 
-      if (check.shouldSeek) {
+      if (check.tier === 'seek') {
+        resetAppliedPlaybackRate(adapter, baseRate);
         adapter.seekTo(check.seekTargetSec);
         setLocalPositionSec(check.seekTargetSec);
         triggerResyncFlash();
+      } else if (check.tier === 'rate') {
+        if (Math.abs(appliedPlaybackRateRef.current - check.playbackRate) > 0.0005) {
+          appliedPlaybackRateRef.current = check.playbackRate;
+          setEffectivePlaybackRate(check.playbackRate);
+          adapter.setPlaybackRate?.(check.playbackRate);
+        }
+      } else {
+        resetAppliedPlaybackRate(adapter, baseRate);
       }
     }, DRIFT_CHECK_INTERVAL_MS);
 
     return () => {
       window.clearInterval(timer);
     };
-  }, [triggerResyncFlash]);
+  }, [resetAppliedPlaybackRate, triggerResyncFlash]);
 
   // Smooth UI time display refresh (250ms)
   useEffect(() => {
@@ -447,6 +497,9 @@ export function useSyncedPlayback({
     adapter.setVolume(effectiveVolumeRef.current);
 
     if (pb.currentTrack.sourceType !== 'tab-stream') {
+      const baseRate =
+        Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
+      resetAppliedPlaybackRate(adapter, baseRate);
       adapter.seekTo(liveTargetSec);
       setLocalPositionSec(liveTargetSec);
     }
@@ -460,19 +513,25 @@ export function useSyncedPlayback({
         setAutoplayBlocked(true);
       }
     }
-  }, [triggerResyncFlash]);
+  }, [resetAppliedPlaybackRate, triggerResyncFlash]);
 
-  const seekToPosition = useCallback((positionSec: number) => {
-    const pb = playbackRef.current;
-    if (!pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
-      return;
-    }
-    const safeSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
-    lastUserSeekAtMsRef.current = Date.now();
-    setLocalPositionSec(safeSec);
-    adapterRef.current?.seekTo(safeSec);
-    socketRef.current?.emit('playback:seek', { positionSec: safeSec });
-  }, []);
+  const seekToPosition = useCallback(
+    (positionSec: number) => {
+      const pb = playbackRef.current;
+      if (!pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
+        return;
+      }
+      const safeSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
+      lastUserSeekAtMsRef.current = Date.now();
+      const baseRate =
+        Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
+      resetAppliedPlaybackRate(adapterRef.current, baseRate);
+      setLocalPositionSec(safeSec);
+      adapterRef.current?.seekTo(safeSec);
+      socketRef.current?.emit('playback:seek', { positionSec: safeSec });
+    },
+    [resetAppliedPlaybackRate]
+  );
 
   // Synchronize OS / Lock-Screen / AirPods / Media Keys via navigator.mediaSession
   useEffect(() => {
@@ -534,6 +593,7 @@ export function useSyncedPlayback({
     userVolume,
     isMuted,
     effectiveVolume,
+    effectivePlaybackRate,
     autoplayBlocked,
     resyncFlash,
     adapterError,

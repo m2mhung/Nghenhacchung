@@ -414,4 +414,99 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     expect(afterDisconnectJson.room.activeTabStreamerSocketId).toBeNull();
     expect(afterDisconnectJson.room.playback.currentTrack).toBeNull();
   });
+
+  it('enforces Host/DJ/Member roles, controlMode lock toggle, auto-host promotion on leave, POST /api/resolve-playlist, and library:sync', async () => {
+    // 1. POST /api/resolve-playlist resolves multi-line batch links via Express
+    const batchRes = await fetch(`${baseUrl}/api/resolve-playlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        input: '/demo-tracks/dem-mua-sai-gon.wav\n/demo-tracks/lofi-chieu-cuoi-tuan.wav',
+      }),
+    });
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as {
+      ok: boolean;
+      tracks: Array<{ title: string; url: string }>;
+    };
+    expect(batchJson.ok).toBe(true);
+    expect(batchJson.tracks).toHaveLength(2);
+
+    // 2. N=3 participants join: Minh ('host'), Lan ('member'), Hùng ('member')
+    const minh = await connectClient();
+    const lan = await connectClient();
+    const hung = await connectClient();
+    const roomId = 'phong-m5-phan-quyen';
+
+    const joinMinh = await new Promise<RoomJoinAck>((r) =>
+      minh.emit('room:join', { roomId, nickname: 'Minh' }, r)
+    );
+    const joinLan = await new Promise<RoomJoinAck>((r) =>
+      lan.emit('room:join', { roomId, nickname: 'Lan' }, r)
+    );
+    const joinHung = await new Promise<RoomJoinAck>((r) =>
+      hung.emit('room:join', { roomId, nickname: 'Hùng' }, r)
+    );
+
+    expect(joinMinh.room?.controlMode).toBe('open');
+    expect(joinHung.room?.participants.map((p) => ({ name: p.nickname, role: p.role }))).toEqual([
+      { name: 'Minh', role: 'host' },
+      { name: 'Lan', role: 'member' },
+      { name: 'Hùng', role: 'member' },
+    ]);
+
+    // Non-host cannot toggle room lock
+    const badLockAck = await new Promise<{ ok: boolean; error?: string }>((r) =>
+      hung.emit('room:set-control-mode', { controlMode: 'host-dj-only' }, r)
+    );
+    expect(badLockAck.ok).toBe(false);
+
+    // Host Minh locks room ('host-dj-only')
+    const modeSeenByHung = waitForEvent<{ controlMode: string }>(hung, 'room:control-mode');
+    const lockAck = await new Promise<{ ok: boolean; controlMode?: string }>((r) =>
+      minh.emit('room:set-control-mode', { controlMode: 'host-dj-only' }, r)
+    );
+    expect(lockAck.ok).toBe(true);
+    expect(lockAck.controlMode).toBe('host-dj-only');
+    expect((await modeSeenByHung).controlMode).toBe('host-dj-only');
+
+    // Member Hùng is blocked from adding songs or seeking while locked
+    const hungAddBlocked = await new Promise<{ ok: boolean; error?: string }>((r) =>
+      hung.emit('queue:add', { url: '/demo-tracks/dem-mua-sai-gon.wav' }, r)
+    );
+    expect(hungAddBlocked.ok).toBe(false);
+    expect(hungAddBlocked.error).toContain('Chỉ Chủ phòng & DJ');
+
+    // Host Minh promotes Lan to DJ
+    const promoteAck = await new Promise<{ ok: boolean; participants?: Participant[] }>((r) =>
+      minh.emit('room:set-role', { targetSocketId: lan.id, role: 'dj' }, r)
+    );
+    expect(promoteAck.ok).toBe(true);
+    expect(promoteAck.participants?.find((p) => p.nickname === 'Lan')?.role).toBe('dj');
+
+    // DJ Lan CAN add tracks and seek even when controlMode === 'host-dj-only'
+    const lanAddAck = await new Promise<{
+      ok: boolean;
+      track?: { addedBy: string };
+      playback?: PlaybackState;
+    }>((r) => lan.emit('queue:add', { url: '/demo-tracks/dem-mua-sai-gon.wav', playNow: true }, r));
+    expect(lanAddAck.ok).toBe(true);
+    expect(lanAddAck.track?.addedBy).toBe('Lan');
+    expect(lanAddAck.playback?.anchorPositionSec).toBe(0);
+    expect(typeof lanAddAck.playback?.anchorTimestampMs).toBe('number');
+
+    // library:sync relays peer playlist sync payloads across the room
+    const syncSeenByHung = waitForEvent<{ sender: string }>(hung, 'library:sync');
+    await new Promise<{ ok: boolean }>((r) =>
+      minh.emit('library:sync', { sender: 'Minh', playlists: [] }, r)
+    );
+    expect((await syncSeenByHung).sender).toBe('Minh');
+
+    // When Host Minh leaves, earliest DJ (Lan) auto-promotes to 'host'!
+    const participantsAfterMinhLeave = waitForEvent<Participant[]>(hung, 'room:participants');
+    minh.disconnect();
+    const updatedList = await participantsAfterMinhLeave;
+    expect(updatedList.find((p) => p.nickname === 'Lan')?.role).toBe('host');
+    expect(updatedList.find((p) => p.nickname === 'Hùng')?.role).toBe('member');
+  });
 });

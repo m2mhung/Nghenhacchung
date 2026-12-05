@@ -7,6 +7,7 @@ import type {
   ClientToServerEvents,
   DemoTrack,
   Participant,
+  ParticipantRole,
   PlaybackEndedAck,
   PlaybackEndedPayload,
   PlaybackSeekPayload,
@@ -17,8 +18,13 @@ import type {
   ReactionEvent,
   ResolvedTrack,
   ResolveLinkResponse,
+  RoomControlMode,
   RoomJoinAck,
   RoomJoinPayload,
+  RoomSetControlModeAck,
+  RoomSetControlModePayload,
+  RoomSetRoleAck,
+  RoomSetRolePayload,
   RoomSnapshot,
   ServerToClientEvents,
   SyncPingPayload,
@@ -420,10 +426,14 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
     roomId: snap.roomId,
     name: snap.name,
     createdAt: snap.createdAt,
+    controlMode: snap.controlMode ?? 'open',
+    hostSocketId: snap.hostSocketId ?? null,
     participants: snap.participants.map((p) => ({ ...p })),
     queue: snap.queue.map((t) => ({ ...t })),
     playback: {
       ...snap.playback,
+      anchorPositionSec: snap.playback.anchorPositionSec ?? snap.playback.positionSec,
+      anchorTimestampMs: snap.playback.anchorTimestampMs ?? snap.playback.updatedAtServerMs,
       currentTrack: snap.playback.currentTrack ? { ...snap.playback.currentTrack } : null,
     },
     messages: snap.messages.map((m) => ({ ...m })),
@@ -1826,10 +1836,13 @@ export function createLocalBroadcastDriver(): PeerTransportDriver {
 // P2P Room Coordinator State Machine (Runs inside Host Peer)
 // ============================================================================
 
+const P2P_LOCKED_ROOM_ERROR = 'Phòng đang bật chế độ Chỉ Chủ phòng & DJ điều khiển.';
+
 interface CoordinatorState {
   roomId: string;
   name: string;
   createdAt: number;
+  controlMode: RoomControlMode;
   participants: Map<string, Participant>;
   queue: RoomSnapshot['queue'];
   playback: PlaybackState;
@@ -1859,10 +1872,15 @@ class P2PRoomCoordinator {
         roomId: seedSnapshot.roomId,
         name: seedSnapshot.name,
         createdAt: seedSnapshot.createdAt,
+        controlMode: seedSnapshot.controlMode ?? 'open',
         participants: pMap,
         queue: seedSnapshot.queue.map((t) => ({ ...t })),
         playback: {
           ...seedSnapshot.playback,
+          anchorPositionSec:
+            seedSnapshot.playback.anchorPositionSec ?? seedSnapshot.playback.positionSec,
+          anchorTimestampMs:
+            seedSnapshot.playback.anchorTimestampMs ?? seedSnapshot.playback.updatedAtServerMs,
           currentTrack: seedSnapshot.playback.currentTrack
             ? { ...seedSnapshot.playback.currentTrack }
             : null,
@@ -1875,6 +1893,7 @@ class P2PRoomCoordinator {
         roomId,
         name: roomName?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
         createdAt: now,
+        controlMode: 'open',
         participants: new Map(),
         queue: [],
         playback: {
@@ -1883,6 +1902,8 @@ class P2PRoomCoordinator {
           positionSec: 0,
           updatedAtServerMs: now,
           playbackRate: 1,
+          anchorPositionSec: 0,
+          anchorTimestampMs: now,
         },
         messages: [],
         activeTabStreamerSocketId: null,
@@ -1891,11 +1912,15 @@ class P2PRoomCoordinator {
   }
 
   public getSnapshot(): RoomSnapshot {
+    const participants = this.getParticipantsList();
+    const hostSocketId = participants.find((p) => p.role === 'host')?.socketId ?? null;
     return {
       roomId: this.state.roomId,
       name: this.state.name,
       createdAt: this.state.createdAt,
-      participants: this.getParticipantsList(),
+      controlMode: this.state.controlMode,
+      hostSocketId,
+      participants,
       queue: this.state.queue.map((t) => ({ ...t })),
       playback: this.clonePlayback(),
       messages: this.state.messages.map((m) => ({ ...m })),
@@ -1911,8 +1936,28 @@ class P2PRoomCoordinator {
     return this.state.participants.get(socketId);
   }
 
+  public promoteSocketAsHost(hostSocketId: string): void {
+    for (const [sockId, p] of this.state.participants.entries()) {
+      if (sockId === hostSocketId) {
+        p.role = 'host';
+      } else if (p.role === 'host') {
+        p.role = 'member';
+      }
+    }
+  }
+
   public upsertRejoinedParticipant(participant: Participant): RoomSnapshot {
-    this.state.participants.set(participant.socketId, { ...participant });
+    const hasHostElsewhere = Array.from(this.state.participants.values()).some(
+      (p) => p.socketId !== participant.socketId && p.role === 'host'
+    );
+    const nextRole: ParticipantRole =
+      participant.role === 'host' && hasHostElsewhere
+        ? 'member'
+        : participant.role ?? (hasHostElsewhere ? 'member' : 'host');
+    this.state.participants.set(participant.socketId, {
+      ...participant,
+      role: nextRole,
+    });
     return this.getSnapshot();
   }
 
@@ -1934,11 +1979,22 @@ class P2PRoomCoordinator {
         : createUuid();
 
     const existing = this.state.participants.get(params.socketId);
+    const hasActiveHost = Array.from(this.state.participants.values()).some(
+      (p) => p.socketId !== params.socketId && p.role === 'host'
+    );
+    const assignedRole: ParticipantRole =
+      existing?.role && !(existing.role === 'host' && hasActiveHost)
+        ? existing.role
+        : hasActiveHost
+          ? 'member'
+          : 'host';
+
     const participant: Participant = {
       socketId: params.socketId,
       userId,
       nickname,
       joinedAt: existing?.joinedAt ?? now,
+      role: assignedRole,
       inVoice: existing?.inVoice ?? false,
       isMuted: existing?.isMuted ?? false,
       isDeafened: existing?.isDeafened ?? false,
@@ -1963,6 +2019,7 @@ class P2PRoomCoordinator {
 
   public removeParticipant(socketId: string): {
     participant: Participant;
+    promotedHost: Participant | null;
     wasInVoice: boolean;
     wasTabStreamer: boolean;
     systemMessage: ChatMessage;
@@ -1975,6 +2032,20 @@ class P2PRoomCoordinator {
     if (!participant) return null;
 
     this.state.participants.delete(socketId);
+
+    let promotedHost: Participant | null = null;
+    const remaining = Array.from(this.state.participants.values());
+    if (remaining.length > 0 && !remaining.some((p) => p.role === 'host')) {
+      remaining.sort((a, b) => {
+        const rankA = a.role === 'dj' ? 0 : 1;
+        const rankB = b.role === 'dj' ? 0 : 1;
+        if (rankA !== rankB) return rankA - rankB;
+        return a.joinedAt - b.joinedAt;
+      });
+      remaining[0].role = 'host';
+      promotedHost = { ...remaining[0] };
+    }
+
     const wasInVoice = participant.inVoice;
     const wasTabStreamer =
       this.state.activeTabStreamerSocketId === socketId || participant.isSharingTabAudio;
@@ -1988,15 +2059,20 @@ class P2PRoomCoordinator {
       }
     }
 
+    const leaveNote = promotedHost
+      ? `${participant.nickname} đã rời phòng. ${promotedHost.nickname} hiện là Chủ phòng.`
+      : `${participant.nickname} đã rời phòng.`;
+
     const systemMessage = this.appendMessage({
       senderId: 'system',
       senderName: 'Hệ thống',
-      text: `${participant.nickname} đã rời phòng.`,
+      text: leaveNote,
       kind: 'system',
     });
 
     return {
       participant,
+      promotedHost,
       wasInVoice,
       wasTabStreamer,
       systemMessage,
@@ -2014,6 +2090,86 @@ class P2PRoomCoordinator {
     return {
       nickname: p.nickname,
       participants: this.getParticipantsList(),
+    };
+  }
+
+  public canControlPlayback(
+    socketId: string
+  ): { ok: true } | { ok: false; error: string } {
+    const p = this.state.participants.get(socketId);
+    if (!p) {
+      return { ok: false, error: 'Bạn chưa tham gia phòng.' };
+    }
+    if (this.state.controlMode === 'open') {
+      return { ok: true };
+    }
+    if (p.role === 'host' || p.role === 'dj') {
+      return { ok: true };
+    }
+    return { ok: false, error: P2P_LOCKED_ROOM_ERROR };
+  }
+
+  public setControlMode(
+    socketId: string,
+    nextMode: RoomControlMode
+  ):
+    | { ok: true; controlMode: RoomControlMode; updatedBy: string; room: RoomSnapshot }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller || caller.role !== 'host') {
+      return {
+        ok: false,
+        error: 'Chỉ Chủ phòng mới có quyền thay đổi chế độ điều khiển phòng.',
+      };
+    }
+    if (nextMode !== 'open' && nextMode !== 'host-dj-only') {
+      return { ok: false, error: 'Chế độ phân quyền không hợp lệ.' };
+    }
+    this.state.controlMode = nextMode;
+    return {
+      ok: true,
+      controlMode: this.state.controlMode,
+      updatedBy: caller.nickname,
+      room: this.getSnapshot(),
+    };
+  }
+
+  public setParticipantRole(
+    socketId: string,
+    target: { targetSocketId?: string; targetUserId?: string },
+    nextRole: 'dj' | 'member'
+  ): { ok: true; participants: Participant[]; room: RoomSnapshot } | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller || caller.role !== 'host') {
+      return { ok: false, error: 'Chỉ Chủ phòng mới có quyền phân quyền DJ.' };
+    }
+    if (nextRole !== 'dj' && nextRole !== 'member') {
+      return { ok: false, error: 'Vai trò không hợp lệ.' };
+    }
+
+    let found: Participant | undefined;
+    if (target.targetSocketId) {
+      found = this.state.participants.get(target.targetSocketId);
+    }
+    if (!found && target.targetUserId) {
+      for (const p of this.state.participants.values()) {
+        if (p.userId === target.targetUserId) {
+          found = p;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      return { ok: false, error: 'Không tìm thấy thành viên trong phòng.' };
+    }
+    if (found.socketId === socketId || found.role === 'host') {
+      return { ok: false, error: 'Không thể thay đổi vai trò của Chủ phòng.' };
+    }
+    found.role = nextRole;
+    return {
+      ok: true,
+      participants: this.getParticipantsList(),
+      room: this.getSnapshot(),
     };
   }
 
@@ -2434,6 +2590,8 @@ class P2PRoomCoordinator {
   private clonePlayback(): PlaybackState {
     return {
       ...this.state.playback,
+      anchorPositionSec: this.state.playback.positionSec,
+      anchorTimestampMs: this.state.playback.updatedAtServerMs,
       currentTrack: this.state.playback.currentTrack
         ? { ...this.state.playback.currentTrack }
         : null,
@@ -2758,6 +2916,37 @@ export function createP2PSocketAdapter(
         return { ok: true, nickname: updated.nickname };
       }
 
+      case 'room:set-control-mode': {
+        const payload = (args[0] ?? {}) as RoomSetControlModePayload;
+        const res = hostCoordinator.setControlMode(senderSocketId, payload.controlMode);
+        if (!res.ok) {
+          return { ok: false, error: res.error } satisfies RoomSetControlModeAck;
+        }
+        broadcastFromHost('room:control-mode', {
+          controlMode: res.controlMode,
+          updatedBy: res.updatedBy,
+        });
+        broadcastFromHost('room:state', res.room);
+        return { ok: true, controlMode: res.controlMode } satisfies RoomSetControlModeAck;
+      }
+
+      case 'room:set-role': {
+        const payload = (args[0] ?? {}) as RoomSetRolePayload;
+        const res = hostCoordinator.setParticipantRole(
+          senderSocketId,
+          {
+            targetSocketId: payload.targetSocketId,
+            targetUserId: payload.targetUserId,
+          },
+          payload.role
+        );
+        if (!res.ok) {
+          return { ok: false, error: res.error } satisfies RoomSetRoleAck;
+        }
+        broadcastFromHost('room:participants', res.participants);
+        return { ok: true, participants: res.participants } satisfies RoomSetRoleAck;
+      }
+
       case 'sync:ping': {
         const payload = (args[0] ?? {}) as SyncPingPayload;
         const clientSendMs =
@@ -2775,6 +2964,10 @@ export function createP2PSocketAdapter(
       case 'queue:add': {
         if (!hostCoordinator.hasParticipant(senderSocketId)) {
           return { ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' } satisfies QueueAddAck;
+        }
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error } satisfies QueueAddAck;
         }
         const payload = (args[0] ?? {}) as QueueAddPayload;
         try {
@@ -2833,6 +3026,10 @@ export function createP2PSocketAdapter(
       }
 
       case 'queue:remove': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
         const payload = (args[0] ?? {}) as QueueTrackActionPayload;
         const res = hostCoordinator.removeTrack(payload.trackId ?? '');
         broadcastFromHost('queue:updated', res.queue);
@@ -2840,6 +3037,10 @@ export function createP2PSocketAdapter(
       }
 
       case 'queue:play-track': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
         const payload = (args[0] ?? {}) as QueueTrackActionPayload;
         const res = hostCoordinator.playTrackFromQueue(senderSocketId, payload.trackId ?? '');
         if (!res) {
@@ -2851,6 +3052,10 @@ export function createP2PSocketAdapter(
       }
 
       case 'playback:play': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
         const arg0 = args[0];
         const pos =
           arg0 && typeof arg0 === 'object' && 'positionSec' in arg0
@@ -2865,6 +3070,10 @@ export function createP2PSocketAdapter(
       }
 
       case 'playback:pause': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
         const arg0 = args[0];
         const pos =
           arg0 && typeof arg0 === 'object' && 'positionSec' in arg0
@@ -2876,6 +3085,10 @@ export function createP2PSocketAdapter(
       }
 
       case 'playback:seek': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
         const payload = (args[0] ?? {}) as PlaybackSeekPayload;
         const res = hostCoordinator.seek(senderSocketId, Number(payload.positionSec ?? 0));
         broadcastFromHost('playback:updated', res.playback);
@@ -2883,6 +3096,10 @@ export function createP2PSocketAdapter(
       }
 
       case 'playback:next': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
         const res = hostCoordinator.skipNext(senderSocketId);
         broadcastFromHost('queue:updated', res.queue);
         broadcastFromHost('playback:updated', res.playback);
@@ -2901,6 +3118,14 @@ export function createP2PSocketAdapter(
           advanced: res.advanced,
           playback: res.playback,
         } satisfies PlaybackEndedAck;
+      }
+
+      case 'library:sync': {
+        const payload = args[0];
+        broadcastFromHost('library:sync', payload, {
+          excludeSocketId: senderSocketId,
+        });
+        return { ok: true };
       }
 
       case 'chat:send': {
@@ -3020,6 +3245,14 @@ export function createP2PSocketAdapter(
       }
 
       case 'tab-audio:start': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return {
+            ok: false,
+            peerSocketIds: [],
+            error: perm.error,
+          } satisfies TabAudioStartAck;
+        }
         const arg0 = args[0];
         const title =
           arg0 && typeof arg0 === 'object' && 'title' in arg0
@@ -3222,6 +3455,7 @@ export function createP2PSocketAdapter(
         userId: activeUserId || createUuid(),
         nickname: activeNickname,
         joinedAt: nowFn(),
+        role: 'host',
         inVoice: false,
         isMuted: false,
         isDeafened: false,
@@ -3247,6 +3481,8 @@ export function createP2PSocketAdapter(
         deliverServerEventLocally('chat:message', removed.systemMessage);
       }
     }
+
+    hostCoordinator.promoteSocketAsHost(socketId);
 
     const freshSnap = hostCoordinator.getSnapshot();
     lastKnownSnapshot = cloneRoomSnapshot(freshSnap);
@@ -3464,9 +3700,14 @@ export function createP2PSocketAdapter(
       snapshotAtDisconnect.participants.find((p) => p.socketId !== socketId)?.socketId ??
       null;
 
-    const remainingCandidates = snapshotAtDisconnect.participants.filter(
-      (p) => p.socketId !== departedHostId
-    );
+    const remainingCandidates = snapshotAtDisconnect.participants
+      .filter((p) => p.socketId !== departedHostId)
+      .sort((a, b) => {
+        const rankOf = (r?: ParticipantRole) => (r === 'host' ? 0 : r === 'dj' ? 1 : 2);
+        const diff = rankOf(a.role) - rankOf(b.role);
+        if (diff !== 0) return diff;
+        return a.joinedAt - b.joinedAt;
+      });
 
     const myRank = Math.max(
       0,

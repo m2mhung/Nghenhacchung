@@ -20,6 +20,7 @@ interface AudioElementSnapshot {
   paused: boolean;
   currentTime: number;
   duration: number;
+  playbackRate: number;
   readyState: number;
   src: string;
   playsInline: boolean;
@@ -107,9 +108,41 @@ export interface Scenario2Metrics {
   };
 }
 
+export interface Scenario3Metrics {
+  roomId: string;
+  threeUserSync: {
+    minhTimeSec: number;
+    lanTimeSec: number;
+    hungTimeSec: number;
+    maxPairwiseDriftSec: number;
+    smoothTier2RateObserved: number;
+  };
+  rolesAndPermissions: {
+    minhRole: string;
+    lanPromotedRole: string;
+    hungRole: string;
+    lockedModeLabel: string;
+    hungBlockedWhenLocked: boolean;
+    lanAllowedAsDj: boolean;
+  };
+  chosenByVerified: {
+    nowPlaying: string;
+    queueItem: string;
+    historyItem: string;
+  };
+  libraryAndPwa: {
+    batchAddedCount: number;
+    playCountBeforeReload: string;
+    playCountAfterReload: string;
+    manifestStandalone: boolean;
+    iosInstallGuideOpened: boolean;
+  };
+}
+
 export interface VerifyUiMetrics {
   scenario1?: Scenario1Metrics;
   scenario2?: Scenario2Metrics;
+  scenario3?: Scenario3Metrics;
   consoleErrors: string[];
   pageErrors: string[];
   screenshots: Array<{ name: string; path: string; bytes: number }>;
@@ -131,6 +164,7 @@ async function readMusicAudioState(page: Page): Promise<AudioElementSnapshot> {
         paused: true,
         currentTime: 0,
         duration: 0,
+        playbackRate: 1,
         readyState: 0,
         src: '',
         playsInline: false,
@@ -143,6 +177,7 @@ async function readMusicAudioState(page: Page): Promise<AudioElementSnapshot> {
       paused: el.paused,
       currentTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
       duration: Number.isFinite(el.duration) ? el.duration : 0,
+      playbackRate: Number.isFinite(el.playbackRate) ? el.playbackRate : 1,
       readyState: el.readyState,
       src: el.currentSrc || el.src || '',
       playsInline: Boolean((el as HTMLAudioElement & { playsInline?: boolean }).playsInline),
@@ -185,6 +220,7 @@ function mergeMetricsToFile(partial: Partial<VerifyUiMetrics>): void {
   const next: VerifyUiMetrics = {
     scenario1: partial.scenario1 ?? existing.scenario1,
     scenario2: partial.scenario2 ?? existing.scenario2,
+    scenario3: partial.scenario3 ?? existing.scenario3,
     consoleErrors: [...(existing.consoleErrors ?? []), ...(partial.consoleErrors ?? [])],
     pageErrors: [...(existing.pageErrors ?? []), ...(partial.pageErrors ?? [])],
     screenshots: [...(existing.screenshots ?? []), ...(partial.screenshots ?? [])],
@@ -551,7 +587,10 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
     await expect(mobilePage.getByTestId('floating-reaction').first()).toContainText('❤️');
     await expect(hostPage.getByTestId('floating-reaction').first()).toContainText('❤️');
 
-    await mobilePage.evaluate(() => window.scrollTo(0, 0));
+    await Promise.all([
+      hostPage.evaluate(() => window.scrollTo(0, 0)),
+      mobilePage.evaluate(() => window.scrollTo(0, 0)),
+    ]);
     await mobilePage.waitForTimeout(220);
 
     const desktopHostPng = path.join(screenshotDir, '01-desktop-host-room.png');
@@ -943,6 +982,7 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
       expect(standaloneServerless.socketIoRequestsCount()).toBe(0);
     }
 
+    await p2pGuestPage.evaluate(() => window.scrollTo(0, 0));
     await p2pGuestPage.waitForTimeout(750);
     const p2pPngPath = path.join(screenshotDir, '05-p2p-serverless-file-share.png');
     await p2pGuestPage.screenshot({ path: p2pPngPath, fullPage: true });
@@ -1005,5 +1045,333 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
   } finally {
     await Promise.allSettled([p2pHostContext.close(), p2pGuestContext.close()]);
     fs.rmSync(uploadTempDir, { recursive: true, force: true });
+  }
+});
+
+test('Scenario 3 — Full M5 N-User (Host Minh, DJ Lan, Mobile Member Hùng): 3-Tier Smooth NTP Sync (<600ms & 0.97x-1.03x), Room Roles/Lock Toggle, Chọn bởi History, Playlist Batch Add, Persistent Library Reload & PWA Install', async ({
+  browser,
+}) => {
+  const screenshotDir =
+    process.env.VERIFY_UI_OUTPUT_DIR ?? path.resolve(process.cwd(), 'test-results', 'verify-ui');
+  fs.mkdirSync(screenshotDir, { recursive: true });
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+
+  const attachErrorWatchers = (page: Page, label: string) => {
+    page.on('pageerror', (err) => {
+      pageErrors.push(`[${label} pageerror] ${err.stack ?? err.message ?? String(err)}`);
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(`[${label} console.error] ${msg.text()}`);
+      }
+    });
+  };
+
+  const assertZeroBrowserErrors = () => {
+    expect(pageErrors, `Unexpected pageerror(s):\n${pageErrors.join('\n')}`).toEqual([]);
+    expect(consoleErrors, `Unexpected console.error(s):\n${consoleErrors.join('\n')}`).toEqual([]);
+  };
+
+  // 1. Verify PWA manifest.webmanifest & icons served cleanly by production app
+  const manifestRes = await fetch(`${resolvedBaseUrl}/manifest.webmanifest`);
+  expect(manifestRes.status).toBe(200);
+  const manifestJson = (await manifestRes.json()) as {
+    short_name?: string;
+    display?: string;
+    icons?: Array<{ src: string; sizes: string }>;
+  };
+  expect(manifestJson.short_name).toBe('NgheNhacChung');
+  expect(manifestJson.display).toBe('standalone');
+  expect((manifestJson.icons ?? []).length).toBeGreaterThanOrEqual(3);
+
+  const appleIconRes = await fetch(`${resolvedBaseUrl}/icons/apple-touch-icon.png`);
+  expect(appleIconRes.status).toBe(200);
+
+  // 2. Boot 3 simultaneous isolated browser contexts: Host Minh, DJ/Member Lan, Mobile Member Hùng
+  const minhContext = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    userAgent: UA_DESKTOP_WINDOWS,
+    permissions: ['microphone', 'clipboard-read', 'clipboard-write'],
+  });
+  const lanContext = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    userAgent: UA_DESKTOP_WINDOWS,
+    permissions: ['microphone'],
+  });
+  const hungMobileContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 3,
+    userAgent: UA_IPHONE_14_SAFARI,
+    permissions: ['microphone'],
+  });
+
+  const minhPage = await minhContext.newPage();
+  const lanPage = await lanContext.newPage();
+  const hungPage = await hungMobileContext.newPage();
+
+  attachErrorWatchers(minhPage, 'M5Host:Minh');
+  attachErrorWatchers(lanPage, 'M5DJ:Lan');
+  attachErrorWatchers(hungPage, 'M5MobileMember:Hung');
+
+  try {
+    // Host Minh creates room
+    await minhPage.goto(`${resolvedBaseUrl}/`, { waitUntil: 'domcontentloaded' });
+    const hasManifestLink = await minhPage.evaluate(() =>
+      Boolean(document.querySelector('link[rel="manifest"][href="/manifest.webmanifest"]'))
+    );
+    expect(hasManifestLink).toBe(true);
+
+    await minhPage.getByTestId('nickname-input').fill('Minh');
+    await minhPage.getByTestId('create-room-btn').click();
+    await expect(minhPage.getByTestId('active-room-id')).toBeVisible();
+    const roomId = (await minhPage.getByTestId('active-room-id').innerText()).trim();
+    const inviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
+
+    await expect(minhPage.getByTestId('my-role-badge')).toHaveText('Chủ phòng');
+    await expect(minhPage.getByTestId('toggle-room-lock-btn')).toContainText(
+      'Mọi thành viên được chọn bài'
+    );
+
+    // Lan joins room
+    await lanPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    await lanPage.getByTestId('nickname-input').fill('Lan');
+    await lanPage.getByTestId('join-room-submit').click();
+    await expect(lanPage.getByTestId('active-room-id')).toHaveText(roomId);
+    await expect(lanPage.getByTestId('my-role-badge')).toHaveText('Thành viên');
+
+    // Mobile Member Hùng verifies PWA Install control on iOS Safari UA, then joins room
+    await hungPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    await expect(hungPage.getByTestId('pwa-install-btn')).toBeVisible();
+    await hungPage.getByTestId('pwa-install-btn').tap();
+    await expect(hungPage.getByTestId('ios-install-guide')).toBeVisible();
+    await hungPage.getByTestId('ios-install-guide-close').tap();
+    await expect(hungPage.getByTestId('ios-install-guide')).toHaveCount(0);
+
+    await hungPage.getByTestId('nickname-input').fill('Hùng');
+    await hungPage.getByTestId('join-room-submit').tap();
+    await expect(hungPage.getByTestId('active-room-id')).toHaveText(roomId);
+    await expect(hungPage.getByTestId('my-role-badge')).toHaveText('Thành viên');
+
+    await expect(minhPage.getByTestId('online-count')).toHaveText('3');
+    await expect(lanPage.getByTestId('online-count')).toHaveText('3');
+    await expect(hungPage.getByTestId('online-count')).toHaveText('3');
+
+    // 3. Host Minh toggles room lock -> 'Chỉ Chủ phòng & DJ điều khiển' & promotes Lan to DJ
+    await minhPage.getByTestId('toggle-room-lock-btn').click();
+    await expect(minhPage.getByTestId('toggle-room-lock-btn')).toContainText(
+      'Chỉ Chủ phòng & DJ điều khiển'
+    );
+    await expect(hungPage.getByTestId('room-control-mode-badge')).toContainText(
+      'Chỉ Chủ phòng & DJ điều khiển'
+    );
+    await expect(hungPage.getByTestId('locked-room-notice')).toBeVisible();
+    await expect(hungPage.getByTestId('play-now-btn')).toBeDisabled();
+
+    // Promote Lan to DJ -> Lan gets 'DJ' badge and full playback/queue control while Hùng remains locked
+    const promoteLanBtn = minhPage
+      .getByTestId('participants-list')
+      .locator('[data-target-nickname="Lan"]');
+    await expect(promoteLanBtn).toBeVisible();
+    await promoteLanBtn.click();
+
+    await expect(lanPage.getByTestId('my-role-badge')).toHaveText('DJ');
+    await expect(lanPage.getByTestId('play-now-btn')).toBeEnabled();
+    await expect(hungPage.getByTestId('play-now-btn')).toBeDisabled();
+
+    // 4. N-User (3 browsers) simultaneous synced playback (< 600ms lock) & 3-tier smooth playbackRate
+    await minhPage.getByTestId('demo-track-chip-0').click();
+
+    await expect(minhPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');
+    await expect(lanPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');
+    await expect(hungPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');
+
+    // Verify "Chọn bởi: Minh" on Now Playing across all 3 browsers
+    await expect(minhPage.getByTestId('now-playing-added-by')).toHaveText('Chọn bởi: Minh');
+    await expect(lanPage.getByTestId('now-playing-added-by')).toHaveText('Chọn bởi: Minh');
+    await expect(hungPage.getByTestId('now-playing-added-by')).toHaveText('Chọn bởi: Minh');
+
+    let minhAudio = await readMusicAudioState(minhPage);
+    let lanAudio = await readMusicAudioState(lanPage);
+    let hungAudio = await readMusicAudioState(hungPage);
+    let maxPairwiseDriftSec = 999;
+
+    await expect
+      .poll(
+        async () => {
+          [minhAudio, lanAudio, hungAudio] = await Promise.all([
+            readMusicAudioState(minhPage),
+            readMusicAudioState(lanPage),
+            readMusicAudioState(hungPage),
+          ]);
+          const dML = Math.abs(minhAudio.currentTime - lanAudio.currentTime);
+          const dMH = Math.abs(minhAudio.currentTime - hungAudio.currentTime);
+          const dLH = Math.abs(lanAudio.currentTime - hungAudio.currentTime);
+          maxPairwiseDriftSec = Math.max(dML, dMH, dLH);
+          return (
+            !minhAudio.paused &&
+            !lanAudio.paused &&
+            !hungAudio.paused &&
+            minhAudio.currentTime > 0.4 &&
+            lanAudio.currentTime > 0.4 &&
+            hungAudio.currentTime > 0.4 &&
+            maxPairwiseDriftSec < 0.6
+          );
+        },
+        {
+          timeout: 3500,
+          intervals: [100, 150, 200],
+          message: 'All 3 listeners (Minh, Lan, Hùng) should lock playback within < 600ms',
+        }
+      )
+      .toBe(true);
+
+    // Perturb Lan's <audio> behind by ~320ms (inside Tier 2: 80ms..600ms) -> verify smooth playbackRate (1.01x..1.03x)
+    await lanPage.evaluate(() => {
+      const el = document.querySelector<HTMLAudioElement>(
+        'audio[data-testid="html5-audio-element"]'
+      );
+      if (el && el.currentTime > 0.4) {
+        el.currentTime = Math.max(0, el.currentTime - 0.32);
+      }
+    });
+
+    let observedTier2Rate = 1;
+    await expect
+      .poll(
+        async () => {
+          const state = await readMusicAudioState(lanPage);
+          observedTier2Rate = state.playbackRate;
+          return observedTier2Rate > 1.005 && observedTier2Rate <= 1.03;
+        },
+        {
+          timeout: 2200,
+          intervals: [100, 150, 200],
+          message: 'Tier-2 smooth NTP controller should adjust playbackRate into (1.0, 1.03]',
+        }
+      )
+      .toBe(true);
+
+    // 5. DJ Lan adds a song to Up Next queue -> "Chọn bởi: Lan" badge on all 3 browsers!
+    await lanPage
+      .getByTestId('music-url-input')
+      .fill(`${resolvedBaseUrl}/demo-tracks/lofi-chieu-cuoi-tuan.wav`);
+    await lanPage.getByTestId('add-queue-btn').click();
+
+    await expect(minhPage.getByTestId('track-queue-list')).toContainText('Lofi Chiều Cuối Tuần');
+    await expect(minhPage.getByTestId('track-queue-list')).toContainText('Chọn bởi: Lan');
+    await expect(hungPage.getByTestId('track-queue-list')).toContainText('Chọn bởi: Lan');
+
+    // 6. Playlist / Multi-line batch add via main URL bar on Host Minh
+    await minhPage
+      .getByTestId('music-url-input')
+      .fill(
+        `${resolvedBaseUrl}/demo-tracks/song-bien-hoang-hon.wav\nhttps://youtu.be/jfKfPfyJRdk`
+      );
+    await minhPage.getByTestId('add-queue-btn').click();
+
+    await expect(
+      minhPage.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]')
+    ).toHaveCount(3, { timeout: 5000 });
+
+    // 7. Verify Persistent Library "Đã nghe 1 lần" + "Chọn bởi: Minh" in Saved & History tabs
+    const libPanel = minhPage.getByTestId('library-panel');
+    await expect(libPanel).toBeVisible();
+    const demMuaRow = libPanel
+      .getByTestId('saved-track-row')
+      .filter({ hasText: 'Đêm Mưa Sài Gòn' });
+    await expect(demMuaRow).toBeVisible();
+    await expect(demMuaRow.getByTestId('play-count-badge')).toHaveText('Đã nghe 1 lần');
+    await expect(demMuaRow).toContainText('Chọn bởi: Minh');
+
+    await minhPage.getByTestId('lib-tab-stats').click();
+    await expect(
+      minhPage.getByTestId('top-track-item').first().getByTestId('play-count-badge')
+    ).toHaveText('Đã nghe 1 lần');
+    const firstHistoryText = await minhPage
+      .getByTestId('history-track-item')
+      .first()
+      .innerText();
+    expect(firstHistoryText).toContain('Chọn bởi: Minh');
+
+    await minhPage.getByTestId('lib-tab-saved').click();
+
+    // Simulate Chromium beforeinstallprompt on Desktop Host Minh so InstallAppControl button is visible in screenshot
+    await minhPage.evaluate(() => {
+      const ev = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: () => Promise.resolve(),
+        userChoice: Promise.resolve({ outcome: 'dismissed', platform: 'web' }),
+      });
+      window.dispatchEvent(ev);
+    });
+    await expect(minhPage.getByTestId('pwa-install-btn')).toBeVisible();
+    await minhPage.evaluate(() => window.scrollTo(0, 0));
+
+    const m5ShotPath = path.join(screenshotDir, '06-m5-roles-library-pwa.png');
+    await minhPage.screenshot({ path: m5ShotPath, fullPage: true });
+    const m5ShotBytes = fs.statSync(m5ShotPath).size;
+    expect(m5ShotBytes).toBeGreaterThan(2048);
+
+    // 8. Pause & reload Minh's browser -> verify exact "Đã nghe 1 lần" persists in IndexedDB/localStorage across page reload!
+    await minhPage.getByTestId('play-pause-btn').click();
+    await minhPage.reload({ waitUntil: 'domcontentloaded' });
+    await expect(minhPage.getByTestId('invited-room-code')).toContainText(`#${roomId}`);
+    await minhPage.getByTestId('join-room-submit').click();
+    await expect(minhPage.getByTestId('active-room-id')).toHaveText(roomId);
+
+    const reloadedLibPanel = minhPage.getByTestId('library-panel');
+    const reloadedDemMuaRow = reloadedLibPanel
+      .getByTestId('saved-track-row')
+      .filter({ hasText: 'Đêm Mưa Sài Gòn' });
+    await expect(reloadedDemMuaRow).toBeVisible();
+    await expect(reloadedDemMuaRow.getByTestId('play-count-badge')).toHaveText('Đã nghe 1 lần');
+    const playCountAfterReload = 'Đã nghe 1 lần';
+
+    assertZeroBrowserErrors();
+
+    mergeMetricsToFile({
+      scenario3: {
+        roomId,
+        threeUserSync: {
+          minhTimeSec: Number(minhAudio.currentTime.toFixed(3)),
+          lanTimeSec: Number(lanAudio.currentTime.toFixed(3)),
+          hungTimeSec: Number(hungAudio.currentTime.toFixed(3)),
+          maxPairwiseDriftSec: Number(maxPairwiseDriftSec.toFixed(3)),
+          smoothTier2RateObserved: Number(observedTier2Rate.toFixed(4)),
+        },
+        rolesAndPermissions: {
+          minhRole: 'Chủ phòng',
+          lanPromotedRole: 'DJ',
+          hungRole: 'Thành viên',
+          lockedModeLabel: 'Chỉ Chủ phòng & DJ điều khiển',
+          hungBlockedWhenLocked: true,
+          lanAllowedAsDj: true,
+        },
+        chosenByVerified: {
+          nowPlaying: 'Chọn bởi: Minh',
+          queueItem: 'Chọn bởi: Lan',
+          historyItem: 'Chọn bởi: Minh',
+        },
+        libraryAndPwa: {
+          batchAddedCount: 2,
+          playCountBeforeReload: 'Đã nghe 1 lần',
+          playCountAfterReload,
+          manifestStandalone: manifestJson.display === 'standalone',
+          iosInstallGuideOpened: true,
+        },
+      },
+      consoleErrors,
+      pageErrors,
+      screenshots: [{ name: '06-m5-roles-library-pwa.png', path: m5ShotPath, bytes: m5ShotBytes }],
+    });
+  } finally {
+    await Promise.allSettled([
+      minhContext.close(),
+      lanContext.close(),
+      hungMobileContext.close(),
+    ]);
   }
 });

@@ -371,4 +371,58 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
       expect(commsPane.firstElementChild).toBe(commsRootBefore);
     });
   });
+
+  describe('M5 PWA Wiring & Room Role Badges', () => {
+    it('wires manifest & apple-touch-icon in index.html, renders InstallAppControl on beforeinstallprompt, and displays role badges + DJ toggle', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+      expect(indexHtml).toContain('href="/manifest.webmanifest"');
+      expect(indexHtml).toContain('href="/icons/apple-touch-icon.png"');
+      expect(indexHtml).toContain('name="apple-mobile-web-app-capable"');
+
+      const sampleRoom = createSampleRoom('phong-pwa-role');
+      sampleRoom.participants[0].role = 'host';
+      sampleRoom.participants[1].role = 'member';
+
+      const setParticipantRole = vi.fn().mockResolvedValue({ ok: true });
+      const ctx = buildContextValue({
+        roomId: sampleRoom.roomId,
+        room: sampleRoom,
+        userId: 'u-minh',
+        nickname: 'Minh',
+        setParticipantRole,
+      });
+
+      render(
+        <RoomContext.Provider value={ctx}>
+          <App />
+        </RoomContext.Provider>
+      );
+
+      // Host sees own role badge "Chủ phòng" and can promote Lan to DJ in CommsPanel
+      expect(screen.getByTestId('my-role-badge')).toHaveTextContent('Chủ phòng');
+      expect(screen.getByTestId('participant-role-sock-host-1')).toHaveTextContent('Chủ phòng');
+      expect(screen.getByTestId('participant-role-sock-guest-2')).toHaveTextContent('Thành viên');
+
+      const promoteBtn = screen.getByTestId('toggle-dj-btn-sock-guest-2');
+      expect(promoteBtn).toHaveTextContent('+ DJ');
+      fireEvent.click(promoteBtn);
+      expect(setParticipantRole).toHaveBeenCalledWith('sock-guest-2', 'dj');
+
+      // Simulate Chromium beforeinstallprompt -> pwa-install-btn appears in room header
+      const promptSpy = vi.fn().mockResolvedValue(undefined);
+      const bipEvent = Object.assign(
+        new Event('beforeinstallprompt', { cancelable: true }),
+        {
+          prompt: promptSpy,
+          userChoice: Promise.resolve({ outcome: 'accepted' as const, platform: 'web' }),
+        }
+      );
+      await waitFor(() => {
+        window.dispatchEvent(bipEvent);
+        expect(screen.getByTestId('pwa-install-btn')).toHaveTextContent('Cài App');
+      });
+    });
+  });
 });

@@ -19,6 +19,7 @@ interface ControllableMockAdapter extends PlayerAdapter {
   currentTime: number;
   duration: number;
   lastVolume: number;
+  lastPlaybackRate: number;
   blockAutoplay: boolean;
   callbacks: PlayerAdapterCallbacks;
   loadSpy: Mock<(track: TrackItem, startSec?: number) => Promise<void>>;
@@ -26,6 +27,7 @@ interface ControllableMockAdapter extends PlayerAdapter {
   pauseSpy: Mock<() => void>;
   seekSpy: Mock<(sec: number) => void>;
   setVolumeSpy: Mock<(vol: number) => void>;
+  setPlaybackRateSpy: Mock<(rate: number) => void>;
 }
 
 function createMockAdapter(
@@ -38,6 +40,7 @@ function createMockAdapter(
     currentTime: 0,
     duration: 180,
     lastVolume: 0.85,
+    lastPlaybackRate: 1,
     blockAutoplay: initialBlockAutoplay,
     callbacks,
     loadSpy: vi.fn(async (track: TrackItem, startSec = 0) => {
@@ -55,6 +58,9 @@ function createMockAdapter(
     }),
     setVolumeSpy: vi.fn((vol: number) => {
       adapter.lastVolume = vol;
+    }),
+    setPlaybackRateSpy: vi.fn((rate: number) => {
+      adapter.lastPlaybackRate = rate;
     }),
     load(track, startSec) {
       return adapter.loadSpy(track, startSec);
@@ -76,6 +82,12 @@ function createMockAdapter(
     },
     setVolume(vol) {
       adapter.setVolumeSpy(vol);
+    },
+    setPlaybackRate(rate) {
+      adapter.setPlaybackRateSpy(rate);
+    },
+    getPlaybackRate() {
+      return adapter.lastPlaybackRate;
     },
     destroy: vi.fn(),
   };
@@ -400,18 +412,20 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     expect(createdAdapter!.setVolumeSpy).toHaveBeenLastCalledWith(0.24);
     expect(screen.getByTestId('ducking-active-badge')).toBeInTheDocument();
 
-    // Advance 1000ms -> server target is 21.0s. Set local adapter to 20.6s (0.40s drift < 0.65s) -> NO seek!
+    // Advance 1000ms -> server target is 21.0s. Set local adapter to 20.6s (0.40s behind, Tier 2: 80ms..600ms) -> NO seek, smooth playbackRate 1.03x!
     await act(async () => {
       createdAdapter!.currentTime = 20.6;
       vi.advanceTimersByTime(1000);
     });
     expect(createdAdapter!.seekSpy).not.toHaveBeenCalled();
+    expect(createdAdapter!.setPlaybackRateSpy).toHaveBeenLastCalledWith(1.03);
 
-    // Advance another 1000ms -> server target is 22.0s. Set local adapter to 20.8s (1.20s drift > 0.65s) -> MUST seek to 22.0s!
+    // Advance another 1000ms -> server target is 22.0s. Set local adapter to 20.8s (1.20s drift > 0.60s, Tier 3) -> resets rate to 1.0x and MUST seek to 22.0s!
     await act(async () => {
       createdAdapter!.currentTime = 20.8;
       vi.advanceTimersByTime(1000);
     });
+    expect(createdAdapter!.setPlaybackRateSpy).toHaveBeenLastCalledWith(1);
     expect(createdAdapter!.seekSpy).toHaveBeenCalledWith(22);
     expect(screen.getByTestId('resync-indicator')).toHaveTextContent('Đã đồng bộ lại');
 
@@ -519,5 +533,179 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     fireEvent.click(toggleVideoBtn);
     expect(toggleVideoBtn).toHaveTextContent('Hiện video');
     expect(screen.getByTestId('player-adapter-stage')).toBe(stageEl);
+  });
+
+  it('enforces Host/DJ/Member room lock permissions, renders consistent Chọn bởi badges, auto-records Đã nghe 1 lần, and imports multi-line links', async () => {
+    const factory: AdapterFactory = (_source, _container, callbacks) =>
+      createMockAdapter('html5', callbacks, false);
+
+    const playingTrack: TrackItem = {
+      id: 'track-m5-1',
+      url: '/demo-tracks/dem-mua-sai-gon.wav',
+      title: 'Đêm Mưa Sài Gòn',
+      artist: 'Acoustic Studio',
+      sourceType: 'audio',
+      durationSec: 15,
+      addedBy: 'Minh',
+      addedAt: Date.now(),
+    };
+
+    const queuedTrack: TrackItem = {
+      id: 'track-m5-2',
+      url: '/demo-tracks/lofi-chieu-cuoi-tuan.wav',
+      title: 'Lofi Chiều Cuối Tuần',
+      artist: 'Chill Beats',
+      sourceType: 'audio',
+      durationSec: 14,
+      addedBy: 'Lan',
+      addedAt: Date.now(),
+    };
+
+    const { ctx: hostCtx, emitSpy } = makeRoomContextValue(
+      { userId: 'user-1', nickname: 'Minh' },
+      {
+        controlMode: 'open',
+        hostSocketId: 'sock-1',
+        participants: [
+          {
+            socketId: 'sock-1',
+            userId: 'user-1',
+            nickname: 'Minh',
+            joinedAt: 1,
+            role: 'host',
+            inVoice: false,
+            isMuted: false,
+            isDeafened: false,
+            isSharingTabAudio: false,
+          },
+          {
+            socketId: 'sock-2',
+            userId: 'user-2',
+            nickname: 'Lan',
+            joinedAt: 2,
+            role: 'dj',
+            inVoice: false,
+            isMuted: false,
+            isDeafened: false,
+            isSharingTabAudio: false,
+          },
+          {
+            socketId: 'sock-3',
+            userId: 'user-3',
+            nickname: 'Hùng',
+            joinedAt: 3,
+            role: 'member',
+            inVoice: false,
+            isMuted: false,
+            isDeafened: false,
+            isSharingTabAudio: false,
+          },
+        ],
+        playback: {
+          currentTrack: playingTrack,
+          isPlaying: true,
+          positionSec: 2,
+          updatedAtServerMs: Date.now(),
+          playbackRate: 1,
+        },
+        queue: [queuedTrack],
+      }
+    );
+
+    emitSpy.mockImplementation((event: unknown, payload: unknown, maybeAck?: unknown) => {
+      if (event === 'queue:add' && typeof maybeAck === 'function') {
+        const p = payload as { url: string; title?: string };
+        (maybeAck as (ack: unknown) => void)({
+          ok: true,
+          track: {
+            id: `added-${Math.random().toString(36).slice(2, 6)}`,
+            url: p.url,
+            title: p.title ?? 'Track',
+            sourceType: 'audio',
+            addedBy: 'Minh',
+            addedAt: Date.now(),
+          },
+        });
+      }
+      if (event === 'room:set-control-mode' && typeof maybeAck === 'function') {
+        const p = payload as { controlMode: string };
+        (maybeAck as (ack: unknown) => void)({ ok: true, controlMode: p.controlMode });
+      }
+    });
+
+    const { rerender } = render(
+      <RoomContext.Provider value={hostCtx}>
+        <PlayerWorkspace adapterFactory={factory} />
+      </RoomContext.Provider>
+    );
+
+    // 1. Prominent "Chọn bởi: <Tên>" across Now Playing, Queue, and Library!
+    expect(screen.getByTestId('now-playing-added-by')).toHaveTextContent('Chọn bởi: Minh');
+    expect(screen.getByTestId('queue-added-by-track-m5-2')).toHaveTextContent('Chọn bởi: Lan');
+    expect(screen.getByTestId('library-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('play-count-badge')).toHaveTextContent('Đã nghe 1 lần');
+
+    // Switch Library to Stats & History tab -> "Chọn bởi: Minh" also in Recent History!
+    fireEvent.click(screen.getByTestId('lib-tab-stats'));
+    expect(screen.getAllByTestId('history-track-item')[0]).toHaveTextContent('Chọn bởi: Minh');
+
+    // 2. Host has 1-click lock toggle button
+    const lockBtn = screen.getByTestId('toggle-room-lock-btn');
+    expect(lockBtn).toHaveTextContent('Mọi thành viên được chọn bài');
+    fireEvent.click(lockBtn);
+    expect(emitSpy).toHaveBeenCalledWith(
+      'room:set-control-mode',
+      { controlMode: 'host-dj-only' },
+      expect.any(Function)
+    );
+
+    // 3. Paste multi-line links directly into main music-url-input
+    const urlBar = screen.getByTestId('music-url-input');
+    fireEvent.change(urlBar, {
+      target: {
+        value: 'https://youtu.be/jfKfPfyJRdk\nhttps://youtu.be/dQw4w9WgXcQ',
+      },
+    });
+    fireEvent.click(screen.getByTestId('add-queue-btn'));
+
+    await waitFor(() => {
+      const queueAdds = emitSpy.mock.calls.filter(([ev]) => ev === 'queue:add');
+      expect(queueAdds.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // 4. Re-render as Member 'Hùng' while room is locked ('host-dj-only') -> controls disabled & badge shown
+    const memberSocket = {
+      id: 'sock-3',
+      connected: true,
+      emit: vi.fn(),
+      on: vi.fn(),
+      off: vi.fn(),
+    } as unknown as TypedClientSocket;
+
+    const lockedMemberCtx: RoomContextValue = {
+      ...hostCtx,
+      socket: memberSocket,
+      userId: 'user-3',
+      nickname: 'Hùng',
+      room: {
+        ...hostCtx.room!,
+        controlMode: 'host-dj-only',
+      },
+    };
+
+    rerender(
+      <RoomContext.Provider value={lockedMemberCtx}>
+        <PlayerWorkspace adapterFactory={factory} />
+      </RoomContext.Provider>
+    );
+
+    expect(screen.queryByTestId('toggle-room-lock-btn')).toBeNull();
+    expect(screen.getByTestId('room-control-mode-badge')).toHaveTextContent(
+      'Chỉ Chủ phòng & DJ điều khiển'
+    );
+    expect(screen.getByTestId('locked-room-notice')).toBeInTheDocument();
+    expect(screen.getByTestId('play-now-btn')).toBeDisabled();
+    expect(screen.getByTestId('play-pause-btn')).toBeDisabled();
+    expect(screen.getByTestId('skip-next-btn')).toBeDisabled();
   });
 });

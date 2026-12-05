@@ -16,6 +16,7 @@ const EXPECTED_SCREENSHOTS = [
   '03-mobile-guest-comms-voice-tab.png',
   '04-android-guest-synced.png',
   '05-p2p-serverless-file-share.png',
+  '06-m5-roles-library-pwa.png',
 ];
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -233,12 +234,13 @@ async function main() {
       );
     }
 
-    if (!metrics.scenario1 || !metrics.scenario2) {
-      throw new Error('Telemetry metrics missing Scenario 1 or Scenario 2 results.');
+    if (!metrics.scenario1 || !metrics.scenario2 || !metrics.scenario3) {
+      throw new Error('Telemetry metrics missing Scenario 1, Scenario 2, or Scenario 3 results.');
     }
 
     const s1 = metrics.scenario1;
     const s2 = metrics.scenario2;
+    const s3 = metrics.scenario3;
     const totalElapsedSec = ((Date.now() - startedAtMs) / 1000).toFixed(2);
 
     console.log('\n==========================================================================');
@@ -279,6 +281,17 @@ async function main() {
     );
     console.log(
       `    64KB File Share   : ${s2.uploadedWavFileShare.fileName} (${Math.round(s2.uploadedWavFileShare.fileBytes / 1024)}KB, ${s2.uploadedWavFileShare.expectedChunks64KB} chunks) -> Guest RTCDataChannel rx=${Math.round(s2.uploadedWavFileShare.guestDataChannelBytesReceived / 1024)}KB (${s2.uploadedWavFileShare.guestDataChannelMessagesReceived} msgs), isolated blob:=${s2.uploadedWavFileShare.isolatedBlobUrls}, play drift=${s2.uploadedWavFileShare.driftSec}s`
+    );
+    console.log('');
+    console.log(`  [Scenario 3 — M5 3-User NTP Sync, Roles/Lock, Library & PWA @ :${statefulPort}]`);
+    console.log(
+      `    3-User Sync Lock  : Minh=${s3.threeUserSync.minhTimeSec}s, Lan=${s3.threeUserSync.lanTimeSec}s, Hùng=${s3.threeUserSync.hungTimeSec}s | maxDrift=${s3.threeUserSync.maxPairwiseDriftSec}s (<0.6s) | Tier-2 smooth rate=${s3.threeUserSync.smoothTier2RateObserved}x`
+    );
+    console.log(
+      `    Roles & Lock      : Minh=${s3.rolesAndPermissions.minhRole}, Lan=${s3.rolesAndPermissions.lanPromotedRole}, Hùng=${s3.rolesAndPermissions.hungRole} | mode="${s3.rolesAndPermissions.lockedModeLabel}" (Hùng blocked=${s3.rolesAndPermissions.hungBlockedWhenLocked}, Lan DJ allowed=${s3.rolesAndPermissions.lanAllowedAsDj})`
+    );
+    console.log(
+      `    Chọn bởi & Library: ${s3.chosenByVerified.nowPlaying} / ${s3.chosenByVerified.queueItem} | Reload stats="${s3.libraryAndPwa.playCountBeforeReload}" -> "${s3.libraryAndPwa.playCountAfterReload}" | PWA standalone=${s3.libraryAndPwa.manifestStandalone}, iOS guide=${s3.libraryAndPwa.iosInstallGuideOpened}`
     );
     console.log('');
     console.log(

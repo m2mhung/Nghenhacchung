@@ -24,10 +24,34 @@ export class Html5AudioAdapter implements PlayerAdapter {
   private pendingSeekSec: number | null = null;
   private wantsPlay = false;
   private volume = DEFAULT_USER_VOLUME;
+  private playbackRate = 1;
   private destroyed = false;
+
+  private applyPitchPreservation(): void {
+    const media = this.audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    try {
+      if ('preservesPitch' in media) media.preservesPitch = true;
+      if ('mozPreservesPitch' in media) media.mozPreservesPitch = true;
+      if ('webkitPreservesPitch' in media) media.webkitPreservesPitch = true;
+    } catch {
+      // ignore read-only properties in synthetic environments
+    }
+  }
 
   private readonly handleLoadedMetadata = () => {
     if (this.destroyed) return;
+    this.applyPitchPreservation();
+    if (Math.abs(this.audio.playbackRate - this.playbackRate) > 0.0005) {
+      try {
+        this.audio.playbackRate = this.playbackRate;
+      } catch {
+        // ignore
+      }
+    }
     if (this.pendingSeekSec !== null) {
       const target = this.pendingSeekSec;
       this.pendingSeekSec = null;
@@ -99,6 +123,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.audio.preload = 'auto';
     this.audio.crossOrigin = 'anonymous';
     applyInlineAudioAttributes(this.audio);
+    this.applyPitchPreservation();
     this.audio.setAttribute('data-testid', 'html5-audio-element');
     this.audio.style.display = 'none';
     this.audio.volume = this.volume;
@@ -136,8 +161,15 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.audio.crossOrigin = 'anonymous';
     this.audio.preload = 'auto';
     applyInlineAudioAttributes(this.audio);
+    this.applyPitchPreservation();
     this.audio.volume = this.volume;
+    this.playbackRate = 1;
     this.audio.src = resolvedUrl;
+    try {
+      this.audio.playbackRate = 1;
+    } catch {
+      // ignore
+    }
 
     if (safeStart >= 0) {
       try {
@@ -253,6 +285,23 @@ export class Html5AudioAdapter implements PlayerAdapter {
     if (!this.destroyed) {
       this.audio.volume = this.volume;
     }
+  }
+
+  public setPlaybackRate(rate: number): void {
+    const safeRate = Number.isFinite(rate) ? Math.max(0.5, Math.min(2, rate)) : 1;
+    this.playbackRate = Math.round(safeRate * 10000) / 10000;
+    if (!this.destroyed && Math.abs(this.audio.playbackRate - this.playbackRate) > 0.0005) {
+      try {
+        this.audio.playbackRate = this.playbackRate;
+      } catch {
+        // ignore environments without playbackRate setter
+      }
+    }
+  }
+
+  public getPlaybackRate(): number {
+    if (this.destroyed) return 1;
+    return this.playbackRate;
   }
 
   public destroy(): void {

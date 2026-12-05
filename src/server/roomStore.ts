@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import type {
   ChatMessage,
   Participant,
+  ParticipantRole,
   PlaybackState,
   ReactionEvent,
   ResolvedTrack,
+  RoomControlMode,
   RoomSnapshot,
   TrackItem,
   VoicePeerSummary,
@@ -12,11 +14,14 @@ import type {
 
 const MAX_CHAT_HISTORY = 100;
 const MAX_CHAT_TEXT_LENGTH = 1000;
+export const LOCKED_ROOM_PERMISSION_ERROR =
+  'Phòng đang bật chế độ Chỉ Chủ phòng & DJ điều khiển.';
 
 interface InternalRoom {
   roomId: string;
   name: string;
   createdAt: number;
+  controlMode: RoomControlMode;
   participants: Map<string, Participant>;
   queue: TrackItem[];
   playback: PlaybackState;
@@ -87,6 +92,7 @@ export class RoomStore {
       roomId,
       name: input.name?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
       createdAt: now,
+      controlMode: 'open',
       participants: new Map(),
       queue: [],
       playback: {
@@ -95,6 +101,8 @@ export class RoomStore {
         positionSec: 0,
         updatedAtServerMs: now,
         playbackRate: 1,
+        anchorPositionSec: 0,
+        anchorTimestampMs: now,
       },
       messages: [],
       activeTabStreamerSocketId: null,
@@ -148,11 +156,15 @@ export class RoomStore {
         ? params.userId.trim().slice(0, 64)
         : crypto.randomUUID();
 
+    const hasActiveHost = Array.from(room.participants.values()).some((p) => p.role === 'host');
+    const assignedRole: ParticipantRole = hasActiveHost ? 'member' : 'host';
+
     const participant: Participant = {
       socketId: params.socketId,
       userId,
       nickname,
       joinedAt: now,
+      role: assignedRole,
       inVoice: false,
       isMuted: false,
       isDeafened: false,
@@ -180,6 +192,7 @@ export class RoomStore {
   public removeSocket(socketId: string): {
     roomId: string;
     participant: Participant;
+    promotedHost: Participant | null;
     wasInVoice: boolean;
     wasTabStreamer: boolean;
     systemMessage: ChatMessage;
@@ -200,6 +213,19 @@ export class RoomStore {
 
     room.participants.delete(socketId);
 
+    let promotedHost: Participant | null = null;
+    const remaining = Array.from(room.participants.values());
+    if (remaining.length > 0 && !remaining.some((p) => p.role === 'host')) {
+      remaining.sort((a, b) => {
+        const rankA = a.role === 'dj' ? 0 : 1;
+        const rankB = b.role === 'dj' ? 0 : 1;
+        if (rankA !== rankB) return rankA - rankB;
+        return a.joinedAt - b.joinedAt;
+      });
+      remaining[0].role = 'host';
+      promotedHost = { ...remaining[0] };
+    }
+
     const wasInVoice = participant.inVoice;
     const wasTabStreamer = room.activeTabStreamerSocketId === socketId || participant.isSharingTabAudio;
     let playbackChanged = false;
@@ -212,16 +238,21 @@ export class RoomStore {
       }
     }
 
+    const leaveNote = promotedHost
+      ? `${participant.nickname} đã rời phòng. ${promotedHost.nickname} hiện là Chủ phòng.`
+      : `${participant.nickname} đã rời phòng.`;
+
     const systemMessage = this.appendMessage(room, {
       senderId: 'system',
       senderName: 'Hệ thống',
-      text: `${participant.nickname} đã rời phòng.`,
+      text: leaveNote,
       kind: 'system',
     });
 
     return {
       roomId,
       participant,
+      promotedHost,
       wasInVoice,
       wasTabStreamer,
       systemMessage,
@@ -229,6 +260,116 @@ export class RoomStore {
       playbackChanged,
       playback: this.clonePlayback(room.playback),
       queue: room.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public canControlPlayback(
+    socketId: string
+  ): { ok: true } | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) {
+      return { ok: false, error: 'Bạn chưa tham gia phòng.' };
+    }
+    const participant = room.participants.get(socketId);
+    if (!participant) {
+      return { ok: false, error: 'Bạn chưa tham gia phòng.' };
+    }
+    if (room.controlMode === 'open') {
+      return { ok: true };
+    }
+    if (participant.role === 'host' || participant.role === 'dj') {
+      return { ok: true };
+    }
+    return { ok: false, error: LOCKED_ROOM_PERMISSION_ERROR };
+  }
+
+  public setControlMode(
+    socketId: string,
+    nextMode: RoomControlMode
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        controlMode: RoomControlMode;
+        updatedBy: string;
+        room: RoomSnapshot;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) {
+      return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    }
+    const caller = room.participants.get(socketId);
+    if (!caller || caller.role !== 'host') {
+      return {
+        ok: false,
+        error: 'Chỉ Chủ phòng mới có quyền thay đổi chế độ điều khiển phòng.',
+      };
+    }
+    if (nextMode !== 'open' && nextMode !== 'host-dj-only') {
+      return { ok: false, error: 'Chế độ phân quyền không hợp lệ.' };
+    }
+
+    room.controlMode = nextMode;
+    return {
+      ok: true,
+      roomId: room.roomId,
+      controlMode: room.controlMode,
+      updatedBy: caller.nickname,
+      room: this.toSnapshot(room),
+    };
+  }
+
+  public setParticipantRole(
+    socketId: string,
+    target: { targetSocketId?: string; targetUserId?: string },
+    nextRole: 'dj' | 'member'
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        participants: Participant[];
+        room: RoomSnapshot;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) {
+      return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    }
+    const caller = room.participants.get(socketId);
+    if (!caller || caller.role !== 'host') {
+      return { ok: false, error: 'Chỉ Chủ phòng mới có quyền phân quyền DJ.' };
+    }
+    if (nextRole !== 'dj' && nextRole !== 'member') {
+      return { ok: false, error: 'Vai trò không hợp lệ.' };
+    }
+
+    let found: Participant | undefined;
+    if (target.targetSocketId) {
+      found = room.participants.get(target.targetSocketId);
+    }
+    if (!found && target.targetUserId) {
+      for (const p of room.participants.values()) {
+        if (p.userId === target.targetUserId) {
+          found = p;
+          break;
+        }
+      }
+    }
+
+    if (!found) {
+      return { ok: false, error: 'Không tìm thấy thành viên trong phòng.' };
+    }
+    if (found.socketId === socketId || found.role === 'host') {
+      return { ok: false, error: 'Không thể thay đổi vai trò của Chủ phòng.' };
+    }
+
+    found.role = nextRole;
+    return {
+      ok: true,
+      roomId: room.roomId,
+      participants: this.getParticipantsList(room),
+      room: this.toSnapshot(room),
     };
   }
 
@@ -800,25 +941,35 @@ export class RoomStore {
   private clonePlayback(playback: PlaybackState): PlaybackState {
     return {
       ...playback,
+      anchorPositionSec: playback.positionSec,
+      anchorTimestampMs: playback.updatedAtServerMs,
       currentTrack: playback.currentTrack ? { ...playback.currentTrack } : null,
     };
   }
 
   private toSnapshot(room: InternalRoom): RoomSnapshot {
     const now = Date.now();
+    const livePos = room.playback.currentTrack ? computeLivePositionSec(room.playback, now) : 0;
     const livePlayback: PlaybackState = room.playback.currentTrack
       ? {
           ...this.clonePlayback(room.playback),
-          positionSec: computeLivePositionSec(room.playback, now),
+          positionSec: livePos,
           updatedAtServerMs: now,
+          anchorPositionSec: livePos,
+          anchorTimestampMs: now,
         }
       : this.clonePlayback(room.playback);
+
+    const participants = this.getParticipantsList(room);
+    const hostSocketId = participants.find((p) => p.role === 'host')?.socketId ?? null;
 
     return {
       roomId: room.roomId,
       name: room.name,
       createdAt: room.createdAt,
-      participants: this.getParticipantsList(room),
+      controlMode: room.controlMode,
+      hostSocketId,
+      participants,
       queue: room.queue.map((t) => ({ ...t })),
       playback: livePlayback,
       messages: room.messages.map((m) => ({ ...m })),

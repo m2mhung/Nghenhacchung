@@ -22,6 +22,10 @@ import {
   LinkResolutionError,
   resolveMusicLink,
 } from './linkResolver.js';
+import {
+  type PlaylistResolverOptions,
+  resolvePlaylistOrLinks,
+} from './playlistResolver.js';
 import { RoomStore } from './roomStore.js';
 
 export interface AppServerOptions {
@@ -30,6 +34,7 @@ export interface AppServerOptions {
   clientDistDir?: string;
   dev?: boolean;
   linkResolverOptions?: LinkResolverOptions;
+  playlistResolverOptions?: PlaylistResolverOptions;
   audioProxyOptions?: AudioProxyOptions;
 }
 
@@ -226,6 +231,38 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     }
   });
 
+  app.post('/api/resolve-playlist', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      input?: unknown;
+      url?: unknown;
+      urls?: unknown;
+      text?: unknown;
+    };
+    const rawInput = Array.isArray(body.urls)
+      ? body.urls.filter((item): item is string => typeof item === 'string').join('\n')
+      : typeof body.input === 'string'
+        ? body.input
+        : typeof body.url === 'string'
+          ? body.url
+          : typeof body.text === 'string'
+            ? body.text
+            : '';
+
+    try {
+      const result = await resolvePlaylistOrLinks(rawInput, {
+        fetchFn: options.playlistResolverOptions?.fetchFn ?? options.linkResolverOptions?.fetchFn,
+        ...options.playlistResolverOptions,
+      });
+      res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof LinkResolutionError) {
+        res.status(err.statusCode || 400).json({ ok: false, error: err.message });
+        return;
+      }
+      res.status(400).json({ ok: false, error: 'Không thể giải mã danh sách nhạc.' });
+    }
+  });
+
   app.get('/api/proxy-audio', createAudioProxyHandler(options.audioProxyOptions));
 
   app.post('/api/rooms/:roomId/upload', (req: Request, res: Response) => {
@@ -356,6 +393,37 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       ack?.({ ok: true, nickname: updated.nickname });
     });
 
+    socket.on('room:set-control-mode', (payload, ack) => {
+      const res = roomStore.setControlMode(socket.id, payload?.controlMode);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      io.to(res.roomId).emit('room:control-mode', {
+        controlMode: res.controlMode,
+        updatedBy: res.updatedBy,
+      });
+      io.to(res.roomId).emit('room:state', res.room);
+      ack?.({ ok: true, controlMode: res.controlMode });
+    });
+
+    socket.on('room:set-role', (payload, ack) => {
+      const res = roomStore.setParticipantRole(
+        socket.id,
+        {
+          targetSocketId: payload?.targetSocketId,
+          targetUserId: payload?.targetUserId,
+        },
+        payload?.role
+      );
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      io.to(res.roomId).emit('room:participants', res.participants);
+      ack?.({ ok: true, participants: res.participants });
+    });
+
     socket.on('sync:ping', (payload, ack) => {
       const clientSendMs =
         typeof payload?.clientSendMs === 'number' && Number.isFinite(payload.clientSendMs)
@@ -374,6 +442,12 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
         const roomId = roomStore.getSocketRoomId(socket.id);
         if (!roomId) {
           ack?.({ ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' });
+          return;
+        }
+
+        const perm = roomStore.canControlPlayback(socket.id);
+        if (!perm.ok) {
+          ack?.({ ok: false, error: perm.error });
           return;
         }
 
@@ -429,6 +503,11 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('queue:remove', (payload, ack) => {
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
       const res = roomStore.removeTrack(socket.id, payload?.trackId ?? '');
       if (!res) {
         ack?.({ ok: false });
@@ -439,6 +518,11 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('queue:play-track', (payload, ack) => {
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
       const res = roomStore.playTrackFromQueue(socket.id, payload?.trackId ?? '');
       if (!res) {
         ack?.({ ok: false, error: 'Không tìm thấy bài nhạc trong hàng chờ.' });
@@ -450,7 +534,16 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('playback:play', (arg1?: unknown, arg2?: unknown) => {
-      const ack = extractAck<{ ok: boolean; playback?: import('../shared/types.js').PlaybackState }>(arg1, arg2);
+      const ack = extractAck<{
+        ok: boolean;
+        playback?: import('../shared/types.js').PlaybackState;
+        error?: string;
+      }>(arg1, arg2);
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
       const pos =
         arg1 && typeof arg1 === 'object' && 'positionSec' in arg1
           ? (arg1 as { positionSec?: number }).positionSec
@@ -468,7 +561,16 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('playback:pause', (arg1?: unknown, arg2?: unknown) => {
-      const ack = extractAck<{ ok: boolean; playback?: import('../shared/types.js').PlaybackState }>(arg1, arg2);
+      const ack = extractAck<{
+        ok: boolean;
+        playback?: import('../shared/types.js').PlaybackState;
+        error?: string;
+      }>(arg1, arg2);
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
       const pos =
         arg1 && typeof arg1 === 'object' && 'positionSec' in arg1
           ? (arg1 as { positionSec?: number }).positionSec
@@ -483,6 +585,11 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('playback:seek', (payload, ack) => {
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
       const res = roomStore.seek(socket.id, Number(payload?.positionSec ?? 0));
       if (!res) {
         ack?.({ ok: false });
@@ -493,7 +600,16 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     });
 
     socket.on('playback:next', (arg1?: unknown, arg2?: unknown) => {
-      const ack = extractAck<{ ok: boolean; playback?: import('../shared/types.js').PlaybackState }>(arg1, arg2);
+      const ack = extractAck<{
+        ok: boolean;
+        playback?: import('../shared/types.js').PlaybackState;
+        error?: string;
+      }>(arg1, arg2);
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
       const res = roomStore.skipNext(socket.id);
       if (!res) {
         ack?.({ ok: false });
@@ -515,6 +631,16 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
         io.to(res.roomId).emit('playback:updated', res.playback);
       }
       ack?.({ ok: true, advanced: res.advanced, playback: res.playback });
+    });
+
+    socket.on('library:sync', (payload, ack) => {
+      const roomId = roomStore.getSocketRoomId(socket.id);
+      if (!roomId) {
+        ack?.({ ok: false });
+        return;
+      }
+      socket.to(roomId).emit('library:sync', payload);
+      ack?.({ ok: true });
     });
 
     socket.on('chat:send', (payload, ack) => {
@@ -629,6 +755,11 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
 
     socket.on('tab-audio:start', (arg1?: unknown, arg2?: unknown) => {
       const ack = extractAck<import('../shared/types.js').TabAudioStartAck>(arg1, arg2);
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, peerSocketIds: [], error: perm.error });
+        return;
+      }
       const title =
         arg1 && typeof arg1 === 'object' && 'title' in arg1
           ? (arg1 as { title?: string }).title

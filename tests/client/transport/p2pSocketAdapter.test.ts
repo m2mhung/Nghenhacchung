@@ -640,4 +640,97 @@ describe('WebRTC P2P Virtual Socket, Failover & 64KB Chunked File Share', () => 
 
     vi.unstubAllGlobals();
   });
+
+  it('enforces P2P room roles (host/dj/member), controlMode lock toggle, library:sync, and DJ-first host promotion', async () => {
+    const net = createInMemoryP2PNetwork();
+    let now = 1_760_000_000_000;
+
+    const minh = createP2PSocketAdapter({
+      driver: net.createDriver(),
+      socketId: 'p2p-minh',
+      nowFn: () => (now += 10),
+    });
+    const hung = createP2PSocketAdapter({
+      driver: net.createDriver(),
+      socketId: 'p2p-hung',
+      nowFn: () => (now += 10),
+    });
+    const lan = createP2PSocketAdapter({
+      driver: net.createDriver(),
+      socketId: 'p2p-lan',
+      nowFn: () => (now += 10),
+    });
+    activeSockets.push(minh, hung, lan);
+
+    await emitAsync<RoomJoinAck>(minh, 'room:join', {
+      roomId: 'phong-p2p-roles',
+      nickname: 'Minh',
+    });
+    await emitAsync<RoomJoinAck>(hung, 'room:join', {
+      roomId: 'phong-p2p-roles',
+      nickname: 'Hùng',
+    });
+    const lanJoin = await emitAsync<RoomJoinAck>(lan, 'room:join', {
+      roomId: 'phong-p2p-roles',
+      nickname: 'Lan',
+    });
+
+    expect(lanJoin.room?.participants.map((p) => ({ n: p.nickname, r: p.role }))).toEqual([
+      { n: 'Minh', r: 'host' },
+      { n: 'Hùng', r: 'member' },
+      { n: 'Lan', r: 'member' },
+    ]);
+
+    // Host Minh locks room and promotes Lan (who joined AFTER Hùng!) to DJ
+    const lockRes = await emitAsync<{ ok: boolean; controlMode?: string }>(
+      minh,
+      'room:set-control-mode',
+      { controlMode: 'host-dj-only' }
+    );
+    expect(lockRes.ok).toBe(true);
+    expect(lockRes.controlMode).toBe('host-dj-only');
+
+    const promoteRes = await emitAsync<{ ok: boolean }>(minh, 'room:set-role', {
+      targetSocketId: 'p2p-lan',
+      role: 'dj',
+    });
+    expect(promoteRes.ok).toBe(true);
+
+    // Member Hùng is blocked while DJ Lan is allowed
+    const hungBlocked = await emitAsync<QueueAddAck>(hung, 'queue:add', {
+      url: '/demo-tracks/dem-mua-sai-gon.wav',
+      playNow: true,
+    });
+    expect(hungBlocked.ok).toBe(false);
+
+    const lanAllowed = await emitAsync<QueueAddAck>(lan, 'queue:add', {
+      url: '/demo-tracks/dem-mua-sai-gon.wav',
+      playNow: true,
+    });
+    expect(lanAllowed.ok).toBe(true);
+    expect(lanAllowed.track?.addedBy).toBe('Lan');
+    expect(lanAllowed.playback?.anchorPositionSec).toBe(0);
+
+    // library:sync relays over P2P
+    let receivedSync: unknown = null;
+    hung.on('library:sync', (payload) => {
+      receivedSync = payload;
+    });
+    await emitAsync(lan, 'library:sync', { version: 1, senderName: 'Lan' });
+    await waitFor(() => {
+      expect(receivedSync).toEqual({ version: 1, senderName: 'Lan' });
+    });
+
+    // When Host Minh disconnects, DJ Lan promotes to Host ahead of Member Hùng!
+    minh.disconnect();
+    await waitFor(
+      () => {
+        expect(lan.getRole()).toBe('host');
+        expect(hung.getRole()).toBe('guest');
+      },
+      { timeout: 3000 }
+    );
+
+    net.destroyAll();
+  });
 });

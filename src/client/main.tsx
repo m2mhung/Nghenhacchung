@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import { RoomProvider } from './context/RoomContext.js';
 import { App } from './App.js';
+import { registerServiceWorker } from './features/pwa/index.js';
+
+void registerServiceWorker();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

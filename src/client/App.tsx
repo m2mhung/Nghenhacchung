@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import { useRoom } from './context/RoomContext';
 import { PlayerWorkspace } from './features/player/PlayerWorkspace';
+import {
+  getParticipantRoleLabelVi,
+  resolveEffectiveParticipantRole,
+} from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
+import { InstallAppControl } from './features/pwa';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
@@ -102,9 +107,11 @@ function updateBrowserRoomQuery(nextRoomId: string | null): void {
 
 export function App(): React.ReactElement {
   const {
+    socket,
     connected,
     reconnecting,
     roomId,
+    userId,
     nickname,
     room,
     joinRoom,
@@ -115,6 +122,14 @@ export function App(): React.ReactElement {
 
   const activeRoomId = room?.roomId ?? roomId;
   const isInsideRoom = Boolean(room && activeRoomId);
+
+  const myRole = useMemo(() => {
+    if (!room) return 'member' as const;
+    const self = room.participants.find(
+      (p) => (socket?.id && p.socketId === socket.id) || (userId && p.userId === userId)
+    );
+    return resolveEffectiveParticipantRole(room, self);
+  }, [room, socket, userId]);
 
   const [inviteRoomParam, setInviteRoomParam] = useState<string>(() =>
     readInviteRoomFromSearch(window.location.search)
@@ -438,7 +453,10 @@ export function App(): React.ReactElement {
                   {connected ? 'Máy chủ đồng bộ sẵn sàng' : 'Đang kết nối máy chủ đồng bộ...'}
                 </span>
               </div>
-              <span className="text-[11px] text-slate-500">YouTube · SoundCloud · MP3 · Voice</span>
+              <div className="flex items-center gap-2">
+                <InstallAppControl />
+                <span className="text-[11px] text-slate-500">YouTube · SoundCloud · MP3 · Voice</span>
+              </div>
             </div>
           </div>
         </div>
@@ -565,9 +583,24 @@ export function App(): React.ReactElement {
                 <strong className="max-w-[7.5rem] truncate font-semibold text-white">
                   {nickname}
                 </strong>
+                <span
+                  data-testid="my-role-badge"
+                  data-role={myRole}
+                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                    myRole === 'host'
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      : myRole === 'dj'
+                        ? 'border-violet-500/40 bg-violet-500/15 text-violet-300'
+                        : 'border-slate-700 bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {getParticipantRoleLabelVi(myRole)}
+                </span>
                 <Pencil className="h-3 w-3 text-slate-400" />
               </button>
             )}
+
+            <InstallAppControl />
 
             <button
               type="button"

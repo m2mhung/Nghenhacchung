@@ -145,7 +145,9 @@ export function useMusicLibrary(): UseMusicLibraryResult {
   }
 
   const [state, setState] = useState<MusicLibraryState>(() => initialLocalRef.current!.state);
-  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const [isHydrated, setIsHydrated] = useState<boolean>(
+    () => typeof indexedDB === 'undefined'
+  );
 
   const stateRef = useRef<MusicLibraryState>(state);
   const hadInitialLocalRef = useRef<boolean>(initialLocalRef.current.hadLocal);
@@ -160,6 +162,9 @@ export function useMusicLibrary(): UseMusicLibraryResult {
 
   // Hydrate asynchronously from IndexedDB (surviving Safari/WebKit localStorage eviction)
   useEffect(() => {
+    if (typeof indexedDB === 'undefined') {
+      return;
+    }
     let cancelled = false;
 
     void (async () => {

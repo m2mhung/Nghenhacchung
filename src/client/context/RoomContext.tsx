@@ -14,11 +14,16 @@ import type {
   CreateRoomResponse,
   Participant,
   PlaybackState,
+  RoomControlMode,
+  RoomControlModeUpdatedPayload,
   RoomJoinAck,
+  RoomSetControlModeAck,
+  RoomSetRoleAck,
   RoomSnapshot,
   ServerToClientEvents,
   TrackItem,
 } from '../../shared/types.js';
+import { computeFilteredClockSync } from '../features/player/syncMath.js';
 import {
   type AdaptiveClientSocket,
   createAdaptiveSocket,
@@ -49,13 +54,20 @@ export interface RoomContextValue {
   ) => Promise<{ ok: boolean; roomId?: string; room?: RoomSnapshot; error?: string }>;
   leaveRoom: () => void;
   updateNickname: (name: string) => void;
+  setRoomControlMode?: (
+    controlMode: RoomControlMode
+  ) => Promise<{ ok: boolean; controlMode?: RoomControlMode; error?: string }>;
+  setParticipantRole?: (
+    targetSocketId: string,
+    role: 'dj' | 'member'
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const RoomContext = createContext<RoomContextValue | null>(null);
 
 const USER_ID_STORAGE_KEY = 'nnc_user_id';
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
-const MAX_CLOCK_SAMPLES = 5;
+const MAX_CLOCK_SAMPLES = 7;
 const SYNC_PING_INTERVAL_MS = 5000;
 
 function getOrCreateStoredUserId(): string {
@@ -88,14 +100,6 @@ function persistNickname(name: string): void {
   } catch {
     // ignore storage errors in private mode
   }
-}
-
-function medianOf(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 1) return sorted[mid];
-  return (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 export interface RoomProviderProps {
@@ -142,8 +146,9 @@ export function RoomProvider({
       ];
       clockSamplesRef.current = nextSamples;
 
-      setRttMs(Math.round(medianOf(nextSamples.map((s) => s.rttMs))));
-      setClockOffsetMs(Math.round(medianOf(nextSamples.map((s) => s.offsetMs))));
+      const filtered = computeFilteredClockSync(nextSamples);
+      setRttMs(filtered.rttMs);
+      setClockOffsetMs(filtered.clockOffsetMs);
     });
   }, []);
 
@@ -158,10 +163,11 @@ export function RoomProvider({
       setConnected(true);
       setReconnecting(false);
 
-      // Initial burst of clock sync samples
+      // Multi-round burst of NTP clock sync samples
       sendClockPing(sock);
-      setTimeout(() => sendClockPing(sock), 250);
-      setTimeout(() => sendClockPing(sock), 750);
+      setTimeout(() => sendClockPing(sock), 200);
+      setTimeout(() => sendClockPing(sock), 500);
+      setTimeout(() => sendClockPing(sock), 1000);
 
       // Seamlessly rejoin active room after temporary disconnect
       const active = activeJoinRef.current;
@@ -196,7 +202,14 @@ export function RoomProvider({
     };
 
     const handleParticipants = (participants: Participant[]) => {
-      setRoom((prev) => (prev ? { ...prev, participants } : prev));
+      const nextHostSocketId = participants.find((p) => p.role === 'host')?.socketId ?? null;
+      setRoom((prev) =>
+        prev ? { ...prev, participants, hostSocketId: nextHostSocketId } : prev
+      );
+    };
+
+    const handleControlMode = ({ controlMode }: RoomControlModeUpdatedPayload) => {
+      setRoom((prev) => (prev ? { ...prev, controlMode } : prev));
     };
 
     const handleQueueUpdated = (queue: TrackItem[]) => {
@@ -230,6 +243,7 @@ export function RoomProvider({
     sock.on('disconnect', handleDisconnect);
     sock.on('room:state', handleRoomState);
     sock.on('room:participants', handleParticipants);
+    sock.on('room:control-mode', handleControlMode);
     sock.on('queue:updated', handleQueueUpdated);
     sock.on('playback:updated', handlePlaybackUpdated);
     sock.on('chat:message', handleChatMessage);
@@ -250,6 +264,7 @@ export function RoomProvider({
       sock.off('disconnect', handleDisconnect);
       sock.off('room:state', handleRoomState);
       sock.off('room:participants', handleParticipants);
+      sock.off('room:control-mode', handleControlMode);
       sock.off('queue:updated', handleQueueUpdated);
       sock.off('playback:updated', handlePlaybackUpdated);
       sock.off('chat:message', handleChatMessage);
@@ -412,6 +427,47 @@ export function RoomProvider({
     [socket]
   );
 
+  const setRoomControlMode = useCallback(
+    (
+      controlMode: RoomControlMode
+    ): Promise<{ ok: boolean; controlMode?: RoomControlMode; error?: string }> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('room:set-control-mode', { controlMode }, (ack: RoomSetControlModeAck) => {
+          if (ack.ok && ack.controlMode) {
+            setRoom((prev) => (prev ? { ...prev, controlMode: ack.controlMode } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const setParticipantRole = useCallback(
+    (
+      targetSocketId: string,
+      role: 'dj' | 'member'
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('room:set-role', { targetSocketId, role }, (ack: RoomSetRoleAck) => {
+          if (ack.ok && ack.participants) {
+            setRoom((prev) =>
+              prev ? { ...prev, participants: ack.participants! } : prev
+            );
+          }
+          resolve({ ok: ack.ok, error: ack.error });
+        });
+      });
+    },
+    [socket]
+  );
+
   const contextValue = useMemo<RoomContextValue>(
     () => ({
       socket,
@@ -429,6 +485,8 @@ export function RoomProvider({
       createRoom,
       leaveRoom,
       updateNickname,
+      setRoomControlMode,
+      setParticipantRole,
     }),
     [
       socket,
@@ -446,6 +504,8 @@ export function RoomProvider({
       createRoom,
       leaveRoom,
       updateNickname,
+      setRoomControlMode,
+      setParticipantRole,
     ]
   );
 

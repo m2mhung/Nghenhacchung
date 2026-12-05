@@ -19,6 +19,8 @@ export interface PlayerAdapter {
   getCurrentTime(): number;
   getDuration(): number;
   setVolume(effectiveVolume: number): void;
+  setPlaybackRate?(rate: number): void;
+  getPlaybackRate?(): number;
   destroy(): void;
 }
 
@@ -30,6 +32,8 @@ export interface YouTubePlayerInstance {
   getCurrentTime(): number;
   getDuration(): number;
   setVolume(volumePercent: number): void;
+  setPlaybackRate?(suggestedRate: number): void;
+  getPlaybackRate?(): number;
   mute(): void;
   unMute(): void;
   isMuted(): boolean;

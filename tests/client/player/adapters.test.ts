@@ -63,6 +63,15 @@ describe('Multi-Source Player Adapters', () => {
     adapter.setVolume(0.42);
     expect(audioEl.volume).toBeCloseTo(0.42, 3);
 
+    // Smooth 3-tier playbackRate adjustment preserves pitch and updates <audio>.playbackRate
+    adapter.setPlaybackRate(1.024);
+    expect(adapter.getPlaybackRate()).toBeCloseTo(1.024, 4);
+    expect(audioEl.playbackRate).toBeCloseTo(1.024, 4);
+    adapter.setPlaybackRate(0.976);
+    expect(audioEl.playbackRate).toBeCloseTo(0.976, 4);
+    adapter.setPlaybackRate(1);
+    expect(audioEl.playbackRate).toBe(1);
+
     // Simulate CORS / media failure on direct external URL -> should retry once via /api/proxy-audio
     audioEl.dispatchEvent(new Event('error'));
     expect(onProxyRetry).toHaveBeenCalledTimes(1);
@@ -92,6 +101,7 @@ describe('Multi-Source Player Adapters', () => {
     const pauseVideo = vi.fn();
     const seekTo = vi.fn();
     const setVolume = vi.fn();
+    const setPlaybackRate = vi.fn();
     const destroy = vi.fn();
     let capturedStateChange: ((e: { data: number; target: never }) => void) | undefined;
 
@@ -127,6 +137,7 @@ describe('Multi-Source Player Adapters', () => {
             getCurrentTime = () => 33.4;
             getDuration = () => 240;
             setVolume = setVolume;
+            setPlaybackRate = setPlaybackRate;
             mute = vi.fn();
             unMute = vi.fn();
             isMuted = () => false;
@@ -160,6 +171,13 @@ describe('Multi-Source Player Adapters', () => {
 
     adapter.setVolume(0.65);
     expect(setVolume).toHaveBeenCalledWith(65);
+
+    adapter.setPlaybackRate(1.025);
+    expect(setPlaybackRate).toHaveBeenCalledWith(1.025);
+    expect(adapter.getPlaybackRate()).toBeCloseTo(1.025, 4);
+    // Zero touch when same playbackRate is passed again
+    adapter.setPlaybackRate(1.025);
+    expect(setPlaybackRate).toHaveBeenCalledTimes(1);
 
     await adapter.play();
     expect(playVideo).toHaveBeenCalled();

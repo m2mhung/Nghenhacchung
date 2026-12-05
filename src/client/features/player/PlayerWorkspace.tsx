@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Disc3,
   Eye,
   EyeOff,
   ListMusic,
   Loader2,
+  Lock,
   Music2,
   Pause,
   Play,
@@ -14,6 +15,7 @@ import {
   SkipForward,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   Volume2,
   VolumeX,
@@ -24,11 +26,29 @@ import type {
   DemoTrack,
   DemoTracksResponse,
   QueueAddAck,
+  ResolvedTrack,
+  RoomControlMode,
   TrackItem,
   UploadAudioResponse,
 } from '../../../shared/types.js';
+import {
+  importBatchLinksClient,
+  isPlaylistOrMultiLinkInput,
+  LibraryPanel,
+  type LibraryPlaybackMode,
+  type SavedLibraryTrack,
+  type SavedPlaylist,
+  useMusicLibrary,
+} from '../library/index.js';
 import type { AdapterFactory } from './adapters/index.js';
-import { formatDurationMmSs, getSourceBadgeLabel } from './syncMath.js';
+import {
+  canUserControlRoom,
+  formatChosenByBadge,
+  formatDurationMmSs,
+  getControlModeLabelVi,
+  getSourceBadgeLabel,
+  resolveEffectiveParticipantRole,
+} from './syncMath.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
 
 export interface PlayerWorkspaceProps {
@@ -41,11 +61,28 @@ interface FeedbackNotice {
 }
 
 export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): React.ReactElement {
-  const { socket, room, roomId, rttMs, clockOffsetMs, audioDuckingFactor } = useRoom();
+  const {
+    socket,
+    room,
+    roomId,
+    userId,
+    nickname,
+    rttMs,
+    clockOffsetMs,
+    audioDuckingFactor,
+    setRoomControlMode,
+  } = useRoom();
+
+  const library = useMusicLibrary();
 
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const activePlaylistIdRef = useRef<string | null>(null);
+  const lastNonTabTrackRef = useRef<TrackItem | null>(null);
+  const autoLoopDispatchedTrackIdRef = useRef<string | null>(null);
+  const isApplyingRemoteLibrarySyncRef = useRef<boolean>(false);
+  const lastBroadcastPlaylistSigRef = useRef<string>('');
 
   const playback = room?.playback ?? null;
   const currentTrack = playback?.currentTrack ?? null;
@@ -54,11 +91,30 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const isTabStream = currentTrack?.sourceType === 'tab-stream';
   const isYouTube = currentTrack?.sourceType === 'youtube';
 
+  const controlMode: RoomControlMode = room?.controlMode ?? 'open';
+  const selfParticipant = useMemo(
+    () =>
+      room?.participants.find(
+        (p) => (socket?.id && p.socketId === socket.id) || (userId && p.userId === userId)
+      ) ?? null,
+    [room, socket, userId]
+  );
+  const myRole = useMemo(
+    () => resolveEffectiveParticipantRole(room, selfParticipant),
+    [room, selfParticipant]
+  );
+  const isHost = Boolean(room && myRole === 'host');
+  const canControl = useMemo(
+    () => canUserControlRoom(room, userId, socket?.id),
+    [room, socket, userId]
+  );
+
   const {
     localPositionSec,
     durationSec,
     userVolume,
     isMuted,
+    effectivePlaybackRate,
     autoplayBlocked,
     resyncFlash,
     adapterError,
@@ -78,6 +134,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const [urlInput, setUrlInput] = useState<string>('');
   const [demoTracks, setDemoTracks] = useState<DemoTrack[]>([]);
   const [uploadingFile, setUploadingFile] = useState<boolean>(false);
+  const [resolvingBatch, setResolvingBatch] = useState<boolean>(false);
   const [showYouTubeVideo, setShowYouTubeVideo] = useState<boolean>(true);
   const [thumbFailedTrackId, setThumbFailedTrackId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackNotice | null>(null);
@@ -126,6 +183,187 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     };
   }, []);
 
+  // Automatically record track play in persistent Library ("Đã nghe X lần" + "Chọn bởi: <Tên>")
+  const currentTrackId = currentTrack?.id ?? null;
+  useEffect(() => {
+    if (!currentTrack || currentTrack.sourceType === 'tab-stream') return;
+    lastNonTabTrackRef.current = currentTrack;
+    if (!isPlaying) return;
+
+    library.recordTrackPlay(
+      {
+        url: currentTrack.url,
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        thumbnailUrl: currentTrack.thumbnailUrl,
+        durationSec: currentTrack.durationSec,
+        sourceType: currentTrack.sourceType,
+        externalId: currentTrack.externalId,
+        addedBy: currentTrack.addedBy,
+      },
+      {
+        sessionKey: `${currentTrack.id}:${currentTrack.url}`,
+      }
+    );
+  }, [currentTrack, currentTrackId, isPlaying, library]);
+
+  // Honor Playlist Loop ('one' | 'all') & Shuffle when room queue finishes playing
+  useEffect(() => {
+    if (currentTrack || queue.length > 0) return;
+    const prevTrack = lastNonTabTrackRef.current;
+    if (!prevTrack || !socket || !canControl || !isHost) return;
+
+    const { loopMode, shuffle } = library.playbackMode;
+    if (loopMode === 'off') return;
+    if (autoLoopDispatchedTrackIdRef.current === prevTrack.id) return;
+
+    if (loopMode === 'one') {
+      autoLoopDispatchedTrackIdRef.current = prevTrack.id;
+      socket.emit('queue:add', {
+        url: prevTrack.url,
+        title: prevTrack.title,
+        artist: prevTrack.artist,
+        thumbnailUrl: prevTrack.thumbnailUrl,
+        durationSec: prevTrack.durationSec,
+        sourceType: prevTrack.sourceType,
+        playNow: true,
+      });
+      return;
+    }
+
+    const candidatePool = activePlaylistIdRef.current
+      ? library.getPlaylistTracks(activePlaylistIdRef.current)
+      : library.savedTracks;
+    if (candidatePool.length === 0) return;
+
+    const nextTrack = library.getNextPlaylistTrack(candidatePool, prevTrack.url, {
+      shuffle,
+      loopMode,
+    });
+    if (!nextTrack) return;
+
+    autoLoopDispatchedTrackIdRef.current = prevTrack.id;
+    socket.emit('queue:add', {
+      url: nextTrack.url,
+      title: nextTrack.title,
+      artist: nextTrack.artist,
+      thumbnailUrl: nextTrack.thumbnailUrl,
+      durationSec: nextTrack.durationSec,
+      sourceType: nextTrack.sourceType,
+      playNow: true,
+    });
+  }, [canControl, currentTrack, isHost, library, queue.length, socket]);
+
+  // Subscribe to peer library:sync events and broadcast local playlist updates across the room
+  useEffect(() => {
+    if (!socket) return;
+    const handleLibrarySync = (payload: unknown) => {
+      isApplyingRemoteLibrarySyncRef.current = true;
+      try {
+        library.mergeRoomSyncPayload(payload);
+      } finally {
+        window.setTimeout(() => {
+          isApplyingRemoteLibrarySyncRef.current = false;
+        }, 50);
+      }
+    };
+    socket.on('library:sync', handleLibrarySync);
+    return () => {
+      socket.off('library:sync', handleLibrarySync);
+    };
+  }, [library, socket]);
+
+  const playlistSyncSignature = useMemo(
+    () =>
+      library.playlists
+        .map((pl) => `${pl.id}:${pl.name}:${pl.trackKeys.join(',')}`)
+        .join('|'),
+    [library.playlists]
+  );
+
+  useEffect(() => {
+    if (!socket || !room) return;
+    if (!playlistSyncSignature) {
+      lastBroadcastPlaylistSigRef.current = '';
+      return;
+    }
+    if (lastBroadcastPlaylistSigRef.current === '') {
+      lastBroadcastPlaylistSigRef.current = playlistSyncSignature;
+      return;
+    }
+    if (playlistSyncSignature === lastBroadcastPlaylistSigRef.current) return;
+    lastBroadcastPlaylistSigRef.current = playlistSyncSignature;
+    if (isApplyingRemoteLibrarySyncRef.current) return;
+
+    socket.emit(
+      'library:sync',
+      library.createRoomSyncPayload(nickname?.trim() || 'Thành viên')
+    );
+  }, [library, nickname, playlistSyncSignature, room, socket]);
+
+  const enqueueTracksSequentially = useCallback(
+    async (
+      tracks: ReadonlyArray<
+        Pick<
+          ResolvedTrack,
+          'url' | 'title' | 'artist' | 'thumbnailUrl' | 'durationSec' | 'sourceType'
+        >
+      >,
+      playFirstImmediately: boolean
+    ): Promise<number> => {
+      if (!socket || tracks.length === 0) return 0;
+      let addedCount = 0;
+
+      for (let i = 0; i < tracks.length; i++) {
+        const item = tracks[i];
+        const shouldPlayThis = i === 0 && (playFirstImmediately || !currentTrack);
+        const ok = await new Promise<boolean>((resolve) => {
+          socket.emit(
+            'queue:add',
+            {
+              url: item.url,
+              title: item.title,
+              artist: item.artist,
+              thumbnailUrl: item.thumbnailUrl,
+              durationSec: item.durationSec,
+              sourceType: item.sourceType,
+              playNow: shouldPlayThis,
+            },
+            (ack: QueueAddAck) => {
+              resolve(Boolean(ack?.ok));
+            }
+          );
+        });
+        if (ok) addedCount += 1;
+      }
+
+      return addedCount;
+    },
+    [currentTrack, socket]
+  );
+
+  const handleToggleRoomLock = useCallback(async () => {
+    if (!isHost || !socket) return;
+    const nextMode: RoomControlMode =
+      controlMode === 'open' ? 'host-dj-only' : 'open';
+    if (setRoomControlMode) {
+      const res = await setRoomControlMode(nextMode);
+      if (!res.ok) {
+        showNotice('error', res.error ?? 'Không thể thay đổi chế độ phân quyền phòng.');
+      } else {
+        showNotice('info', `Đã chuyển sang: ${getControlModeLabelVi(nextMode)}`);
+      }
+      return;
+    }
+    socket.emit('room:set-control-mode', { controlMode: nextMode }, (ack) => {
+      if (!ack.ok) {
+        showNotice('error', ack.error ?? 'Không thể thay đổi chế độ phân quyền phòng.');
+      } else {
+        showNotice('info', `Đã chuyển sang: ${getControlModeLabelVi(nextMode)}`);
+      }
+    });
+  }, [controlMode, isHost, setRoomControlMode, showNotice, socket]);
+
   const submitMusicUrl = useCallback(
     (rawUrl: string, playNow: boolean, meta?: Partial<DemoTrack>) => {
       void unlockPlatformAudio();
@@ -138,11 +376,59 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         showNotice('error', 'Chưa kết nối tới máy chủ đồng bộ.');
         return;
       }
+      if (!canControl) {
+        showNotice('error', 'Phòng đang bật chế độ Chỉ Chủ phòng & DJ điều khiển.');
+        return;
+      }
 
       setFeedback(null);
       const clearInput = trimmed === urlInput.trim();
       if (clearInput) {
         setUrlInput('');
+      }
+
+      // Support YouTube Playlist (?list=...), SoundCloud Set (/sets/...), or multi-line batch links directly!
+      if (!meta && isPlaylistOrMultiLinkInput(trimmed)) {
+        setResolvingBatch(true);
+        void (async () => {
+          try {
+            const batch = await importBatchLinksClient(trimmed);
+            if (!batch.ok || batch.tracks.length === 0) {
+              if (clearInput) {
+                setUrlInput((curr) => curr || trimmed);
+              }
+              showNotice('error', batch.error ?? 'Không thể giải mã danh sách đường dẫn nhạc.');
+              return;
+            }
+
+            const actor = nickname?.trim() || 'Bạn';
+            const withAddedBy = batch.tracks.map((t) => ({ ...t, addedBy: actor }));
+            if (batch.playlistTitle) {
+              const createdPl = library.createPlaylist(batch.playlistTitle, actor);
+              if (createdPl) {
+                library.addTracksToPlaylist(createdPl.id, withAddedBy, actor);
+                activePlaylistIdRef.current = createdPl.id;
+              } else {
+                library.saveTracksBatch(withAddedBy, actor);
+              }
+            } else {
+              library.saveTracksBatch(withAddedBy, actor);
+            }
+
+            const addedCount = await enqueueTracksSequentially(batch.tracks, playNow);
+            if (addedCount > 0) {
+              showNotice(
+                'info',
+                `Đã nạp ${addedCount} bài${batch.playlistTitle ? ` từ "${batch.playlistTitle}"` : ''} vào phòng nghe!`
+              );
+            } else {
+              showNotice('error', 'Không thể thêm các bài hát trong danh sách vào phòng.');
+            }
+          } finally {
+            setResolvingBatch(false);
+          }
+        })();
+        return;
       }
 
       socket.emit(
@@ -172,7 +458,52 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         }
       );
     },
-    [socket, urlInput, currentTrack, showNotice]
+    [
+      canControl,
+      currentTrack,
+      enqueueTracksSequentially,
+      library,
+      nickname,
+      showNotice,
+      socket,
+      urlInput,
+    ]
+  );
+
+  const handlePlayLibraryTrack = useCallback(
+    (track: SavedLibraryTrack) => {
+      submitMusicUrl(track.url, true, {
+        url: track.url,
+        title: track.title,
+        artist: track.artist ?? '',
+        durationSec: track.durationSec ?? 0,
+      });
+    },
+    [submitMusicUrl]
+  );
+
+  const handleQueueLibraryTrack = useCallback(
+    (track: SavedLibraryTrack) => {
+      submitMusicUrl(track.url, false, {
+        url: track.url,
+        title: track.title,
+        artist: track.artist ?? '',
+        durationSec: track.durationSec ?? 0,
+      });
+    },
+    [submitMusicUrl]
+  );
+
+  const handlePlayLibraryPlaylist = useCallback(
+    (
+      orderedTracks: SavedLibraryTrack[],
+      playlist: SavedPlaylist,
+      _mode: LibraryPlaybackMode
+    ) => {
+      activePlaylistIdRef.current = playlist.id;
+      void enqueueTracksSequentially(orderedTracks, true);
+    },
+    [enqueueTracksSequentially]
   );
 
   const handleUrlFormSubmit = (e: React.FormEvent) => {
@@ -320,6 +651,54 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isHost ? (
+            <button
+              type="button"
+              data-testid="toggle-room-lock-btn"
+              data-control-mode={controlMode}
+              onClick={() => void handleToggleRoomLock()}
+              title="Chủ phòng: Chuyển đổi quyền chọn bài & điều khiển nhạc trong phòng"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                controlMode === 'host-dj-only'
+                  ? 'border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+              }`}
+            >
+              {controlMode === 'host-dj-only' ? (
+                <Lock className="h-3.5 w-3.5 text-amber-300" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5 text-indigo-300" />
+              )}
+              <span>{getControlModeLabelVi(controlMode)}</span>
+            </button>
+          ) : (
+            <span
+              data-testid="room-control-mode-badge"
+              data-control-mode={controlMode}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                controlMode === 'host-dj-only'
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                  : 'border-slate-700/80 bg-slate-900/80 text-slate-300'
+              }`}
+            >
+              {controlMode === 'host-dj-only' ? (
+                <Lock className="h-3 w-3 text-amber-300" />
+              ) : (
+                <Unlock className="h-3 w-3 text-slate-400" />
+              )}
+              <span>{getControlModeLabelVi(controlMode)}</span>
+            </span>
+          )}
+
+          {Math.abs(effectivePlaybackRate - 1) > 0.002 && (
+            <span
+              data-testid="smooth-rate-badge"
+              className="inline-flex items-center rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-violet-200"
+            >
+              {effectivePlaybackRate.toFixed(2)}x
+            </span>
+          )}
+
           {resyncFlash && (
             <span
               data-testid="resync-indicator"
@@ -331,6 +710,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           )}
           <span
             data-testid="sync-status-badge"
+            data-playback-rate={effectivePlaybackRate}
             className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300"
           >
             <Radio className="h-3.5 w-3.5" />
@@ -366,34 +746,59 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
       {/* Add Music Bar */}
       <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-4">
+        {!canControl && (
+          <div
+            data-testid="locked-room-notice"
+            className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
+          >
+            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>
+              Phòng đang ở chế độ <strong>Chỉ Chủ phòng &amp; DJ điều khiển</strong>. Bạn vẫn nghe nhạc đồng bộ, lưu bài vào thư viện và trò chuyện bình thường!
+            </span>
+          </div>
+        )}
+
         <form onSubmit={handleUrlFormSubmit} className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <textarea
+              rows={urlInput.includes('\n') ? 3 : 1}
               data-testid="music-url-input"
+              disabled={!canControl || resolvingBatch}
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Dán link nhạc YouTube, SoundCloud hoặc link MP3/WAV trực tiếp..."
-              aria-label="Đường dẫn bài nhạc"
-              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 sm:text-sm"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !urlInput.includes('\n')) {
+                  e.preventDefault();
+                  submitMusicUrl(urlInput, !currentTrack);
+                }
+              }}
+              placeholder="Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng..."
+              aria-label="Đường dẫn bài nhạc hoặc danh sách phát"
+              className="min-h-[44px] min-w-0 flex-1 resize-y rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm"
             />
 
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 data-testid="play-now-btn"
+                disabled={!canControl || resolvingBatch}
                 onClick={() => submitMusicUrl(urlInput, true)}
-                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-400 hover:to-violet-500 sm:flex-none"
+                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-400 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
               >
-                <Play className="h-3.5 w-3.5 fill-current" />
+                {resolvingBatch ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                )}
                 Phát ngay
               </button>
 
               <button
                 type="button"
                 data-testid="add-queue-btn"
+                disabled={!canControl || resolvingBatch}
                 onClick={() => submitMusicUrl(urlInput, false)}
-                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 sm:flex-none"
+                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Thêm vào hàng chờ
@@ -410,12 +815,12 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <button
                 type="button"
                 data-testid="upload-audio-btn"
-                disabled={uploadingFile}
+                disabled={uploadingFile || !canControl}
                 onClick={() => {
                   void unlockPlatformAudio();
                   fileInputRef.current?.click();
                 }}
-                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-60"
+                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {uploadingFile ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
@@ -439,9 +844,10 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <button
                 key={demo.url}
                 type="button"
+                disabled={!canControl}
                 data-testid={`demo-track-chip-${idx}`}
                 onClick={() => submitMusicUrl(demo.url, true, demo)}
-                className="cursor-pointer rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-indigo-500/60 hover:bg-indigo-500/15 hover:text-indigo-200"
+                className="cursor-pointer rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-indigo-500/60 hover:bg-indigo-500/15 hover:text-indigo-200 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 🎵 {demo.title}
               </button>
@@ -501,8 +907,11 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   >
                     {getSourceBadgeLabel(currentTrack.sourceType)}
                   </span>
-                  <span className="inline-flex items-center rounded-full border border-slate-700/80 bg-slate-900/80 px-2.5 py-0.5 text-[11px] text-slate-300">
-                    Thêm bởi {currentTrack.addedBy}
+                  <span
+                    data-testid="now-playing-added-by"
+                    className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200"
+                  >
+                    {formatChosenByBadge(currentTrack.addedBy)}
                   </span>
                   {isYouTube && (
                     <button
@@ -608,7 +1017,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               max={sliderMaxSec}
               step={0.1}
               value={displayedPositionSec}
-              disabled={!currentTrack || isTabStream}
+              disabled={!currentTrack || isTabStream || !canControl}
               onChange={handleSeekSliderChange}
               className="nnc-touch-range h-2 flex-1 cursor-pointer touch-manipulation accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
             />
@@ -625,7 +1034,10 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <button
                 type="button"
                 data-testid="play-pause-btn"
-                disabled={(!currentTrack && queue.length === 0) || isTabStream}
+                disabled={
+                  ((!currentTrack && queue.length === 0) || isTabStream || !canControl) &&
+                  !(autoplayBlocked && isPlaying)
+                }
                 onClick={handlePlayPauseToggle}
                 aria-label={isPlaying ? 'Tạm dừng' : 'Phát nhạc'}
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
@@ -646,7 +1058,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <button
                 type="button"
                 data-testid="skip-next-btn"
-                disabled={!currentTrack && queue.length === 0}
+                disabled={(!currentTrack && queue.length === 0) || !canControl}
                 onClick={handleSkipNext}
                 aria-label="Chuyển bài tiếp theo"
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
@@ -737,7 +1149,12 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                         {getSourceBadgeLabel(item.sourceType)}
                       </span>
                       {item.artist && <span>{item.artist}</span>}
-                      <span>· Thêm bởi {item.addedBy}</span>
+                      <span
+                        data-testid={`queue-added-by-${item.id}`}
+                        className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.2 text-[10px] font-medium text-amber-200"
+                      >
+                        {formatChosenByBadge(item.addedBy)}
+                      </span>
                       {typeof item.durationSec === 'number' && item.durationSec > 0 && (
                         <span>· {formatDurationMmSs(item.durationSec)}</span>
                       )}
@@ -748,18 +1165,20 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
+                    disabled={!canControl}
                     data-testid={`queue-play-${item.id}`}
                     onClick={() => handlePlayQueuedTrack(item.id)}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white sm:min-h-[36px]"
+                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     Phát bài này
                   </button>
                   <button
                     type="button"
+                    disabled={!canControl}
                     data-testid={`queue-remove-${item.id}`}
                     onClick={() => handleRemoveQueuedTrack(item.id)}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
+                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
                     <Trash2 className="h-3 w-3" />
                     Xoá
@@ -770,6 +1189,17 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           )}
         </div>
       </div>
+
+      {/* Persistent Music Library, Custom Playlists (Shuffle/Loop) & Play-Count Stats */}
+      <LibraryPanel
+        library={library}
+        currentUserName={nickname?.trim() || 'Bạn'}
+        currentTrack={currentTrack}
+        canControlPlayback={canControl}
+        onPlayTrack={handlePlayLibraryTrack}
+        onQueueTrack={handleQueueLibraryTrack}
+        onPlayPlaylist={handlePlayLibraryPlaylist}
+      />
     </section>
   );
 }

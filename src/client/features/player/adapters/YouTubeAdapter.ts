@@ -102,6 +102,7 @@ export class YouTubeAdapter implements PlayerAdapter {
   private lastKnownPositionSec = 0;
   private fallbackDurationSec = 0;
   private volume = DEFAULT_USER_VOLUME;
+  private playbackRate = 1;
   private currentVideoId: string | null = null;
 
   constructor(container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}) {
@@ -122,6 +123,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.lastKnownPositionSec = safeStart;
     this.pendingSeekSec = safeStart;
     this.wantsPlay = false;
+    this.playbackRate = 1;
     this.fallbackDurationSec =
       typeof track.durationSec === 'number' && Number.isFinite(track.durationSec) && track.durationSec > 0
         ? track.durationSec
@@ -205,6 +207,13 @@ export class YouTubeAdapter implements PlayerAdapter {
                 iframeEl.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
               }
               this.applyVolumeToPlayer();
+              if (Math.abs(this.playbackRate - 1) > 0.0005) {
+                try {
+                  this.player?.setPlaybackRate?.(this.playbackRate);
+                } catch {
+                  // ignore
+                }
+              }
               if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
                 try {
                   this.player?.seekTo(this.pendingSeekSec, true);
@@ -357,6 +366,35 @@ export class YouTubeAdapter implements PlayerAdapter {
   public setVolume(effectiveVolume: number): void {
     this.volume = clamp01(effectiveVolume, DEFAULT_USER_VOLUME);
     this.applyVolumeToPlayer();
+  }
+
+  public setPlaybackRate(rate: number): void {
+    const safeRate = Number.isFinite(rate) ? Math.max(0.5, Math.min(2, rate)) : 1;
+    const rounded = Math.round(safeRate * 10000) / 10000;
+    if (Math.abs(this.playbackRate - rounded) <= 0.0005) return;
+    this.playbackRate = rounded;
+    if (this.player && this.ready && typeof this.player.setPlaybackRate === 'function') {
+      try {
+        this.player.setPlaybackRate(rounded);
+      } catch {
+        // ignore if embed restricts dynamic rate adjustment
+      }
+    }
+  }
+
+  public getPlaybackRate(): number {
+    if (this.destroyed) return 1;
+    if (this.player && this.ready && typeof this.player.getPlaybackRate === 'function') {
+      try {
+        const current = this.player.getPlaybackRate();
+        if (Number.isFinite(current) && current > 0) {
+          return current;
+        }
+      } catch {
+        // fall back to cached rate
+      }
+    }
+    return this.playbackRate;
   }
 
   private cleanupMountWrapper(): void {

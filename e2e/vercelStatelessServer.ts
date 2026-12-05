@@ -8,6 +8,7 @@ import { GET as getDemoTracks } from '../api/demo-tracks.js';
 import { GET as getHealth } from '../api/health.js';
 import { GET as getProxyAudio } from '../api/proxy-audio.js';
 import { POST as postResolveLink } from '../api/resolve-link.js';
+import { POST as postResolvePlaylist } from '../api/resolve-playlist.js';
 import { POST as postRooms } from '../api/rooms.js';
 
 export interface VercelReadinessSummary {
@@ -23,6 +24,7 @@ const EXPECTED_API_FUNCTIONS: Array<{ relPath: string; method: 'GET' | 'POST' }>
   { relPath: 'api/demo-tracks.ts', method: 'GET' },
   { relPath: 'api/rooms.ts', method: 'POST' },
   { relPath: 'api/resolve-link.ts', method: 'POST' },
+  { relPath: 'api/resolve-playlist.ts', method: 'POST' },
   { relPath: 'api/proxy-audio.ts', method: 'GET' },
 ];
 
@@ -272,6 +274,7 @@ export function createVercelStatelessServer(options: {
     demoTracks: 0,
     rooms: 0,
     resolveLink: 0,
+    resolvePlaylist: 0,
     proxyAudio: 0,
   };
 
@@ -315,6 +318,12 @@ export function createVercelStatelessServer(options: {
           apiInvocationCounts.resolveLink += 1;
           const webReq = await toWebRequest(req, baseOrigin);
           await writeWebResponse(await postResolveLink(webReq), res);
+          return;
+        }
+        if (pathname === '/api/resolve-playlist' && method === 'POST') {
+          apiInvocationCounts.resolvePlaylist += 1;
+          const webReq = await toWebRequest(req, baseOrigin);
+          await writeWebResponse(await postResolvePlaylist(webReq), res);
           return;
         }
         if (pathname === '/api/proxy-audio' && method === 'GET') {

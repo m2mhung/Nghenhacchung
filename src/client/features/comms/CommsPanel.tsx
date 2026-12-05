@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
+import { Crown, Disc3, Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
+import {
+  getParticipantRoleLabelVi,
+  resolveEffectiveParticipantRole,
+} from '../player/syncMath.js';
 import type { ChatMessage, ReactionEvent } from '../../../shared/types.js';
 import { ChatBox } from './ChatBox.js';
 import { ReactionOverlay, type FloatingReactionBubble } from './ReactionOverlay.js';
@@ -12,7 +16,7 @@ const REACTION_TTL_MS = 2500;
 const MAX_LOCAL_MESSAGE_BUFFER = 100;
 
 export function CommsPanel(): React.ReactElement {
-  const { socket, room, roomId, userId, nickname } = useRoom();
+  const { socket, room, roomId, userId, nickname, setParticipantRole } = useRoom();
 
   const voice = useVoiceChat();
   const tabShare = useTabAudioShare();
@@ -153,6 +157,28 @@ export function CommsPanel(): React.ReactElement {
 
   const participants = room?.participants ?? [];
   const mySocketId = socket?.id;
+  const selfParticipant = useMemo(
+    () =>
+      participants.find(
+        (p) => p.userId === userId || Boolean(mySocketId && p.socketId === mySocketId)
+      ) ?? null,
+    [mySocketId, participants, userId]
+  );
+  const isSelfHost = useMemo(
+    () => Boolean(room && selfParticipant && resolveEffectiveParticipantRole(room, selfParticipant) === 'host'),
+    [room, selfParticipant]
+  );
+
+  const handleToggleParticipantDj = useCallback(
+    (targetSocketId: string, nextRole: 'dj' | 'member') => {
+      if (setParticipantRole) {
+        void setParticipantRole(targetSocketId, nextRole);
+        return;
+      }
+      socket?.emit('room:set-role', { targetSocketId, role: nextRole });
+    },
+    [setParticipantRole, socket]
+  );
 
   return (
     <aside
@@ -211,11 +237,15 @@ export function CommsPanel(): React.ReactElement {
             ? tabShare.isSharingLocalTab || p.isSharingTabAudio
             : p.isSharingTabAudio;
 
+          const effectiveRole = resolveEffectiveParticipantRole(room, p);
+          const roleLabel = getParticipantRoleLabelVi(effectiveRole);
+
           return (
             <span
               key={p.socketId}
               data-testid={`participant-chip-${p.socketId}`}
               data-participant-name={p.nickname}
+              data-role={effectiveRole}
               data-in-voice={effectiveInVoice ? 'true' : 'false'}
               data-muted={effectiveMuted ? 'true' : 'false'}
               data-deafened={effectiveDeafened ? 'true' : 'false'}
@@ -238,6 +268,47 @@ export function CommsPanel(): React.ReactElement {
                 }`}
               />
               <span className="max-w-[110px] truncate font-medium">{p.nickname}</span>
+
+              <span
+                data-testid={`participant-role-${p.socketId}`}
+                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  effectiveRole === 'host'
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : effectiveRole === 'dj'
+                      ? 'bg-violet-500/20 text-violet-300'
+                      : 'bg-slate-800/90 text-slate-400'
+                }`}
+              >
+                {effectiveRole === 'host' && <Crown className="h-2.5 w-2.5" />}
+                {effectiveRole === 'dj' && <Disc3 className="h-2.5 w-2.5" />}
+                <span>{roleLabel}</span>
+              </span>
+
+              {isSelfHost && !isSelf && effectiveRole !== 'host' && (
+                <button
+                  type="button"
+                  data-testid={`toggle-dj-btn-${p.socketId}`}
+                  data-target-nickname={p.nickname}
+                  onClick={() =>
+                    handleToggleParticipantDj(
+                      p.socketId,
+                      effectiveRole === 'dj' ? 'member' : 'dj'
+                    )
+                  }
+                  title={
+                    effectiveRole === 'dj'
+                      ? `Thu hồi quyền DJ của ${p.nickname}`
+                      : `Cấp quyền DJ cho ${p.nickname}`
+                  }
+                  className={`cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                    effectiveRole === 'dj'
+                      ? 'border border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                      : 'border border-indigo-500/40 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/35'
+                  }`}
+                >
+                  {effectiveRole === 'dj' ? 'Huỷ DJ' : '+ DJ'}
+                </button>
+              )}
 
               {effectiveInVoice && !effectiveMuted && (
                 <Mic

@@ -22,12 +22,17 @@ export interface DemoTrack {
   durationSec: number;
 }
 
+export type ParticipantRole = 'host' | 'dj' | 'member';
+export type RoomControlMode = 'open' | 'host-dj-only';
+
 export interface PlaybackState {
   currentTrack: TrackItem | null;
   isPlaying: boolean;
   positionSec: number;
   updatedAtServerMs: number;
   playbackRate: number;
+  anchorPositionSec?: number;
+  anchorTimestampMs?: number;
   controllerName?: string;
   lastAction?: string;
 }
@@ -37,6 +42,7 @@ export interface Participant {
   userId: string;
   nickname: string;
   joinedAt: number;
+  role?: ParticipantRole;
   inVoice: boolean;
   isMuted: boolean;
   isDeafened: boolean;
@@ -66,6 +72,8 @@ export interface RoomSnapshot {
   roomId: string;
   name: string;
   createdAt: number;
+  controlMode?: RoomControlMode;
+  hostSocketId?: string | null;
   participants: Participant[];
   queue: TrackItem[];
   playback: PlaybackState;
@@ -268,6 +276,33 @@ export interface TabAudioPeerJoinedPayload {
   listenerNickname: string;
 }
 
+export interface RoomSetControlModePayload {
+  controlMode: RoomControlMode;
+}
+
+export interface RoomSetControlModeAck {
+  ok: boolean;
+  controlMode?: RoomControlMode;
+  error?: string;
+}
+
+export interface RoomSetRolePayload {
+  targetSocketId?: string;
+  targetUserId?: string;
+  role: 'dj' | 'member';
+}
+
+export interface RoomSetRoleAck {
+  ok: boolean;
+  participants?: Participant[];
+  error?: string;
+}
+
+export interface RoomControlModeUpdatedPayload {
+  controlMode: RoomControlMode;
+  updatedBy: string;
+}
+
 export interface ClientToServerEvents {
   'room:join': (payload: RoomJoinPayload, ack?: (res: RoomJoinAck) => void) => void;
   'room:leave': (ack?: (res: { ok: boolean }) => void) => void;
@@ -275,10 +310,21 @@ export interface ClientToServerEvents {
     payload: { nickname: string },
     ack?: (res: { ok: boolean; nickname?: string; error?: string }) => void
   ) => void;
+  'room:set-control-mode': (
+    payload: RoomSetControlModePayload,
+    ack?: (res: RoomSetControlModeAck) => void
+  ) => void;
+  'room:set-role': (
+    payload: RoomSetRolePayload,
+    ack?: (res: RoomSetRoleAck) => void
+  ) => void;
   'sync:ping': (payload: SyncPingPayload, ack?: (res: SyncPongPayload) => void) => void;
 
   'queue:add': (payload: QueueAddPayload, ack?: (res: QueueAddAck) => void) => void;
-  'queue:remove': (payload: QueueTrackActionPayload, ack?: (res: { ok: boolean }) => void) => void;
+  'queue:remove': (
+    payload: QueueTrackActionPayload,
+    ack?: (res: { ok: boolean; error?: string }) => void
+  ) => void;
   'queue:play-track': (
     payload: QueueTrackActionPayload,
     ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void
@@ -286,24 +332,35 @@ export interface ClientToServerEvents {
 
   'playback:play': (
     ...args:
-      | [ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
-      | [payload: PlaybackPositionPayload, ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+      | [ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void]
+      | [
+          payload: PlaybackPositionPayload,
+          ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void,
+        ]
   ) => void;
   'playback:pause': (
     ...args:
-      | [ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
-      | [payload: PlaybackPositionPayload, ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+      | [ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void]
+      | [
+          payload: PlaybackPositionPayload,
+          ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void,
+        ]
   ) => void;
   'playback:seek': (
     payload: PlaybackSeekPayload,
-    ack?: (res: { ok: boolean; playback?: PlaybackState }) => void
+    ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void
   ) => void;
   'playback:next': (
     ...args:
-      | [ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
-      | [payload: Record<string, never>, ack?: (res: { ok: boolean; playback?: PlaybackState }) => void]
+      | [ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void]
+      | [
+          payload: Record<string, never>,
+          ack?: (res: { ok: boolean; playback?: PlaybackState; error?: string }) => void,
+        ]
   ) => void;
   'playback:ended': (payload: PlaybackEndedPayload, ack?: (res: PlaybackEndedAck) => void) => void;
+
+  'library:sync': (payload: unknown, ack?: (res: { ok: boolean }) => void) => void;
 
   'chat:send': (payload: ChatSendPayload, ack?: (res: ChatSendAck) => void) => void;
   'chat:react': (payload: ChatReactPayload, ack?: (res: { ok: boolean; reaction?: ReactionEvent }) => void) => void;
@@ -337,10 +394,12 @@ export interface ClientToServerEvents {
 export interface ServerToClientEvents {
   'room:state': (room: RoomSnapshot) => void;
   'room:participants': (participants: Participant[]) => void;
+  'room:control-mode': (payload: RoomControlModeUpdatedPayload) => void;
   'sync:pong': (payload: SyncPongPayload) => void;
 
   'queue:updated': (queue: TrackItem[]) => void;
   'playback:updated': (playback: PlaybackState) => void;
+  'library:sync': (payload: unknown) => void;
 
   'chat:message': (message: ChatMessage) => void;
   'chat:reaction': (reaction: ReactionEvent) => void;
