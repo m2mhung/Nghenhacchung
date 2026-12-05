@@ -27,6 +27,10 @@ import {
   resolvePlaylistOrLinks,
 } from './playlistResolver.js';
 import { RoomStore } from './roomStore.js';
+import {
+  createYouTubeAudioStreamHandler,
+  type YouTubeAudioStreamOptions,
+} from './youtubeAudioStream.js';
 
 export interface AppServerOptions {
   demoTracksDir?: string;
@@ -36,6 +40,7 @@ export interface AppServerOptions {
   linkResolverOptions?: LinkResolverOptions;
   playlistResolverOptions?: PlaylistResolverOptions;
   audioProxyOptions?: AudioProxyOptions;
+  youtubeAudioOptions?: YouTubeAudioStreamOptions;
 }
 
 export interface AppServerInstance {
@@ -264,6 +269,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   });
 
   app.get('/api/proxy-audio', createAudioProxyHandler(options.audioProxyOptions));
+  app.get('/api/youtube-audio', createYouTubeAudioStreamHandler(options.youtubeAudioOptions));
 
   app.post('/api/rooms/:roomId/upload', (req: Request, res: Response) => {
     const roomId = String(req.params.roomId ?? '');
