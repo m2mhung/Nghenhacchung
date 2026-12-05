@@ -6,6 +6,8 @@ import { useTheme } from './useTheme';
  * Cursor/touch-reactive background for the "interactive" themes. A single 2D canvas behind
  * the content (no WebGL, no libraries). With no pointer around (phones at rest) a virtual
  * one drifts slowly so the page still feels alive, at half frame rate to spare the battery.
+ * With "reduce motion" on (Windows: animation effects off) nothing moves by itself: the
+ * effect only answers the user's own pointer, then comes to rest.
  */
 export function ThemeFx() {
   const { themeId, resolvedMode } = useTheme();
@@ -15,6 +17,8 @@ export function ThemeFx() {
 }
 
 const IDLE_AFTER_MS = 2500;
+/** Reduced motion: how long after the last input the trails get to fade before stopping. */
+const SETTLE_MS = 2000;
 
 function FxCanvas({ fx, dark }: { fx: ThemeFxKind; dark: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -78,7 +82,8 @@ function FxCanvas({ fx, dark }: { fx: ThemeFxKind; dark: boolean }) {
     const tick = (now: number) => {
       raf = window.requestAnimationFrame(tick);
       frame += 1;
-      const idle = now - pointer.lastInput > IDLE_AFTER_MS;
+      if (still && now - pointer.lastInput > SETTLE_MS) return;
+      const idle = !still && now - pointer.lastInput > IDLE_AFTER_MS;
       if (idle && frame % 2 === 1) return;
       if (idle) {
         const w = window.innerWidth;
@@ -96,7 +101,7 @@ function FxCanvas({ fx, dark }: { fx: ThemeFxKind; dark: boolean }) {
       pointer.vy *= 0.8;
     };
     if (still) scene.draw(pointer, 0);
-    else raf = window.requestAnimationFrame(tick);
+    raf = window.requestAnimationFrame(tick);
 
     return () => {
       window.cancelAnimationFrame(raf);
