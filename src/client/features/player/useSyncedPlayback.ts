@@ -505,6 +505,46 @@ export function useSyncedPlayback({
     };
   }, [resetAppliedPlaybackRate, triggerResyncFlash]);
 
+  // Coming back from a locked screen / background tab: phones (iOS Safari above all) pause web
+  // media while hidden. Jump to the room's live position and resume straight away; if the
+  // browser still wants a tap, the adapter's stall monitor raises the "tap to unmute" banner.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const resumeIfNeeded = () => {
+      if (document.visibilityState !== 'visible') return;
+      const pb = playbackRef.current;
+      const adapter = adapterRef.current;
+      if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) return;
+      if (detectPlatformCapabilities().isMobile && !isAudioUnlocked()) return;
+      if (pb.currentTrack.sourceType !== 'tab-stream') {
+        const baseRate =
+          Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
+        const targetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
+        const dur = adapter.getDuration();
+        if (!(dur > 0 && targetSec >= dur)) {
+          resetAppliedPlaybackRate(adapter, baseRate);
+          adapter.seekTo(targetSec);
+          setLocalPositionSec(targetSec);
+        }
+      }
+      void adapter
+        .play()
+        .then(() => setAutoplayBlocked(false))
+        .catch((err: unknown) => {
+          if (isAutoplayBlockedError(err)) setAutoplayBlocked(true);
+        });
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) resumeIfNeeded();
+    };
+    document.addEventListener('visibilitychange', resumeIfNeeded);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', resumeIfNeeded);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [resetAppliedPlaybackRate]);
+
   // Smooth UI time display refresh (250ms)
   useEffect(() => {
     const uiTimer = window.setInterval(() => {

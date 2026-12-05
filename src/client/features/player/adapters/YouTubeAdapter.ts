@@ -510,6 +510,8 @@ export class YouTubeAdapter implements PlayerAdapter {
   private stallNotPlayingMs = 0;
   private stallBufferingMs = 0;
   private stallReported = false;
+  /** One automatic playVideo() retry per stall (e.g. iOS paused us when the screen locked). */
+  private stallRetried = false;
 
   private ready = false;
   private destroyed = false;
@@ -603,6 +605,7 @@ export class YouTubeAdapter implements PlayerAdapter {
   private startStallMonitor(): void {
     this.stallNotPlayingMs = 0;
     this.stallBufferingMs = 0;
+    this.stallRetried = false;
     if (this.stallTimerId !== null || typeof window === 'undefined') return;
     this.stallTimerId = window.setInterval(() => this.checkStall(), STALL_POLL_MS);
   }
@@ -625,6 +628,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     if (state === 1) {
       this.stallNotPlayingMs = 0;
       this.stallBufferingMs = 0;
+      this.stallRetried = false;
       if (this.stallReported) {
         this.stallReported = false;
         this.callbacks.onAutoplayResumed?.();
@@ -632,6 +636,16 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
     if (state === 0 || state === null) return; // ended / unknown: not a block
+    if (state === 2 && !this.stallRetried) {
+      // Paused by the system (screen lock / call / another app), not by us: try to resume once.
+      // WebKit lets an element that already played from a tap start again without a new tap.
+      this.stallRetried = true;
+      try {
+        this.player.playVideo();
+      } catch {
+        // ignore: the stall report below will ask for a tap
+      }
+    }
     if (state === 3) {
       this.stallBufferingMs += STALL_POLL_MS;
       if (this.stallBufferingMs < STALL_BUFFERING_GRACE_MS) return;
