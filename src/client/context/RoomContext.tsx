@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import type {
   ChatMessage,
   ClientToServerEvents,
@@ -19,6 +19,11 @@ import type {
   ServerToClientEvents,
   TrackItem,
 } from '../../shared/types.js';
+import {
+  type AdaptiveClientSocket,
+  createAdaptiveSocket,
+} from '../transport/createAdaptiveSocket.js';
+import { sanitizeP2PRoomId } from '../transport/p2pSocketAdapter.js';
 
 export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -55,13 +60,14 @@ const SYNC_PING_INTERVAL_MS = 5000;
 
 function getOrCreateStoredUserId(): string {
   try {
-    const existing = window.localStorage.getItem(USER_ID_STORAGE_KEY);
+    const store = window.sessionStorage ?? window.localStorage;
+    const existing = store.getItem(USER_ID_STORAGE_KEY);
     if (existing && existing.trim()) return existing;
     const generated =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'undefined'
         ? `u-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
         : crypto.randomUUID();
-    window.localStorage.setItem(USER_ID_STORAGE_KEY, generated);
+    store.setItem(USER_ID_STORAGE_KEY, generated);
     return generated;
   } catch {
     return `u-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -144,12 +150,7 @@ export function RoomProvider({
   useEffect(() => {
     const sock: TypedClientSocket = socketFactory
       ? socketFactory()
-      : io(serverUrl ?? window.location.origin, {
-          transports: ['websocket', 'polling'],
-          reconnection: true,
-          reconnectionDelay: 500,
-          reconnectionDelayMax: 3000,
-        });
+      : createAdaptiveSocket({ serverUrl });
 
     setSocket(sock);
 
@@ -334,12 +335,30 @@ export function RoomProvider({
       setNickname(cleanName);
       persistNickname(cleanName);
 
+      const resolvedTransport = (
+        socket as AdaptiveClientSocket | null
+      )?.getResolvedTransport?.();
+      const isP2PTransport =
+        resolvedTransport === 'p2p' || resolvedTransport === 'p2p-local';
+
       try {
         const res = await fetch('/api/rooms', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ nickname: cleanName, name: roomName }),
         });
+
+        if (res.status === 404 && isP2PTransport) {
+          const fallbackRoomId = sanitizeP2PRoomId();
+          const joined = await joinRoom(fallbackRoomId, cleanName);
+          if (!joined.ok) return { ok: false, error: joined.error };
+          return {
+            ok: true,
+            roomId: joined.room?.roomId ?? fallbackRoomId,
+            room: joined.room,
+          };
+        }
+
         const data = (await res.json()) as CreateRoomResponse & { error?: string };
         if (!res.ok || !data.ok || !data.roomId) {
           return { ok: false, error: data.error ?? 'Không thể khởi tạo phòng mới.' };
@@ -350,10 +369,20 @@ export function RoomProvider({
         }
         return { ok: true, roomId: joined.room?.roomId ?? data.roomId, room: joined.room };
       } catch {
+        if (isP2PTransport) {
+          const fallbackRoomId = sanitizeP2PRoomId();
+          const joined = await joinRoom(fallbackRoomId, cleanName);
+          if (!joined.ok) return { ok: false, error: joined.error };
+          return {
+            ok: true,
+            roomId: joined.room?.roomId ?? fallbackRoomId,
+            room: joined.room,
+          };
+        }
         return { ok: false, error: 'Lỗi kết nối khi tạo phòng nghe nhạc.' };
       }
     },
-    [joinRoom]
+    [joinRoom, socket]
   );
 
   const leaveRoom = useCallback(() => {

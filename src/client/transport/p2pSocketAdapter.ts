@@ -1,0 +1,3174 @@
+import type { TypedClientSocket } from '../context/RoomContext.js';
+import type {
+  ChatMessage,
+  ChatReactPayload,
+  ChatSendAck,
+  ChatSendPayload,
+  ClientToServerEvents,
+  DemoTrack,
+  Participant,
+  PlaybackEndedAck,
+  PlaybackEndedPayload,
+  PlaybackSeekPayload,
+  PlaybackState,
+  QueueAddAck,
+  QueueAddPayload,
+  QueueTrackActionPayload,
+  ReactionEvent,
+  ResolvedTrack,
+  ResolveLinkResponse,
+  RoomJoinAck,
+  RoomJoinPayload,
+  RoomSnapshot,
+  ServerToClientEvents,
+  SyncPingPayload,
+  SyncPongPayload,
+  TabAudioStartAck,
+  VoiceJoinAck,
+  VoicePeerSummary,
+  VoiceSignalReceivePayload,
+  VoiceSignalSendPayload,
+  VoiceStatePayload,
+  WebRTCSignalData,
+} from '../../shared/types.js';
+import {
+  P2P_AUDIO_SCHEME,
+  P2PFileShareController,
+  sanitizeP2PUploadTitle,
+  type StoredP2PAudioFile,
+} from './p2pFileShare.js';
+import type {
+  P2PFileProtocolMessage,
+  P2PWireMessage,
+  PeerDataConnection,
+  PeerDriverError,
+  PeerNode,
+  PeerTransportDriver,
+} from './types.js';
+
+const MAX_CHAT_HISTORY = 100;
+const MAX_CHAT_TEXT_LENGTH = 1000;
+
+const CLIENT_DEMO_TRACKS: DemoTrack[] = [
+  {
+    url: '/demo-tracks/dem-mua-sai-gon.wav',
+    title: 'Đêm Mưa Sài Gòn',
+    artist: 'NgheNhacChung Acoustic',
+    durationSec: 15,
+  },
+  {
+    url: '/demo-tracks/lofi-chieu-cuoi-tuan.wav',
+    title: 'Lofi Chiều Cuối Tuần',
+    artist: 'Sài Gòn Chill Beats',
+    durationSec: 14,
+  },
+  {
+    url: '/demo-tracks/song-bien-hoang-hon.wav',
+    title: 'Sóng Biển Hoàng Hôn',
+    artist: 'Acoustic Du Mục',
+    durationSec: 16,
+  },
+];
+
+const DIRECT_AUDIO_EXTS = new Set([
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.ogg',
+  '.aac',
+  '.flac',
+  '.opus',
+  '.weba',
+]);
+
+const YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+const SOUNDCLOUD_HOSTS = new Set([
+  'soundcloud.com',
+  'www.soundcloud.com',
+  'm.soundcloud.com',
+  'on.soundcloud.com',
+]);
+
+function randomId(len = 8): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint8Array(len);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < len; i++) {
+      out += chars[buf[i] % chars.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < len; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+function createUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${randomId(10)}`;
+}
+
+export function sanitizeP2PRoomId(raw?: string): string {
+  if (!raw || typeof raw !== 'string') {
+    return `phong-${randomId(6)}`;
+  }
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^[-\s_]+|[-\s_]+$/g, '')
+    .slice(0, 48);
+  return slug.length >= 2 ? slug : `phong-${randomId(6)}`;
+}
+
+export function buildHostPeerId(sanitizedRoomId: string): string {
+  const safe = sanitizedRoomId.replace(/[^a-z0-9-_]/gi, '-').replace(/^-+|-+$/g, '') || 'room';
+  return `nnc-v1-${safe}-host`;
+}
+
+export function buildGuestPeerId(sanitizedRoomId: string): string {
+  const safe = sanitizedRoomId.replace(/[^a-z0-9-_]/gi, '-').replace(/^-+|-+$/g, '') || 'room';
+  return `nnc-v1-${safe}-${randomId(6)}`;
+}
+
+function sanitizeNickname(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return 'Bạn nghe nhạc';
+  const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 32);
+  return cleaned || 'Bạn nghe nhạc';
+}
+
+function formatMmSs(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function computeLivePositionSec(playback: PlaybackState, nowMs: number): number {
+  if (!playback.currentTrack) return 0;
+  if (!playback.isPlaying) return Math.max(0, playback.positionSec);
+  const elapsedSec =
+    Math.max(0, (nowMs - playback.updatedAtServerMs) / 1000) * playback.playbackRate;
+  const rawPos = playback.positionSec + elapsedSec;
+  if (
+    typeof playback.currentTrack.durationSec === 'number' &&
+    playback.currentTrack.durationSec > 0
+  ) {
+    return Math.min(rawPos, playback.currentTrack.durationSec);
+  }
+  return rawPos;
+}
+
+function extractAck<T>(arg1?: unknown, arg2?: unknown): ((res: T) => void) | undefined {
+  if (typeof arg1 === 'function') return arg1 as (res: T) => void;
+  if (typeof arg2 === 'function') return arg2 as (res: T) => void;
+  return undefined;
+}
+
+function normalizeSignalData(payload: VoiceSignalSendPayload): WebRTCSignalData | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const src = payload.signal ?? payload;
+  const type = src.type;
+  if (type !== 'offer' && type !== 'answer' && type !== 'ice-candidate') {
+    return null;
+  }
+  return {
+    type,
+    sdp: src.sdp,
+    candidate: src.candidate,
+  };
+}
+
+function humanizeFilename(raw: string): string {
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  const withoutExt = decoded.replace(/\.[a-z0-9]{2,5}$/i, '');
+  const strippedPrefix = withoutExt.replace(/^\d{10,15}-[a-f0-9]{4,12}-/i, '');
+  const cleaned = strippedPrefix.replace(/[-_+]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'Bản nhạc âm thanh';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function extractYouTubeId(parsed: URL): string | null {
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'youtu.be' || host === 'www.youtu.be') {
+    const id = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
+    return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : null;
+  }
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+  const segs = parsed.pathname.split('/').filter(Boolean);
+  if (parsed.pathname === '/watch' || segs[0] === 'watch') {
+    const v = parsed.searchParams.get('v') ?? '';
+    return /^[A-Za-z0-9_-]{6,20}$/.test(v) ? v : null;
+  }
+  if (
+    (segs[0] === 'shorts' || segs[0] === 'embed' || segs[0] === 'live' || segs[0] === 'v') &&
+    segs[1]
+  ) {
+    return /^[A-Za-z0-9_-]{6,20}$/.test(segs[1]) ? segs[1] : null;
+  }
+  return null;
+}
+
+function resolveMusicLinkFallbackClient(rawUrl: string): ResolvedTrack {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) {
+    throw new Error('Đường dẫn nhạc trống hoặc quá dài.');
+  }
+
+  if (trimmed.startsWith(P2P_AUDIO_SCHEME)) {
+    const rest = trimmed.slice(P2P_AUDIO_SCHEME.length);
+    const slashIdx = rest.indexOf('/');
+    const filePart = slashIdx >= 0 ? rest.slice(slashIdx + 1) : rest;
+    return {
+      url: trimmed,
+      title: sanitizeP2PUploadTitle(filePart),
+      artist: 'Tệp chia sẻ P2P',
+      sourceType: 'upload',
+    };
+  }
+
+  if (trimmed.startsWith('/demo-tracks/') || trimmed.startsWith('/uploads/')) {
+    if (trimmed.includes('..') || trimmed.includes('\\') || /\s/.test(trimmed)) {
+      throw new Error('Đường dẫn tệp nội bộ không hợp lệ.');
+    }
+    const cleanPath = trimmed.split('?')[0].split('#')[0];
+    const baseName = cleanPath.split('/').pop() ?? '';
+    if (!baseName) {
+      throw new Error('Không tìm thấy tên tệp âm thanh.');
+    }
+    if (cleanPath.startsWith('/demo-tracks/')) {
+      const demo = CLIENT_DEMO_TRACKS.find((d) => d.url === cleanPath || d.url.endsWith(`/${baseName}`));
+      if (demo) {
+        return {
+          url: cleanPath,
+          title: demo.title,
+          artist: demo.artist,
+          durationSec: demo.durationSec,
+          sourceType: 'audio',
+        };
+      }
+      return {
+        url: cleanPath,
+        title: humanizeFilename(baseName),
+        artist: 'Nhạc mẫu',
+        sourceType: 'audio',
+      };
+    }
+    return {
+      url: cleanPath,
+      title: humanizeFilename(baseName),
+      artist: 'Tệp tải lên',
+      sourceType: 'upload',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Đường dẫn URL không đúng định dạng.');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Giao thức "${parsed.protocol}" không được hỗ trợ. Chỉ chấp nhận http:// hoặc https://.`
+    );
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'youtu.be' || host === 'www.youtu.be' || YOUTUBE_HOSTS.has(host)) {
+    const videoId = extractYouTubeId(parsed);
+    if (!videoId) {
+      throw new Error('Không tìm thấy mã video hợp lệ trong link YouTube.');
+    }
+    return {
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title: `YouTube Music (${videoId})`,
+      artist: 'YouTube',
+      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      sourceType: 'youtube',
+      externalId: videoId,
+    };
+  }
+
+  if (SOUNDCLOUD_HOSTS.has(host)) {
+    const segs = parsed.pathname.split('/').filter(Boolean);
+    if (segs.length === 0 || (host !== 'on.soundcloud.com' && segs.length < 2)) {
+      throw new Error('Link SoundCloud cần trỏ tới một bài nhạc cụ thể.');
+    }
+    return {
+      url: `${parsed.origin}${parsed.pathname}`,
+      title: humanizeFilename(segs[segs.length - 1]),
+      artist: segs.length >= 2 ? humanizeFilename(segs[0]) : 'SoundCloud',
+      sourceType: 'soundcloud',
+      externalId: segs.join('/'),
+    };
+  }
+
+  if (parsed.pathname.startsWith('/demo-tracks/') && !parsed.pathname.includes('..')) {
+    const baseName = parsed.pathname.split('/').pop() ?? 'demo.wav';
+    const demo = CLIENT_DEMO_TRACKS.find((d) => d.url.endsWith(`/${baseName}`));
+    return {
+      url: parsed.toString(),
+      title: demo?.title ?? humanizeFilename(baseName),
+      artist: demo?.artist ?? 'Nhạc mẫu',
+      durationSec: demo?.durationSec,
+      sourceType: 'audio',
+    };
+  }
+
+  if (parsed.pathname.startsWith('/uploads/') && !parsed.pathname.includes('..')) {
+    const baseName = parsed.pathname.split('/').pop() ?? 'upload.mp3';
+    return {
+      url: parsed.toString(),
+      title: humanizeFilename(baseName),
+      artist: 'Tệp tải lên',
+      sourceType: 'upload',
+    };
+  }
+
+  const dotIdx = parsed.pathname.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? parsed.pathname.slice(dotIdx).toLowerCase() : '';
+  if (DIRECT_AUDIO_EXTS.has(ext)) {
+    const baseName = parsed.pathname.split('/').pop() ?? 'audio.mp3';
+    return {
+      url: parsed.toString(),
+      title: humanizeFilename(baseName),
+      artist: parsed.hostname,
+      sourceType: 'audio',
+    };
+  }
+
+  throw new Error(
+    'Link nhạc chưa được hỗ trợ. Hãy dán link YouTube, SoundCloud hoặc link tệp âm thanh trực tiếp (.mp3, .wav, .m4a, .ogg, .aac, .flac).'
+  );
+}
+
+async function resolveTrackForP2PCoordinator(
+  rawUrl: string,
+  fetchFn?: typeof fetch
+): Promise<ResolvedTrack> {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed) {
+    throw new Error('Vui lòng nhập đường dẫn nhạc hợp lệ.');
+  }
+
+  // Local P2P audio files & static demo tracks resolve instantaneously without round-tripping
+  if (trimmed.startsWith(P2P_AUDIO_SCHEME) || trimmed.startsWith('/demo-tracks/')) {
+    return resolveMusicLinkFallbackClient(trimmed);
+  }
+
+  const activeFetch = fetchFn ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+  if (activeFetch) {
+    try {
+      const res = await activeFetch('/api/resolve-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: trimmed }),
+      });
+      if (res && typeof res.json === 'function') {
+        if (res.ok) {
+          const data = (await res.json()) as Partial<ResolveLinkResponse>;
+          if (data?.ok && data.track && typeof data.track.url === 'string') {
+            return data.track;
+          }
+        } else if (res.status >= 400 && res.status < 500 && res.status !== 404) {
+          const errData = (await res.json()) as Partial<ResolveLinkResponse>;
+          if (errData && errData.ok === false && typeof errData.error === 'string') {
+            throw new Error(errData.error);
+          }
+        }
+      }
+    } catch (err) {
+      // Re-throw explicit validation errors returned by /api/resolve-link
+      if (
+        err instanceof Error &&
+        (err.message.includes('không') ||
+          err.message.includes('chưa được hỗ trợ') ||
+          err.message.includes('hợp lệ') ||
+          err.message.includes('Giao thức'))
+      ) {
+        throw err;
+      }
+      // Otherwise fall back to offline client-side link resolution
+    }
+  }
+
+  return resolveMusicLinkFallbackClient(trimmed);
+}
+
+function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
+  return {
+    roomId: snap.roomId,
+    name: snap.name,
+    createdAt: snap.createdAt,
+    participants: snap.participants.map((p) => ({ ...p })),
+    queue: snap.queue.map((t) => ({ ...t })),
+    playback: {
+      ...snap.playback,
+      currentTrack: snap.playback.currentTrack ? { ...snap.playback.currentTrack } : null,
+    },
+    messages: snap.messages.map((m) => ({ ...m })),
+    activeTabStreamerSocketId: snap.activeTabStreamerSocketId,
+  };
+}
+
+// ============================================================================
+// Driver 1: Production WebRTC PeerJS Driver
+// ============================================================================
+
+export function parseConfiguredIceServers(envJson?: string): RTCIceServer[] {
+  const defaults: RTCIceServer[] = [
+    {
+      urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+    },
+  ];
+  const raw =
+    envJson ??
+    (typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_ICE_SERVERS_JSON as string | undefined)
+      : undefined);
+
+  if (!raw || typeof raw !== 'string' || !raw.trim()) {
+    return defaults;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return [...defaults, ...(parsed as RTCIceServer[])];
+    }
+  } catch {
+    // ignore malformed VITE_ICE_SERVERS_JSON and keep STUN defaults
+  }
+  return defaults;
+}
+
+export interface PeerJsDriverOptions {
+  iceServers?: RTCIceServer[];
+  host?: string;
+  port?: number;
+  path?: string;
+  secure?: boolean;
+}
+
+export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTransportDriver {
+  const iceServers = options.iceServers ?? parseConfiguredIceServers();
+
+  const wrapDataConnection = (rawConn: {
+    peer: string;
+    open: boolean;
+    send: (data: unknown) => void;
+    close: () => void;
+    on: (ev: string, fn: (...args: unknown[]) => void) => void;
+    off?: (ev: string, fn: (...args: unknown[]) => void) => void;
+  }): PeerDataConnection => {
+    const dataHandlers = new Set<(data: unknown) => void>();
+    const openHandlers = new Set<() => void>();
+    const closeHandlers = new Set<() => void>();
+    const errorHandlers = new Set<(err: Error) => void>();
+    const pendingPayloads: unknown[] = [];
+    let isOpen = Boolean(rawConn.open);
+    let isClosed = false;
+
+    const flushPending = () => {
+      while (pendingPayloads.length > 0 && isOpen && !isClosed) {
+        const next = pendingPayloads.shift();
+        try {
+          rawConn.send(next);
+        } catch (err) {
+          for (const h of errorHandlers) {
+            h(err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      }
+    };
+
+    rawConn.on('open', () => {
+      isOpen = true;
+      flushPending();
+      for (const h of openHandlers) h();
+    });
+
+    rawConn.on('data', (payload: unknown) => {
+      for (const h of dataHandlers) h(payload);
+    });
+
+    rawConn.on('close', () => {
+      if (isClosed) return;
+      isClosed = true;
+      isOpen = false;
+      for (const h of closeHandlers) h();
+    });
+
+    rawConn.on('error', (err: unknown) => {
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      for (const h of errorHandlers) h(normalized);
+    });
+
+    return {
+      get peerId() {
+        return rawConn.peer;
+      },
+      get open() {
+        return isOpen && !isClosed;
+      },
+      send(data: unknown) {
+        if (isClosed) return;
+        if (!isOpen) {
+          pendingPayloads.push(data);
+          return;
+        }
+        rawConn.send(data);
+      },
+      close() {
+        if (isClosed) return;
+        isClosed = true;
+        isOpen = false;
+        try {
+          rawConn.close();
+        } catch {
+          // ignore
+        }
+      },
+      onData(handler) {
+        dataHandlers.add(handler);
+        return () => dataHandlers.delete(handler);
+      },
+      onOpen(handler) {
+        openHandlers.add(handler);
+        if (isOpen && !isClosed) {
+          queueMicrotask(() => {
+            if (isOpen && !isClosed && openHandlers.has(handler)) {
+              handler();
+            }
+          });
+        }
+        return () => openHandlers.delete(handler);
+      },
+      onClose(handler) {
+        closeHandlers.add(handler);
+        return () => closeHandlers.delete(handler);
+      },
+      onError(handler) {
+        errorHandlers.add(handler);
+        return () => errorHandlers.delete(handler);
+      },
+    };
+  };
+
+  return {
+    name: 'peerjs',
+    async acquirePeer(requestedId: string): Promise<PeerNode> {
+      const peerModule = await import('peerjs');
+      const PeerCtor = peerModule.Peer ?? peerModule.default;
+
+      return new Promise<PeerNode>((resolve, reject) => {
+        const peerConfig: Record<string, unknown> = {
+          config: { iceServers },
+        };
+        if (options.host) peerConfig.host = options.host;
+        if (typeof options.port === 'number') peerConfig.port = options.port;
+        if (options.path) peerConfig.path = options.path;
+        if (typeof options.secure === 'boolean') peerConfig.secure = options.secure;
+
+        const peer = new PeerCtor(requestedId, peerConfig);
+        let settled = false;
+        let destroyed = false;
+
+        const incomingHandlers = new Set<(conn: PeerDataConnection) => void>();
+        const disconnectedHandlers = new Set<() => void>();
+        const errorHandlers = new Set<(err: PeerDriverError) => void>();
+
+        peer.on('connection', (conn) => {
+          const wrapped = wrapDataConnection(conn as unknown as Parameters<typeof wrapDataConnection>[0]);
+          for (const h of incomingHandlers) h(wrapped);
+        });
+
+        peer.on('disconnected', () => {
+          for (const h of disconnectedHandlers) h();
+        });
+
+        peer.on('error', (err: Error & { type?: string }) => {
+          if (!settled) {
+            settled = true;
+            destroyed = true;
+            try {
+              peer.destroy();
+            } catch {
+              // ignore
+            }
+            reject(err);
+            return;
+          }
+          for (const h of errorHandlers) h(err);
+        });
+
+        peer.on('open', (openedId: string) => {
+          if (settled) return;
+          settled = true;
+
+          const node: PeerNode = {
+            get id() {
+              return openedId || requestedId;
+            },
+            get destroyed() {
+              return destroyed || peer.destroyed;
+            },
+            connect(targetPeerId: string): PeerDataConnection {
+              const rawConn = peer.connect(targetPeerId, {
+                reliable: true,
+                serialization: 'json',
+              });
+              return wrapDataConnection(
+                rawConn as unknown as Parameters<typeof wrapDataConnection>[0]
+              );
+            },
+            onIncomingConnection(handler) {
+              incomingHandlers.add(handler);
+              return () => incomingHandlers.delete(handler);
+            },
+            onDisconnected(handler) {
+              disconnectedHandlers.add(handler);
+              return () => disconnectedHandlers.delete(handler);
+            },
+            onError(handler) {
+              errorHandlers.add(handler);
+              return () => errorHandlers.delete(handler);
+            },
+            destroy() {
+              if (destroyed) return;
+              destroyed = true;
+              try {
+                peer.destroy();
+              } catch {
+                // ignore
+              }
+            },
+          };
+
+          resolve(node);
+        });
+      });
+    },
+  };
+}
+
+// ============================================================================
+// Driver 2: Deterministic In-Memory + Same-Origin BroadcastChannel P2P Driver
+// ============================================================================
+
+interface LocalBusFrame {
+  busVersion: 1;
+  senderToken: string;
+  kind:
+    | 'claim-probe'
+    | 'claim-conflict'
+    | 'conn-open'
+    | 'conn-accept'
+    | 'conn-reject'
+    | 'conn-data'
+    | 'conn-close'
+    | 'peer-destroyed';
+  peerId?: string;
+  probeId?: string;
+  connId?: string;
+  fromPeerId?: string;
+  toPeerId?: string;
+  payload?: unknown;
+}
+
+export interface InMemoryP2PNetwork {
+  createDriver: () => PeerTransportDriver;
+  getActivePeerIds: () => string[];
+  destroyAll: () => void;
+}
+
+export function createInMemoryP2PNetwork(options?: {
+  enableBroadcastChannel?: boolean;
+  channelName?: string;
+}): InMemoryP2PNetwork {
+  const enableBC =
+    Boolean(options?.enableBroadcastChannel) && typeof BroadcastChannel !== 'undefined';
+  const channelName = options?.channelName ?? 'nnc-p2p-local-bus-v1';
+
+  interface InternalLocalConn {
+    connId: string;
+    localPeerId: string;
+    remotePeerId: string;
+    isOpen: boolean;
+    isClosed: boolean;
+    pendingOutgoing: unknown[];
+    dataHandlers: Set<(data: unknown) => void>;
+    openHandlers: Set<() => void>;
+    closeHandlers: Set<() => void>;
+    errorHandlers: Set<(err: Error) => void>;
+    markOpen: () => void;
+    deliverData: (data: unknown) => void;
+    markClosed: () => void;
+    markError: (err: Error) => void;
+  }
+
+  interface InternalLocalNode {
+    peerId: string;
+    token: string;
+    destroyed: boolean;
+    incomingHandlers: Set<(conn: PeerDataConnection) => void>;
+    disconnectedHandlers: Set<() => void>;
+    errorHandlers: Set<(err: PeerDriverError) => void>;
+    connections: Map<string, InternalLocalConn>;
+    bc: BroadcastChannel | null;
+    cleanupNode: () => void;
+  }
+
+  const localNodes = new Map<string, InternalLocalNode>();
+  const subscribers = new Set<(frame: LocalBusFrame) => void>();
+
+  const dispatchBusFrame = (frame: LocalBusFrame, bc?: BroadcastChannel | null) => {
+    for (const sub of subscribers) {
+      queueMicrotask(() => sub(frame));
+    }
+    if (bc) {
+      try {
+        bc.postMessage(frame);
+      } catch {
+        // ignore structured clone issues
+      }
+    }
+  };
+
+  const buildUnavailableError = (requestedId: string): PeerDriverError => {
+    const err = new Error(`ID "${requestedId}" is taken`) as PeerDriverError;
+    err.type = 'unavailable-id';
+    return err;
+  };
+
+  const createDriver = (): PeerTransportDriver => ({
+    name: 'local',
+    async acquirePeer(requestedId: string): Promise<PeerNode> {
+      if (localNodes.has(requestedId)) {
+        throw buildUnavailableError(requestedId);
+      }
+
+      const token = `tok-${randomId(10)}`;
+      const bc = enableBC ? new BroadcastChannel(channelName) : null;
+
+      if (bc) {
+        const probeId = `prb-${randomId(8)}`;
+        const conflictDetected = await new Promise<boolean>((resolve) => {
+          let done = false;
+          const onMsg = (ev: MessageEvent<LocalBusFrame>) => {
+            const msg = ev.data;
+            if (!msg || msg.busVersion !== 1 || msg.senderToken === token) return;
+            if (
+              msg.kind === 'claim-conflict' &&
+              msg.peerId === requestedId &&
+              msg.probeId === probeId
+            ) {
+              if (!done) {
+                done = true;
+                bc.removeEventListener('message', onMsg);
+                resolve(true);
+              }
+            }
+          };
+          bc.addEventListener('message', onMsg);
+          bc.postMessage({
+            busVersion: 1,
+            senderToken: token,
+            kind: 'claim-probe',
+            peerId: requestedId,
+            probeId,
+          } satisfies LocalBusFrame);
+
+          setTimeout(() => {
+            if (!done) {
+              done = true;
+              bc.removeEventListener('message', onMsg);
+              resolve(false);
+            }
+          }, 30);
+        });
+
+        if (conflictDetected || localNodes.has(requestedId)) {
+          bc.close();
+          throw buildUnavailableError(requestedId);
+        }
+      }
+
+      if (localNodes.has(requestedId)) {
+        bc?.close();
+        throw buildUnavailableError(requestedId);
+      }
+
+      const incomingHandlers = new Set<(conn: PeerDataConnection) => void>();
+      const disconnectedHandlers = new Set<() => void>();
+      const errorHandlers = new Set<(err: PeerDriverError) => void>();
+      const connections = new Map<string, InternalLocalConn>();
+
+      const makeConnectionObject = (
+        connId: string,
+        remotePeerId: string,
+        initiallyOpen: boolean
+      ): { internal: InternalLocalConn; publicConn: PeerDataConnection } => {
+        const dataHandlers = new Set<(data: unknown) => void>();
+        const openHandlers = new Set<() => void>();
+        const closeHandlers = new Set<() => void>();
+        const connErrHandlers = new Set<(err: Error) => void>();
+        const pendingOutgoing: unknown[] = [];
+
+        const internal: InternalLocalConn = {
+          connId,
+          localPeerId: requestedId,
+          remotePeerId,
+          isOpen: initiallyOpen,
+          isClosed: false,
+          pendingOutgoing,
+          dataHandlers,
+          openHandlers,
+          closeHandlers,
+          errorHandlers: connErrHandlers,
+          markOpen() {
+            if (internal.isClosed || internal.isOpen) return;
+            internal.isOpen = true;
+            while (internal.pendingOutgoing.length > 0 && !internal.isClosed) {
+              const item = internal.pendingOutgoing.shift();
+              dispatchBusFrame(
+                {
+                  busVersion: 1,
+                  senderToken: token,
+                  kind: 'conn-data',
+                  connId,
+                  fromPeerId: requestedId,
+                  toPeerId: remotePeerId,
+                  payload: item,
+                },
+                bc
+              );
+            }
+            for (const h of openHandlers) h();
+          },
+          deliverData(data: unknown) {
+            if (internal.isClosed) return;
+            const cloned =
+              typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data));
+            for (const h of dataHandlers) h(cloned);
+          },
+          markClosed() {
+            if (internal.isClosed) return;
+            internal.isClosed = true;
+            internal.isOpen = false;
+            connections.delete(connId);
+            for (const h of closeHandlers) h();
+          },
+          markError(err: Error) {
+            for (const h of connErrHandlers) h(err);
+          },
+        };
+
+        connections.set(connId, internal);
+
+        const publicConn: PeerDataConnection = {
+          get peerId() {
+            return remotePeerId;
+          },
+          get open() {
+            return internal.isOpen && !internal.isClosed;
+          },
+          send(data: unknown) {
+            if (internal.isClosed || nodeRecord.destroyed) return;
+            if (!internal.isOpen) {
+              internal.pendingOutgoing.push(data);
+              return;
+            }
+            dispatchBusFrame(
+              {
+                busVersion: 1,
+                senderToken: token,
+                kind: 'conn-data',
+                connId,
+                fromPeerId: requestedId,
+                toPeerId: remotePeerId,
+                payload: data,
+              },
+              bc
+            );
+          },
+          close() {
+            if (internal.isClosed) return;
+            dispatchBusFrame(
+              {
+                busVersion: 1,
+                senderToken: token,
+                kind: 'conn-close',
+                connId,
+                fromPeerId: requestedId,
+                toPeerId: remotePeerId,
+              },
+              bc
+            );
+            internal.markClosed();
+          },
+          onData(handler) {
+            dataHandlers.add(handler);
+            return () => dataHandlers.delete(handler);
+          },
+          onOpen(handler) {
+            openHandlers.add(handler);
+            if (internal.isOpen && !internal.isClosed) {
+              queueMicrotask(() => {
+                if (internal.isOpen && !internal.isClosed && openHandlers.has(handler)) {
+                  handler();
+                }
+              });
+            }
+            return () => openHandlers.delete(handler);
+          },
+          onClose(handler) {
+            closeHandlers.add(handler);
+            return () => closeHandlers.delete(handler);
+          },
+          onError(handler) {
+            connErrHandlers.add(handler);
+            return () => connErrHandlers.delete(handler);
+          },
+        };
+
+        return { internal, publicConn };
+      };
+
+      const handleBusFrame = (frame: LocalBusFrame) => {
+        if (!frame || frame.busVersion !== 1 || nodeRecord.destroyed) return;
+        if (frame.senderToken === token) return;
+
+        if (frame.kind === 'claim-probe' && frame.peerId === requestedId) {
+          bc?.postMessage({
+            busVersion: 1,
+            senderToken: token,
+            kind: 'claim-conflict',
+            peerId: requestedId,
+            probeId: frame.probeId,
+          } satisfies LocalBusFrame);
+          return;
+        }
+
+        if (frame.kind === 'conn-open' && frame.toPeerId === requestedId && frame.connId && frame.fromPeerId) {
+          const { internal, publicConn } = makeConnectionObject(frame.connId, frame.fromPeerId, true);
+          for (const h of incomingHandlers) {
+            h(publicConn);
+          }
+          dispatchBusFrame(
+            {
+              busVersion: 1,
+              senderToken: token,
+              kind: 'conn-accept',
+              connId: frame.connId,
+              fromPeerId: requestedId,
+              toPeerId: frame.fromPeerId,
+            },
+            bc
+          );
+          for (const h of internal.openHandlers) h();
+          return;
+        }
+
+        if (frame.kind === 'conn-accept' && frame.toPeerId === requestedId && frame.connId) {
+          const existing = connections.get(frame.connId);
+          existing?.markOpen();
+          return;
+        }
+
+        if (frame.kind === 'conn-reject' && frame.toPeerId === requestedId && frame.connId) {
+          const existing = connections.get(frame.connId);
+          if (existing) {
+            existing.markError(new Error(`Could not connect to peer ${existing.remotePeerId}`));
+            existing.markClosed();
+          }
+          return;
+        }
+
+        if (frame.kind === 'conn-data' && frame.toPeerId === requestedId && frame.connId) {
+          const existing = connections.get(frame.connId);
+          existing?.deliverData(frame.payload);
+          return;
+        }
+
+        if (frame.kind === 'conn-close' && frame.toPeerId === requestedId && frame.connId) {
+          const existing = connections.get(frame.connId);
+          existing?.markClosed();
+          return;
+        }
+
+        if (frame.kind === 'peer-destroyed' && frame.peerId) {
+          for (const c of Array.from(connections.values())) {
+            if (c.remotePeerId === frame.peerId) {
+              c.markClosed();
+            }
+          }
+        }
+      };
+
+      const onBcMessage = (ev: MessageEvent<LocalBusFrame>) => {
+        handleBusFrame(ev.data);
+      };
+      bc?.addEventListener('message', onBcMessage);
+      subscribers.add(handleBusFrame);
+
+      const handleBeforeUnload = () => {
+        nodeRecord.cleanupNode();
+      };
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('beforeunload', handleBeforeUnload);
+      }
+
+      const nodeRecord: InternalLocalNode = {
+        peerId: requestedId,
+        token,
+        destroyed: false,
+        incomingHandlers,
+        disconnectedHandlers,
+        errorHandlers,
+        connections,
+        bc,
+        cleanupNode() {
+          if (nodeRecord.destroyed) return;
+          nodeRecord.destroyed = true;
+          localNodes.delete(requestedId);
+          subscribers.delete(handleBusFrame);
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+          }
+
+          dispatchBusFrame(
+            {
+              busVersion: 1,
+              senderToken: token,
+              kind: 'peer-destroyed',
+              peerId: requestedId,
+            },
+            bc
+          );
+
+          for (const c of Array.from(connections.values())) {
+            c.markClosed();
+          }
+          connections.clear();
+          if (bc) {
+            bc.removeEventListener('message', onBcMessage);
+            bc.close();
+          }
+        },
+      };
+
+      localNodes.set(requestedId, nodeRecord);
+
+      return {
+        get id() {
+          return requestedId;
+        },
+        get destroyed() {
+          return nodeRecord.destroyed;
+        },
+        connect(targetPeerId: string): PeerDataConnection {
+          const connId = `c-${randomId(10)}`;
+          const { internal, publicConn } = makeConnectionObject(connId, targetPeerId, false);
+
+          if (!enableBC && !localNodes.has(targetPeerId)) {
+            queueMicrotask(() => {
+              const peerUnavailableErr = new Error(
+                `Could not connect to peer ${targetPeerId}`
+              ) as PeerDriverError;
+              peerUnavailableErr.type = 'peer-unavailable';
+              internal.markError(peerUnavailableErr);
+              internal.markClosed();
+              for (const h of errorHandlers) h(peerUnavailableErr);
+            });
+            return publicConn;
+          }
+
+          queueMicrotask(() => {
+            if (nodeRecord.destroyed || internal.isClosed) return;
+            dispatchBusFrame(
+              {
+                busVersion: 1,
+                senderToken: token,
+                kind: 'conn-open',
+                connId,
+                fromPeerId: requestedId,
+                toPeerId: targetPeerId,
+              },
+              bc
+            );
+
+            if (enableBC && !localNodes.has(targetPeerId)) {
+              setTimeout(() => {
+                if (!internal.isOpen && !internal.isClosed) {
+                  const err = new Error(
+                    `Could not connect to peer ${targetPeerId}`
+                  ) as PeerDriverError;
+                  err.type = 'peer-unavailable';
+                  internal.markError(err);
+                  internal.markClosed();
+                  for (const h of errorHandlers) h(err);
+                }
+              }, 120);
+            }
+          });
+
+          return publicConn;
+        },
+        onIncomingConnection(handler) {
+          incomingHandlers.add(handler);
+          return () => incomingHandlers.delete(handler);
+        },
+        onDisconnected(handler) {
+          disconnectedHandlers.add(handler);
+          return () => disconnectedHandlers.delete(handler);
+        },
+        onError(handler) {
+          errorHandlers.add(handler);
+          return () => errorHandlers.delete(handler);
+        },
+        destroy() {
+          nodeRecord.cleanupNode();
+        },
+      };
+    },
+  });
+
+  return {
+    createDriver,
+    getActivePeerIds() {
+      return Array.from(localNodes.keys());
+    },
+    destroyAll() {
+      for (const n of Array.from(localNodes.values())) {
+        n.cleanupNode();
+      }
+      localNodes.clear();
+    },
+  };
+}
+
+let sharedBrowserLocalNetwork: InMemoryP2PNetwork | null = null;
+
+export function createLocalBroadcastDriver(): PeerTransportDriver {
+  if (!sharedBrowserLocalNetwork) {
+    sharedBrowserLocalNetwork = createInMemoryP2PNetwork({
+      enableBroadcastChannel: true,
+    });
+  }
+  return sharedBrowserLocalNetwork.createDriver();
+}
+
+// ============================================================================
+// P2P Room Coordinator State Machine (Runs inside Host Peer)
+// ============================================================================
+
+interface CoordinatorState {
+  roomId: string;
+  name: string;
+  createdAt: number;
+  participants: Map<string, Participant>;
+  queue: RoomSnapshot['queue'];
+  playback: PlaybackState;
+  messages: ChatMessage[];
+  activeTabStreamerSocketId: string | null;
+}
+
+class P2PRoomCoordinator {
+  private readonly state: CoordinatorState;
+  private readonly nowFn: () => number;
+
+  constructor(
+    roomId: string,
+    nowFn: () => number,
+    seedSnapshot?: RoomSnapshot | null,
+    roomName?: string
+  ) {
+    this.nowFn = nowFn;
+    const now = this.nowFn();
+
+    if (seedSnapshot) {
+      const pMap = new Map<string, Participant>();
+      for (const p of seedSnapshot.participants) {
+        pMap.set(p.socketId, { ...p });
+      }
+      this.state = {
+        roomId: seedSnapshot.roomId,
+        name: seedSnapshot.name,
+        createdAt: seedSnapshot.createdAt,
+        participants: pMap,
+        queue: seedSnapshot.queue.map((t) => ({ ...t })),
+        playback: {
+          ...seedSnapshot.playback,
+          currentTrack: seedSnapshot.playback.currentTrack
+            ? { ...seedSnapshot.playback.currentTrack }
+            : null,
+        },
+        messages: seedSnapshot.messages.map((m) => ({ ...m })),
+        activeTabStreamerSocketId: seedSnapshot.activeTabStreamerSocketId,
+      };
+    } else {
+      this.state = {
+        roomId,
+        name: roomName?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
+        createdAt: now,
+        participants: new Map(),
+        queue: [],
+        playback: {
+          currentTrack: null,
+          isPlaying: false,
+          positionSec: 0,
+          updatedAtServerMs: now,
+          playbackRate: 1,
+        },
+        messages: [],
+        activeTabStreamerSocketId: null,
+      };
+    }
+  }
+
+  public getSnapshot(): RoomSnapshot {
+    return {
+      roomId: this.state.roomId,
+      name: this.state.name,
+      createdAt: this.state.createdAt,
+      participants: this.getParticipantsList(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+      playback: this.clonePlayback(),
+      messages: this.state.messages.map((m) => ({ ...m })),
+      activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
+    };
+  }
+
+  public hasParticipant(socketId: string): boolean {
+    return this.state.participants.has(socketId);
+  }
+
+  public getParticipant(socketId: string): Participant | undefined {
+    return this.state.participants.get(socketId);
+  }
+
+  public upsertRejoinedParticipant(participant: Participant): RoomSnapshot {
+    this.state.participants.set(participant.socketId, { ...participant });
+    return this.getSnapshot();
+  }
+
+  public joinParticipant(params: {
+    socketId: string;
+    userId?: string;
+    nickname: string;
+  }): {
+    room: RoomSnapshot;
+    participant: Participant;
+    systemMessage: ChatMessage;
+    activeTabStreamerSocketId: string | null;
+  } {
+    const now = this.nowFn();
+    const nickname = sanitizeNickname(params.nickname);
+    const userId =
+      typeof params.userId === 'string' && params.userId.trim()
+        ? params.userId.trim().slice(0, 64)
+        : createUuid();
+
+    const existing = this.state.participants.get(params.socketId);
+    const participant: Participant = {
+      socketId: params.socketId,
+      userId,
+      nickname,
+      joinedAt: existing?.joinedAt ?? now,
+      inVoice: existing?.inVoice ?? false,
+      isMuted: existing?.isMuted ?? false,
+      isDeafened: existing?.isDeafened ?? false,
+      isSharingTabAudio: existing?.isSharingTabAudio ?? false,
+    };
+
+    this.state.participants.set(params.socketId, participant);
+    const systemMessage = this.appendMessage({
+      senderId: 'system',
+      senderName: 'Hệ thống',
+      text: `${nickname} đã tham gia phòng nghe nhạc.`,
+      kind: 'system',
+    });
+
+    return {
+      room: this.getSnapshot(),
+      participant: { ...participant },
+      systemMessage,
+      activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
+    };
+  }
+
+  public removeParticipant(socketId: string): {
+    participant: Participant;
+    wasInVoice: boolean;
+    wasTabStreamer: boolean;
+    systemMessage: ChatMessage;
+    participants: Participant[];
+    playbackChanged: boolean;
+    playback: PlaybackState;
+    queue: RoomSnapshot['queue'];
+  } | null {
+    const participant = this.state.participants.get(socketId);
+    if (!participant) return null;
+
+    this.state.participants.delete(socketId);
+    const wasInVoice = participant.inVoice;
+    const wasTabStreamer =
+      this.state.activeTabStreamerSocketId === socketId || participant.isSharingTabAudio;
+    let playbackChanged = false;
+
+    if (this.state.activeTabStreamerSocketId === socketId) {
+      this.state.activeTabStreamerSocketId = null;
+      if (this.state.playback.currentTrack?.sourceType === 'tab-stream') {
+        this.advanceToNext('Hệ thống', 'Luồng chia sẻ âm thanh Tab đã kết thúc');
+        playbackChanged = true;
+      }
+    }
+
+    const systemMessage = this.appendMessage({
+      senderId: 'system',
+      senderName: 'Hệ thống',
+      text: `${participant.nickname} đã rời phòng.`,
+      kind: 'system',
+    });
+
+    return {
+      participant,
+      wasInVoice,
+      wasTabStreamer,
+      systemMessage,
+      participants: this.getParticipantsList(),
+      playbackChanged,
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public updateNickname(socketId: string, rawNickname: string) {
+    const p = this.state.participants.get(socketId);
+    if (!p) return null;
+    p.nickname = sanitizeNickname(rawNickname);
+    return {
+      nickname: p.nickname,
+      participants: this.getParticipantsList(),
+    };
+  }
+
+  public addTrack(
+    socketId: string,
+    resolved: ResolvedTrack,
+    playNow: boolean
+  ) {
+    const p = this.state.participants.get(socketId);
+    const addedBy = p?.nickname ?? 'Bạn nghe nhạc';
+    const now = this.nowFn();
+
+    const track = {
+      ...resolved,
+      id: createUuid(),
+      addedBy,
+      addedAt: now,
+    };
+
+    let stoppedTabStreamerSocketId: string | null = null;
+    const shouldPlayImmediately = playNow || this.state.playback.currentTrack === null;
+
+    if (shouldPlayImmediately) {
+      if (this.state.activeTabStreamerSocketId) {
+        stoppedTabStreamerSocketId = this.state.activeTabStreamerSocketId;
+        const prev = this.state.participants.get(stoppedTabStreamerSocketId);
+        if (prev) prev.isSharingTabAudio = false;
+        this.state.activeTabStreamerSocketId = null;
+      }
+
+      this.state.playback = {
+        currentTrack: track,
+        isPlaying: true,
+        positionSec: 0,
+        updatedAtServerMs: now,
+        playbackRate: 1,
+        controllerName: addedBy,
+        lastAction: `${addedBy} đang phát "${track.title}"`,
+      };
+    } else {
+      this.state.queue.push(track);
+    }
+
+    return {
+      track: { ...track },
+      startedImmediately: shouldPlayImmediately,
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+      stoppedTabStreamerSocketId,
+    };
+  }
+
+  public removeTrack(trackId: string) {
+    const idx = this.state.queue.findIndex((t) => t.id === trackId);
+    if (idx !== -1) {
+      this.state.queue.splice(idx, 1);
+    }
+    return {
+      removed: idx !== -1,
+      queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public playTrackFromQueue(socketId: string, trackId: string) {
+    const idx = this.state.queue.findIndex((t) => t.id === trackId);
+    if (idx === -1) return null;
+    const [selected] = this.state.queue.splice(idx, 1);
+    const actor = this.state.participants.get(socketId)?.nickname ?? 'Bạn nghe nhạc';
+    const now = this.nowFn();
+
+    if (this.state.activeTabStreamerSocketId) {
+      const prev = this.state.participants.get(this.state.activeTabStreamerSocketId);
+      if (prev) prev.isSharingTabAudio = false;
+      this.state.activeTabStreamerSocketId = null;
+    }
+
+    this.state.playback = {
+      currentTrack: selected,
+      isPlaying: true,
+      positionSec: 0,
+      updatedAtServerMs: now,
+      playbackRate: 1,
+      controllerName: actor,
+      lastAction: `${actor} đã chọn phát "${selected.title}"`,
+    };
+
+    return {
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public play(socketId: string, requestedPositionSec?: number) {
+    const actor = this.state.participants.get(socketId)?.nickname ?? 'Bạn nghe nhạc';
+    const now = this.nowFn();
+    let queueChanged = false;
+
+    if (!this.state.playback.currentTrack && this.state.queue.length > 0) {
+      const next = this.state.queue.shift()!;
+      queueChanged = true;
+      this.state.playback = {
+        currentTrack: next,
+        isPlaying: true,
+        positionSec: 0,
+        updatedAtServerMs: now,
+        playbackRate: 1,
+        controllerName: actor,
+        lastAction: `${actor} bắt đầu phát "${next.title}"`,
+      };
+    } else if (this.state.playback.currentTrack) {
+      const pos =
+        typeof requestedPositionSec === 'number' && Number.isFinite(requestedPositionSec)
+          ? Math.max(0, requestedPositionSec)
+          : computeLivePositionSec(this.state.playback, now);
+      this.state.playback = {
+        ...this.state.playback,
+        isPlaying: true,
+        positionSec: pos,
+        updatedAtServerMs: now,
+        controllerName: actor,
+        lastAction: `${actor} đã tiếp tục phát`,
+      };
+    }
+
+    return {
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+      queueChanged,
+    };
+  }
+
+  public pause(socketId: string, requestedPositionSec?: number) {
+    const actor = this.state.participants.get(socketId)?.nickname ?? 'Bạn nghe nhạc';
+    const now = this.nowFn();
+
+    if (this.state.playback.currentTrack) {
+      const pos =
+        typeof requestedPositionSec === 'number' && Number.isFinite(requestedPositionSec)
+          ? Math.max(0, requestedPositionSec)
+          : computeLivePositionSec(this.state.playback, now);
+      this.state.playback = {
+        ...this.state.playback,
+        isPlaying: false,
+        positionSec: pos,
+        updatedAtServerMs: now,
+        controllerName: actor,
+        lastAction: `${actor} đã tạm dừng tại ${formatMmSs(pos)}`,
+      };
+    }
+
+    return {
+      playback: this.clonePlayback(),
+    };
+  }
+
+  public seek(socketId: string, positionSec: number) {
+    const actor = this.state.participants.get(socketId)?.nickname ?? 'Bạn nghe nhạc';
+    const now = this.nowFn();
+    const safePos = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
+
+    if (this.state.playback.currentTrack) {
+      this.state.playback = {
+        ...this.state.playback,
+        positionSec: safePos,
+        updatedAtServerMs: now,
+        controllerName: actor,
+        lastAction: `${actor} vừa tua đến ${formatMmSs(safePos)}`,
+      };
+    }
+
+    return {
+      playback: this.clonePlayback(),
+    };
+  }
+
+  public skipNext(socketId: string) {
+    const actor = this.state.participants.get(socketId)?.nickname ?? 'Bạn nghe nhạc';
+    this.advanceToNext(actor, `${actor} đã chuyển sang bài tiếp theo`);
+    return {
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public handleTrackEnded(trackId: string) {
+    if (
+      !trackId ||
+      !this.state.playback.currentTrack ||
+      this.state.playback.currentTrack.id !== trackId
+    ) {
+      return {
+        advanced: false,
+        playback: this.clonePlayback(),
+        queue: this.state.queue.map((t) => ({ ...t })),
+      };
+    }
+
+    this.advanceToNext('Hệ thống', 'Tự động chuyển bài tiếp theo');
+    return {
+      advanced: true,
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public addChatMessage(socketId: string, rawText: string): ChatMessage | null {
+    if (typeof rawText !== 'string') return null;
+    const trimmed = rawText.trim().slice(0, MAX_CHAT_TEXT_LENGTH);
+    if (!trimmed) return null;
+    const p = this.state.participants.get(socketId);
+    return this.appendMessage({
+      senderId: p?.userId ?? socketId,
+      senderName: p?.nickname ?? 'Bạn nghe nhạc',
+      text: trimmed,
+      kind: 'user',
+    });
+  }
+
+  public createReaction(socketId: string, rawEmoji: string): ReactionEvent | null {
+    if (typeof rawEmoji !== 'string') return null;
+    const emoji = rawEmoji.trim().slice(0, 16);
+    if (!emoji) return null;
+    const p = this.state.participants.get(socketId);
+    return {
+      id: createUuid(),
+      roomId: this.state.roomId,
+      senderId: p?.userId ?? socketId,
+      senderName: p?.nickname ?? 'Bạn nghe nhạc',
+      emoji,
+      createdAt: this.nowFn(),
+    };
+  }
+
+  public joinVoice(socketId: string, initialState?: { isMuted?: boolean; isDeafened?: boolean }) {
+    const p = this.state.participants.get(socketId);
+    if (!p) return null;
+
+    const existingPeers: VoicePeerSummary[] = [];
+    for (const peer of this.state.participants.values()) {
+      if (peer.socketId !== socketId && peer.inVoice) {
+        existingPeers.push({
+          socketId: peer.socketId,
+          userId: peer.userId,
+          nickname: peer.nickname,
+          isMuted: peer.isMuted,
+          isDeafened: peer.isDeafened,
+        });
+      }
+    }
+
+    p.inVoice = true;
+    p.isMuted = Boolean(initialState?.isMuted);
+    p.isDeafened = Boolean(initialState?.isDeafened);
+
+    return {
+      participant: { ...p },
+      existingPeers,
+      participants: this.getParticipantsList(),
+    };
+  }
+
+  public leaveVoice(socketId: string) {
+    const p = this.state.participants.get(socketId);
+    if (!p) return null;
+    const wasInVoice = p.inVoice;
+    p.inVoice = false;
+    p.isMuted = false;
+    p.isDeafened = false;
+    return {
+      participant: { ...p },
+      wasInVoice,
+      participants: this.getParticipantsList(),
+    };
+  }
+
+  public updateVoiceState(socketId: string, state: { isMuted: boolean; isDeafened: boolean }) {
+    const p = this.state.participants.get(socketId);
+    if (!p) return null;
+    p.isMuted = Boolean(state.isMuted);
+    p.isDeafened = Boolean(state.isDeafened);
+    return {
+      participant: { ...p },
+      participants: this.getParticipantsList(),
+    };
+  }
+
+  public startTabAudio(socketId: string, rawTitle?: string) {
+    const p = this.state.participants.get(socketId);
+    if (!p) return null;
+
+    let previousStreamerSocketId: string | null = null;
+    if (
+      this.state.activeTabStreamerSocketId &&
+      this.state.activeTabStreamerSocketId !== socketId
+    ) {
+      previousStreamerSocketId = this.state.activeTabStreamerSocketId;
+      const prev = this.state.participants.get(previousStreamerSocketId);
+      if (prev) prev.isSharingTabAudio = false;
+    }
+
+    p.isSharingTabAudio = true;
+    this.state.activeTabStreamerSocketId = socketId;
+
+    const title =
+      typeof rawTitle === 'string' && rawTitle.trim()
+        ? rawTitle.trim().slice(0, 120)
+        : `Âm thanh Tab trực tiếp từ ${p.nickname}`;
+
+    const now = this.nowFn();
+    this.state.playback = {
+      currentTrack: {
+        id: `tab-${socketId}-${now}`,
+        url: `tab-stream://${socketId}`,
+        title,
+        artist: p.nickname,
+        sourceType: 'tab-stream',
+        addedBy: p.nickname,
+        addedAt: now,
+      },
+      isPlaying: true,
+      positionSec: 0,
+      updatedAtServerMs: now,
+      playbackRate: 1,
+      controllerName: p.nickname,
+      lastAction: `${p.nickname} đang phát trực tiếp âm thanh Tab`,
+    };
+
+    const peerSocketIds: string[] = [];
+    for (const peer of this.state.participants.values()) {
+      if (peer.socketId !== socketId) {
+        peerSocketIds.push(peer.socketId);
+      }
+    }
+
+    return {
+      streamer: { ...p },
+      title,
+      peerSocketIds,
+      previousStreamerSocketId,
+      participants: this.getParticipantsList(),
+      playback: this.clonePlayback(),
+    };
+  }
+
+  public stopTabAudio(socketId: string) {
+    const p = this.state.participants.get(socketId);
+    if (!p) return null;
+    const wasStreaming = p.isSharingTabAudio || this.state.activeTabStreamerSocketId === socketId;
+    p.isSharingTabAudio = false;
+
+    if (this.state.activeTabStreamerSocketId === socketId) {
+      this.state.activeTabStreamerSocketId = null;
+      if (this.state.playback.currentTrack?.sourceType === 'tab-stream') {
+        this.advanceToNext(p.nickname, 'Đã dừng chia sẻ âm thanh Tab');
+      }
+    }
+
+    return {
+      wasStreaming,
+      participants: this.getParticipantsList(),
+      playback: this.clonePlayback(),
+      queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  private advanceToNext(controllerName: string, actionLabel: string): void {
+    const now = this.nowFn();
+    if (this.state.queue.length > 0) {
+      const next = this.state.queue.shift()!;
+      this.state.playback = {
+        currentTrack: next,
+        isPlaying: true,
+        positionSec: 0,
+        updatedAtServerMs: now,
+        playbackRate: 1,
+        controllerName,
+        lastAction: `${actionLabel}: "${next.title}"`,
+      };
+    } else {
+      this.state.playback = {
+        currentTrack: null,
+        isPlaying: false,
+        positionSec: 0,
+        updatedAtServerMs: now,
+        playbackRate: 1,
+        controllerName,
+        lastAction: actionLabel,
+      };
+    }
+  }
+
+  private appendMessage(input: {
+    senderId: string;
+    senderName: string;
+    text: string;
+    kind: 'user' | 'system';
+  }): ChatMessage {
+    const msg: ChatMessage = {
+      id: createUuid(),
+      roomId: this.state.roomId,
+      senderId: input.senderId,
+      senderName: input.senderName,
+      text: input.text,
+      createdAt: this.nowFn(),
+      kind: input.kind,
+    };
+    this.state.messages.push(msg);
+    if (this.state.messages.length > MAX_CHAT_HISTORY) {
+      this.state.messages.splice(0, this.state.messages.length - MAX_CHAT_HISTORY);
+    }
+    return { ...msg };
+  }
+
+  private getParticipantsList(): Participant[] {
+    return Array.from(this.state.participants.values()).map((p) => ({ ...p }));
+  }
+
+  private clonePlayback(): PlaybackState {
+    return {
+      ...this.state.playback,
+      currentTrack: this.state.playback.currentTrack
+        ? { ...this.state.playback.currentTrack }
+        : null,
+    };
+  }
+}
+
+// ============================================================================
+// P2PSocketAdapter — Full TypedClientSocket Implementation
+// ============================================================================
+
+export interface P2PSocketAdapterOptions {
+  driver?: PeerTransportDriver;
+  socketId?: string;
+  autoConnect?: boolean;
+  nowFn?: () => number;
+  fetchFn?: typeof fetch;
+}
+
+export interface P2PVirtualSocket extends TypedClientSocket {
+  getRole: () => 'idle' | 'host' | 'guest';
+  getFileShareController: () => P2PFileShareController;
+}
+
+type AnyListener = (...args: unknown[]) => void;
+
+export function createP2PSocketAdapter(
+  options: P2PSocketAdapterOptions = {}
+): P2PVirtualSocket {
+  const driver = options.driver ?? createPeerJsDriver();
+  const nowFn = options.nowFn ?? (() => Date.now());
+  const socketId = options.socketId ?? `p2p-${randomId(8)}`;
+
+  const listeners = new Map<string, Set<AnyListener>>();
+  let isConnected = false;
+  let role: 'idle' | 'host' | 'guest' = 'idle';
+  let activeRoomId: string | null = null;
+  let activeUserId = '';
+  let activeNickname = 'Bạn nghe nhạc';
+
+  let peerNode: PeerNode | null = null;
+  let hostCoordinator: P2PRoomCoordinator | null = null;
+  const guestConnectionsBySocketId = new Map<string, PeerDataConnection>();
+  const socketIdByGuestConn = new Map<PeerDataConnection, string>();
+
+  let hostConnection: PeerDataConnection | null = null;
+  let currentHostSocketId: string | null = null;
+  let lastKnownSnapshot: RoomSnapshot | null = null;
+  let failoverInProgress = false;
+  let IntentionalRoomClose = false;
+
+  const pendingAcks = new Map<string, (res: unknown) => void>();
+  const pendingRpcDuringFailover: Array<{
+    reqId: string;
+    event: keyof ClientToServerEvents;
+    args: unknown[];
+  }> = [];
+
+  const emitLocalEvent = (event: string, ...args: unknown[]) => {
+    const set = listeners.get(event);
+    if (!set || set.size === 0) return;
+    for (const fn of Array.from(set)) {
+      try {
+        fn(...args);
+      } catch (err) {
+        console.error(`[P2PSocket] Listener error on "${event}":`, err);
+      }
+    }
+  };
+
+  const mapTrackForLocalClient = <T extends RoomSnapshot['queue'][number] | null | undefined>(
+    track: T
+  ): T => {
+    if (!track) return track;
+    const resolvedUrl = fileShare.resolveAudioUrl(track.url);
+    if (resolvedUrl === track.url) return { ...track };
+    return { ...track, url: resolvedUrl };
+  };
+
+  const mapPlaybackForLocalClient = (playback: PlaybackState): PlaybackState => ({
+    ...playback,
+    currentTrack: mapTrackForLocalClient(playback.currentTrack),
+  });
+
+  const mapSnapshotForLocalClient = (snapshot: RoomSnapshot): RoomSnapshot => ({
+    ...cloneRoomSnapshot(snapshot),
+    queue: snapshot.queue.map((t) => mapTrackForLocalClient(t)),
+    playback: mapPlaybackForLocalClient(snapshot.playback),
+  });
+
+  const fileShare = new P2PFileShareController({
+    getSocketId: () => socketId,
+    getActiveRoomId: () => activeRoomId,
+    sendProtocolMessage: (msg: P2PFileProtocolMessage, targetSocketId?: string) => {
+      if (role === 'host') {
+        if (targetSocketId) {
+          if (targetSocketId === socketId) {
+            fileShare.handleProtocolMessage(msg);
+          } else {
+            guestConnectionsBySocketId.get(targetSocketId)?.send(msg);
+          }
+          return;
+        }
+        for (const conn of guestConnectionsBySocketId.values()) {
+          conn.send(msg);
+        }
+        return;
+      }
+
+      if (role === 'guest' && hostConnection) {
+        hostConnection.send(msg);
+      }
+    },
+    onFileReady: (stored: StoredP2PAudioFile) => {
+      if (!lastKnownSnapshot) return;
+      const touchesCurrent =
+        lastKnownSnapshot.playback.currentTrack?.url === stored.canonicalUrl;
+      const touchesQueue = lastKnownSnapshot.queue.some((t) => t.url === stored.canonicalUrl);
+      if (touchesQueue) {
+        emitLocalEvent(
+          'queue:updated',
+          lastKnownSnapshot.queue.map((t) => mapTrackForLocalClient(t))
+        );
+      }
+      if (touchesCurrent) {
+        emitLocalEvent('playback:updated', mapPlaybackForLocalClient(lastKnownSnapshot.playback));
+      }
+      if (touchesCurrent || touchesQueue) {
+        emitLocalEvent('room:state', mapSnapshotForLocalClient(lastKnownSnapshot));
+      }
+    },
+  });
+
+  const deliverServerEventLocally = (event: keyof ServerToClientEvents, payload: unknown) => {
+    if (event === 'room:state' && payload && typeof payload === 'object') {
+      emitLocalEvent(event, mapSnapshotForLocalClient(payload as RoomSnapshot));
+      return;
+    }
+    if (event === 'playback:updated' && payload && typeof payload === 'object') {
+      emitLocalEvent(event, mapPlaybackForLocalClient(payload as PlaybackState));
+      return;
+    }
+    if (event === 'queue:updated' && Array.isArray(payload)) {
+      emitLocalEvent(
+        event,
+        (payload as RoomSnapshot['queue']).map((t) => mapTrackForLocalClient(t))
+      );
+      return;
+    }
+    emitLocalEvent(event, payload);
+  };
+
+  // Host broadcast helpers
+  const broadcastFromHost = (
+    event: keyof ServerToClientEvents,
+    payload: unknown,
+    options?: { excludeSocketId?: string; includeHost?: boolean }
+  ) => {
+    if (!hostCoordinator) return;
+    const snap = hostCoordinator.getSnapshot();
+    lastKnownSnapshot = cloneRoomSnapshot(snap);
+
+    const includeHost = options?.includeHost ?? options?.excludeSocketId !== socketId;
+    if (includeHost) {
+      deliverServerEventLocally(event, payload);
+    }
+
+    const wireMsg: P2PWireMessage = {
+      kind: 'server:event',
+      event,
+      payload,
+      replicaSnapshot: snap,
+    };
+
+    for (const [guestSockId, conn] of guestConnectionsBySocketId.entries()) {
+      if (options?.excludeSocketId && guestSockId === options.excludeSocketId) {
+        conn.send({
+          kind: 'replica:sync',
+          snapshot: snap,
+          hostSocketId: socketId,
+        } satisfies P2PWireMessage);
+        continue;
+      }
+      conn.send(wireMsg);
+    }
+  };
+
+  const sendTargetedFromHost = (
+    targetSocketId: string,
+    event: keyof ServerToClientEvents,
+    payload: unknown
+  ) => {
+    const snap = hostCoordinator?.getSnapshot();
+    if (snap) {
+      lastKnownSnapshot = cloneRoomSnapshot(snap);
+    }
+    if (targetSocketId === socketId) {
+      deliverServerEventLocally(event, payload);
+      return;
+    }
+    const targetConn = guestConnectionsBySocketId.get(targetSocketId);
+    if (targetConn) {
+      targetConn.send({
+        kind: 'server:event',
+        event,
+        payload,
+        replicaSnapshot: snap,
+      } satisfies P2PWireMessage);
+    }
+  };
+
+  const syncReplicaToAllGuests = () => {
+    if (!hostCoordinator) return;
+    const snap = hostCoordinator.getSnapshot();
+    lastKnownSnapshot = cloneRoomSnapshot(snap);
+    const syncMsg: P2PWireMessage = {
+      kind: 'replica:sync',
+      snapshot: snap,
+      hostSocketId: socketId,
+    };
+    for (const conn of guestConnectionsBySocketId.values()) {
+      conn.send(syncMsg);
+    }
+  };
+
+  // Process any ClientToServer event on the authoritative Host Coordinator
+  const executeCoordinatorAction = async (
+    senderSocketId: string,
+    event: keyof ClientToServerEvents,
+    args: unknown[]
+  ): Promise<unknown> => {
+    if (!hostCoordinator) {
+      return { ok: false, error: 'Phòng P2P chưa sẵn sàng.' };
+    }
+
+    switch (event) {
+      case 'room:join': {
+        const payload = (args[0] ?? {}) as RoomJoinPayload;
+        const joined = hostCoordinator.joinParticipant({
+          socketId: senderSocketId,
+          userId: payload.userId,
+          nickname: payload.nickname,
+        });
+
+        // Push any cached P2P audio files to the newly joined Guest BEFORE room:state arrives
+        if (senderSocketId !== socketId) {
+          fileShare.sendAllCachedFilesToPeer(senderSocketId);
+        }
+
+        sendTargetedFromHost(senderSocketId, 'room:state', joined.room);
+        broadcastFromHost('room:participants', joined.room.participants, {
+          excludeSocketId: senderSocketId,
+        });
+        broadcastFromHost('chat:message', joined.systemMessage, {
+          excludeSocketId: senderSocketId,
+        });
+
+        if (
+          joined.activeTabStreamerSocketId &&
+          joined.activeTabStreamerSocketId !== senderSocketId
+        ) {
+          sendTargetedFromHost(joined.activeTabStreamerSocketId, 'tab-audio:peer-joined', {
+            listenerSocketId: senderSocketId,
+            listenerNickname: joined.participant.nickname,
+          });
+        }
+
+        return {
+          ok: true,
+          room: joined.room,
+          userId: joined.participant.userId,
+          socketId: senderSocketId,
+        } satisfies RoomJoinAck;
+      }
+
+      case 'room:leave': {
+        const removed = hostCoordinator.removeParticipant(senderSocketId);
+        if (removed) {
+          if (removed.wasInVoice) {
+            broadcastFromHost(
+              'voice:peer-left',
+              {
+                socketId: senderSocketId,
+                userId: removed.participant.userId,
+                nickname: removed.participant.nickname,
+              },
+              { excludeSocketId: senderSocketId }
+            );
+          }
+          if (removed.wasTabStreamer) {
+            broadcastFromHost(
+              'tab-audio:stopped',
+              { streamerSocketId: senderSocketId },
+              { excludeSocketId: senderSocketId }
+            );
+          }
+          if (removed.playbackChanged) {
+            broadcastFromHost('queue:updated', removed.queue, {
+              excludeSocketId: senderSocketId,
+            });
+            broadcastFromHost('playback:updated', removed.playback, {
+              excludeSocketId: senderSocketId,
+            });
+          }
+          broadcastFromHost('room:participants', removed.participants, {
+            excludeSocketId: senderSocketId,
+          });
+          broadcastFromHost('chat:message', removed.systemMessage, {
+            excludeSocketId: senderSocketId,
+          });
+        }
+        return { ok: true };
+      }
+
+      case 'room:nickname': {
+        const payload = (args[0] ?? {}) as { nickname?: string };
+        const updated = hostCoordinator.updateNickname(senderSocketId, payload.nickname ?? '');
+        if (!updated) {
+          return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+        }
+        broadcastFromHost('room:participants', updated.participants);
+        return { ok: true, nickname: updated.nickname };
+      }
+
+      case 'sync:ping': {
+        const payload = (args[0] ?? {}) as SyncPingPayload;
+        const clientSendMs =
+          typeof payload.clientSendMs === 'number' && Number.isFinite(payload.clientSendMs)
+            ? payload.clientSendMs
+            : nowFn();
+        const pong: SyncPongPayload = {
+          clientSendMs,
+          serverNowMs: nowFn(),
+        };
+        sendTargetedFromHost(senderSocketId, 'sync:pong', pong);
+        return pong;
+      }
+
+      case 'queue:add': {
+        if (!hostCoordinator.hasParticipant(senderSocketId)) {
+          return { ok: false, error: 'Bạn cần vào phòng trước khi thêm nhạc.' } satisfies QueueAddAck;
+        }
+        const payload = (args[0] ?? {}) as QueueAddPayload;
+        try {
+          const canonicalInputUrl = fileShare.toCanonicalUrl(payload.url ?? '');
+          const resolved = await resolveTrackForP2PCoordinator(canonicalInputUrl, options.fetchFn);
+
+          if (typeof payload.title === 'string' && payload.title.trim()) {
+            resolved.title = payload.title.trim().slice(0, 160);
+          }
+          if (typeof payload.artist === 'string' && payload.artist.trim()) {
+            resolved.artist = payload.artist.trim().slice(0, 100);
+          }
+          if (typeof payload.thumbnailUrl === 'string' && payload.thumbnailUrl.trim()) {
+            resolved.thumbnailUrl = payload.thumbnailUrl.trim();
+          }
+          if (
+            typeof payload.durationSec === 'number' &&
+            Number.isFinite(payload.durationSec) &&
+            payload.durationSec > 0
+          ) {
+            resolved.durationSec = payload.durationSec;
+          }
+          if (payload.sourceType === 'upload' && canonicalInputUrl.startsWith(P2P_AUDIO_SCHEME)) {
+            resolved.sourceType = 'upload';
+          }
+
+          const added = hostCoordinator.addTrack(
+            senderSocketId,
+            resolved,
+            Boolean(payload.playNow)
+          );
+
+          if (added.stoppedTabStreamerSocketId) {
+            broadcastFromHost('tab-audio:stopped', {
+              streamerSocketId: added.stoppedTabStreamerSocketId,
+            });
+            broadcastFromHost('room:participants', hostCoordinator.getSnapshot().participants);
+          }
+
+          broadcastFromHost('queue:updated', added.queue);
+          if (added.startedImmediately) {
+            broadcastFromHost('playback:updated', added.playback);
+          }
+
+          return {
+            ok: true,
+            track: added.track,
+            playback: added.playback,
+            queue: added.queue,
+          } satisfies QueueAddAck;
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : 'Đường dẫn nhạc không hợp lệ.';
+          return { ok: false, error: message } satisfies QueueAddAck;
+        }
+      }
+
+      case 'queue:remove': {
+        const payload = (args[0] ?? {}) as QueueTrackActionPayload;
+        const res = hostCoordinator.removeTrack(payload.trackId ?? '');
+        broadcastFromHost('queue:updated', res.queue);
+        return { ok: true };
+      }
+
+      case 'queue:play-track': {
+        const payload = (args[0] ?? {}) as QueueTrackActionPayload;
+        const res = hostCoordinator.playTrackFromQueue(senderSocketId, payload.trackId ?? '');
+        if (!res) {
+          return { ok: false, error: 'Không tìm thấy bài nhạc trong hàng chờ.' };
+        }
+        broadcastFromHost('queue:updated', res.queue);
+        broadcastFromHost('playback:updated', res.playback);
+        return { ok: true, playback: res.playback };
+      }
+
+      case 'playback:play': {
+        const arg0 = args[0];
+        const pos =
+          arg0 && typeof arg0 === 'object' && 'positionSec' in arg0
+            ? (arg0 as { positionSec?: number }).positionSec
+            : undefined;
+        const res = hostCoordinator.play(senderSocketId, pos);
+        if (res.queueChanged) {
+          broadcastFromHost('queue:updated', res.queue);
+        }
+        broadcastFromHost('playback:updated', res.playback);
+        return { ok: true, playback: res.playback };
+      }
+
+      case 'playback:pause': {
+        const arg0 = args[0];
+        const pos =
+          arg0 && typeof arg0 === 'object' && 'positionSec' in arg0
+            ? (arg0 as { positionSec?: number }).positionSec
+            : undefined;
+        const res = hostCoordinator.pause(senderSocketId, pos);
+        broadcastFromHost('playback:updated', res.playback);
+        return { ok: true, playback: res.playback };
+      }
+
+      case 'playback:seek': {
+        const payload = (args[0] ?? {}) as PlaybackSeekPayload;
+        const res = hostCoordinator.seek(senderSocketId, Number(payload.positionSec ?? 0));
+        broadcastFromHost('playback:updated', res.playback);
+        return { ok: true, playback: res.playback };
+      }
+
+      case 'playback:next': {
+        const res = hostCoordinator.skipNext(senderSocketId);
+        broadcastFromHost('queue:updated', res.queue);
+        broadcastFromHost('playback:updated', res.playback);
+        return { ok: true, playback: res.playback };
+      }
+
+      case 'playback:ended': {
+        const payload = (args[0] ?? {}) as PlaybackEndedPayload;
+        const res = hostCoordinator.handleTrackEnded(payload.trackId ?? '');
+        if (res.advanced) {
+          broadcastFromHost('queue:updated', res.queue);
+          broadcastFromHost('playback:updated', res.playback);
+        }
+        return {
+          ok: true,
+          advanced: res.advanced,
+          playback: res.playback,
+        } satisfies PlaybackEndedAck;
+      }
+
+      case 'chat:send': {
+        const payload = (args[0] ?? {}) as ChatSendPayload;
+        const msg = hostCoordinator.addChatMessage(senderSocketId, payload.text ?? '');
+        if (!msg) {
+          return {
+            ok: false,
+            error: 'Tin nhắn trống hoặc chưa tham gia phòng.',
+          } satisfies ChatSendAck;
+        }
+        broadcastFromHost('chat:message', msg);
+        return { ok: true, message: msg } satisfies ChatSendAck;
+      }
+
+      case 'chat:react': {
+        const payload = (args[0] ?? {}) as ChatReactPayload;
+        const reaction = hostCoordinator.createReaction(senderSocketId, payload.emoji ?? '');
+        if (!reaction) {
+          return { ok: false };
+        }
+        broadcastFromHost('chat:reaction', reaction);
+        return { ok: true, reaction };
+      }
+
+      case 'voice:join': {
+        const arg0 = args[0];
+        const initial =
+          arg0 && typeof arg0 === 'object'
+            ? (arg0 as { isMuted?: boolean; isDeafened?: boolean })
+            : undefined;
+        const res = hostCoordinator.joinVoice(senderSocketId, initial);
+        if (!res) {
+          return {
+            ok: false,
+            peerSocketIds: [],
+            peers: [],
+            error: 'Bạn chưa tham gia phòng.',
+          } satisfies VoiceJoinAck;
+        }
+        broadcastFromHost(
+          'voice:peer-joined',
+          {
+            socketId: senderSocketId,
+            userId: res.participant.userId,
+            nickname: res.participant.nickname,
+          },
+          { excludeSocketId: senderSocketId }
+        );
+        broadcastFromHost('room:participants', res.participants);
+        return {
+          ok: true,
+          peerSocketIds: res.existingPeers.map((p) => p.socketId),
+          peers: res.existingPeers,
+        } satisfies VoiceJoinAck;
+      }
+
+      case 'voice:leave': {
+        const res = hostCoordinator.leaveVoice(senderSocketId);
+        if (!res) return { ok: false };
+        if (res.wasInVoice) {
+          broadcastFromHost(
+            'voice:peer-left',
+            {
+              socketId: senderSocketId,
+              userId: res.participant.userId,
+              nickname: res.participant.nickname,
+            },
+            { excludeSocketId: senderSocketId }
+          );
+        }
+        broadcastFromHost('room:participants', res.participants);
+        return { ok: true };
+      }
+
+      case 'voice:state': {
+        const payload = (args[0] ?? {}) as VoiceStatePayload;
+        const res = hostCoordinator.updateVoiceState(senderSocketId, {
+          isMuted: Boolean(payload.isMuted),
+          isDeafened: Boolean(payload.isDeafened),
+        });
+        if (!res) return { ok: false };
+        broadcastFromHost(
+          'voice:peer-state',
+          {
+            socketId: senderSocketId,
+            isMuted: res.participant.isMuted,
+            isDeafened: res.participant.isDeafened,
+          },
+          { excludeSocketId: senderSocketId }
+        );
+        broadcastFromHost('room:participants', res.participants);
+        return { ok: true };
+      }
+
+      case 'voice:signal': {
+        const payload = (args[0] ?? {}) as VoiceSignalSendPayload;
+        const targetSocketId = payload.targetSocketId;
+        if (!targetSocketId || !hostCoordinator.hasParticipant(targetSocketId)) {
+          return { ok: false, error: 'Peer đích không cùng phòng.' };
+        }
+        const sender = hostCoordinator.getParticipant(senderSocketId);
+        const normalized = normalizeSignalData(payload);
+        if (!sender || !normalized) {
+          return { ok: false, error: 'Dữ liệu tín hiệu WebRTC không hợp lệ.' };
+        }
+        const outbound: VoiceSignalReceivePayload = {
+          fromSocketId: senderSocketId,
+          fromNickname: sender.nickname,
+          signal: normalized,
+          type: normalized.type,
+          sdp: normalized.sdp,
+          candidate: normalized.candidate,
+        };
+        sendTargetedFromHost(targetSocketId, 'voice:signal', outbound);
+        return { ok: true };
+      }
+
+      case 'tab-audio:start': {
+        const arg0 = args[0];
+        const title =
+          arg0 && typeof arg0 === 'object' && 'title' in arg0
+            ? (arg0 as { title?: string }).title
+            : undefined;
+        const res = hostCoordinator.startTabAudio(senderSocketId, title);
+        if (!res) {
+          return {
+            ok: false,
+            peerSocketIds: [],
+            error: 'Bạn chưa tham gia phòng.',
+          } satisfies TabAudioStartAck;
+        }
+        if (res.previousStreamerSocketId) {
+          broadcastFromHost('tab-audio:stopped', {
+            streamerSocketId: res.previousStreamerSocketId,
+          });
+        }
+        broadcastFromHost('tab-audio:started', {
+          streamerSocketId: senderSocketId,
+          streamerName: res.streamer.nickname,
+          title: res.title,
+        });
+        broadcastFromHost('room:participants', res.participants);
+        broadcastFromHost('playback:updated', res.playback);
+        return {
+          ok: true,
+          peerSocketIds: res.peerSocketIds,
+        } satisfies TabAudioStartAck;
+      }
+
+      case 'tab-audio:stop': {
+        const res = hostCoordinator.stopTabAudio(senderSocketId);
+        if (!res) return { ok: false };
+        if (res.wasStreaming) {
+          broadcastFromHost('tab-audio:stopped', {
+            streamerSocketId: senderSocketId,
+          });
+          broadcastFromHost('room:participants', res.participants);
+          broadcastFromHost('queue:updated', res.queue);
+          broadcastFromHost('playback:updated', res.playback);
+        }
+        return { ok: true };
+      }
+
+      case 'tab-audio:signal': {
+        const payload = (args[0] ?? {}) as VoiceSignalSendPayload;
+        const targetSocketId = payload.targetSocketId;
+        if (!targetSocketId || !hostCoordinator.hasParticipant(targetSocketId)) {
+          return { ok: false, error: 'Peer đích không cùng phòng.' };
+        }
+        const sender = hostCoordinator.getParticipant(senderSocketId);
+        const normalized = normalizeSignalData(payload);
+        if (!sender || !normalized) {
+          return { ok: false, error: 'Dữ liệu tín hiệu Tab Audio không hợp lệ.' };
+        }
+        const outbound: VoiceSignalReceivePayload = {
+          fromSocketId: senderSocketId,
+          fromNickname: sender.nickname,
+          signal: normalized,
+          type: normalized.type,
+          sdp: normalized.sdp,
+          candidate: normalized.candidate,
+        };
+        sendTargetedFromHost(targetSocketId, 'tab-audio:signal', outbound);
+        return { ok: true };
+      }
+
+      default:
+        return { ok: false };
+    }
+  };
+
+  const mapRpcAckForLocalClient = (
+    event: keyof ClientToServerEvents,
+    rawAck: unknown
+  ): unknown => {
+    if (!rawAck || typeof rawAck !== 'object') return rawAck;
+    if (event === 'room:join') {
+      const ack = rawAck as RoomJoinAck;
+      return ack.room ? { ...ack, room: mapSnapshotForLocalClient(ack.room) } : ack;
+    }
+    if (event === 'queue:add') {
+      const ack = rawAck as QueueAddAck;
+      return {
+        ...ack,
+        track: ack.track ? mapTrackForLocalClient(ack.track) : undefined,
+        playback: ack.playback ? mapPlaybackForLocalClient(ack.playback) : undefined,
+        queue: ack.queue ? ack.queue.map((t) => mapTrackForLocalClient(t)) : undefined,
+      } satisfies QueueAddAck;
+    }
+    return rawAck;
+  };
+
+  const attachIncomingGuestConnection = (conn: PeerDataConnection) => {
+    conn.onData((raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const msg = raw as P2PWireMessage;
+
+      if (
+        msg.kind === 'file:meta' ||
+        msg.kind === 'file:chunk' ||
+        msg.kind === 'file:complete' ||
+        msg.kind === 'file:request-all'
+      ) {
+        const senderSockId = socketIdByGuestConn.get(conn);
+        fileShare.handleProtocolMessage(msg);
+        if (msg.kind !== 'file:request-all') {
+          for (const [otherSockId, otherConn] of guestConnectionsBySocketId.entries()) {
+            if (otherConn !== conn && otherSockId !== senderSockId) {
+              otherConn.send(msg);
+            }
+          }
+        }
+        return;
+      }
+
+      if (msg.kind === 'room:rejoin' && hostCoordinator) {
+        const guestSockId = msg.participant.socketId;
+        guestConnectionsBySocketId.set(guestSockId, conn);
+        socketIdByGuestConn.set(conn, guestSockId);
+        const snap = hostCoordinator.upsertRejoinedParticipant(msg.participant);
+        lastKnownSnapshot = cloneRoomSnapshot(snap);
+        fileShare.sendAllCachedFilesToPeer(guestSockId);
+        conn.send({
+          kind: 'rpc:ack',
+          reqId: msg.reqId,
+          response: { ok: true, room: snap },
+        } satisfies P2PWireMessage);
+        broadcastFromHost('room:participants', snap.participants);
+        return;
+      }
+
+      if (msg.kind === 'rpc:request') {
+        if (msg.fromSocketId) {
+          guestConnectionsBySocketId.set(msg.fromSocketId, conn);
+          socketIdByGuestConn.set(conn, msg.fromSocketId);
+        }
+        void executeCoordinatorAction(msg.fromSocketId, msg.event, msg.args).then((response) => {
+          if (conn.open) {
+            conn.send({
+              kind: 'rpc:ack',
+              reqId: msg.reqId,
+              response,
+            } satisfies P2PWireMessage);
+          }
+          syncReplicaToAllGuests();
+        });
+      }
+    });
+
+    conn.onClose(() => {
+      const departedSocketId = socketIdByGuestConn.get(conn);
+      socketIdByGuestConn.delete(conn);
+      if (departedSocketId && guestConnectionsBySocketId.get(departedSocketId) === conn) {
+        guestConnectionsBySocketId.delete(departedSocketId);
+        if (hostCoordinator && role === 'host') {
+          void executeCoordinatorAction(departedSocketId, 'room:leave', []);
+        }
+      }
+    });
+  };
+
+  const destroyActivePeerResources = () => {
+    if (hostConnection) {
+      const hc = hostConnection;
+      hostConnection = null;
+      hc.close();
+    }
+    for (const c of Array.from(guestConnectionsBySocketId.values())) {
+      c.close();
+    }
+    guestConnectionsBySocketId.clear();
+    socketIdByGuestConn.clear();
+    if (peerNode) {
+      const pn = peerNode;
+      peerNode = null;
+      pn.destroy();
+    }
+    hostCoordinator = null;
+  };
+
+  const promoteSelfToHost = async (
+    sanitizedRoomId: string,
+    seedSnapshot: RoomSnapshot,
+    departedHostSocketId: string | null
+  ): Promise<boolean> => {
+    const hostPeerId = buildHostPeerId(sanitizedRoomId);
+    const node = await driver.acquirePeer(hostPeerId);
+
+    destroyActivePeerResources();
+    peerNode = node;
+    role = 'host';
+    currentHostSocketId = socketId;
+
+    hostCoordinator = new P2PRoomCoordinator(sanitizedRoomId, nowFn, seedSnapshot);
+    if (!hostCoordinator.hasParticipant(socketId)) {
+      hostCoordinator.upsertRejoinedParticipant({
+        socketId,
+        userId: activeUserId || createUuid(),
+        nickname: activeNickname,
+        joinedAt: nowFn(),
+        inVoice: false,
+        isMuted: false,
+        isDeafened: false,
+        isSharingTabAudio: false,
+      });
+    }
+
+    if (departedHostSocketId && departedHostSocketId !== socketId) {
+      const removed = hostCoordinator.removeParticipant(departedHostSocketId);
+      if (removed) {
+        if (removed.wasInVoice) {
+          deliverServerEventLocally('voice:peer-left', {
+            socketId: departedHostSocketId,
+            userId: removed.participant.userId,
+            nickname: removed.participant.nickname,
+          });
+        }
+        if (removed.wasTabStreamer) {
+          deliverServerEventLocally('tab-audio:stopped', {
+            streamerSocketId: departedHostSocketId,
+          });
+        }
+        deliverServerEventLocally('chat:message', removed.systemMessage);
+      }
+    }
+
+    const freshSnap = hostCoordinator.getSnapshot();
+    lastKnownSnapshot = cloneRoomSnapshot(freshSnap);
+
+    node.onIncomingConnection((conn) => {
+      attachIncomingGuestConnection(conn);
+    });
+
+    deliverServerEventLocally('room:state', freshSnap);
+    deliverServerEventLocally('room:participants', freshSnap.participants);
+    return true;
+  };
+
+  const connectAsGuestToHost = async (
+    sanitizedRoomId: string,
+    mode: 'initial-join' | 'failover-rejoin'
+  ): Promise<RoomJoinAck> => {
+    const hostPeerId = buildHostPeerId(sanitizedRoomId);
+    const guestPeerId = buildGuestPeerId(sanitizedRoomId);
+    const node = await driver.acquirePeer(guestPeerId);
+
+    destroyActivePeerResources();
+    peerNode = node;
+    role = 'guest';
+
+    const conn = node.connect(hostPeerId);
+    hostConnection = conn;
+
+    conn.onData((raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const msg = raw as P2PWireMessage;
+
+      if (
+        msg.kind === 'file:meta' ||
+        msg.kind === 'file:chunk' ||
+        msg.kind === 'file:complete' ||
+        msg.kind === 'file:request-all'
+      ) {
+        fileShare.handleProtocolMessage(msg);
+        return;
+      }
+
+      if (msg.kind === 'replica:sync') {
+        currentHostSocketId = msg.hostSocketId;
+        lastKnownSnapshot = cloneRoomSnapshot(msg.snapshot);
+        return;
+      }
+
+      if (msg.kind === 'host:stepping-down') {
+        lastKnownSnapshot = cloneRoomSnapshot(msg.snapshot);
+        currentHostSocketId = msg.formerHostSocketId;
+        return;
+      }
+
+      if (msg.kind === 'server:event') {
+        if (msg.replicaSnapshot) {
+          lastKnownSnapshot = cloneRoomSnapshot(msg.replicaSnapshot);
+        }
+        deliverServerEventLocally(msg.event, msg.payload);
+        return;
+      }
+
+      if (msg.kind === 'rpc:ack') {
+        const resolver = pendingAcks.get(msg.reqId);
+        if (resolver) {
+          pendingAcks.delete(msg.reqId);
+          resolver(msg.response);
+        }
+      }
+    });
+
+    conn.onClose(() => {
+      if (hostConnection !== conn) return;
+      hostConnection = null;
+      if (!IntentionalRoomClose && isConnected && activeRoomId) {
+        void handleHostDisconnectedFailover(activeRoomId);
+      }
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const unsubOpen = conn.onOpen(() => {
+        if (settled) return;
+        settled = true;
+        unsubOpen();
+        unsubErr();
+        unsubClose();
+        resolve();
+      });
+      const unsubErr = conn.onError((err) => {
+        if (settled) return;
+        settled = true;
+        unsubOpen();
+        unsubErr();
+        unsubClose();
+        reject(err);
+      });
+      const unsubClose = conn.onClose(() => {
+        if (settled) return;
+        settled = true;
+        unsubOpen();
+        unsubErr();
+        unsubClose();
+        reject(new Error('Host connection closed before opening.'));
+      });
+    });
+
+    const reqId = `req-${randomId(10)}`;
+    if (mode === 'failover-rejoin') {
+      const existingSelf = lastKnownSnapshot?.participants.find((p) => p.socketId === socketId);
+      const selfParticipant: Participant = existingSelf
+        ? { ...existingSelf, nickname: activeNickname }
+        : {
+            socketId,
+            userId: activeUserId || createUuid(),
+            nickname: activeNickname,
+            joinedAt: nowFn(),
+            inVoice: false,
+            isMuted: false,
+            isDeafened: false,
+            isSharingTabAudio: false,
+          };
+
+      const ack = await new Promise<RoomJoinAck>((resolve) => {
+        pendingAcks.set(reqId, (res) => resolve((res ?? { ok: false }) as RoomJoinAck));
+        conn.send({
+          kind: 'room:rejoin',
+          reqId,
+          participant: selfParticipant,
+        } satisfies P2PWireMessage);
+      });
+
+      if (ack.ok && ack.room) {
+        lastKnownSnapshot = cloneRoomSnapshot(ack.room);
+        deliverServerEventLocally('room:state', ack.room);
+      }
+      return ack;
+    }
+
+    const joinPayload: RoomJoinPayload = {
+      roomId: sanitizedRoomId,
+      userId: activeUserId,
+      nickname: activeNickname,
+    };
+
+    const ack = await new Promise<RoomJoinAck>((resolve) => {
+      pendingAcks.set(reqId, (res) => resolve((res ?? { ok: false }) as RoomJoinAck));
+      conn.send({
+        kind: 'rpc:request',
+        reqId,
+        fromSocketId: socketId,
+        event: 'room:join',
+        args: [joinPayload],
+      } satisfies P2PWireMessage);
+    });
+
+    if (ack.ok && ack.room) {
+      lastKnownSnapshot = cloneRoomSnapshot(ack.room);
+      currentHostSocketId = ack.room.participants[0]?.socketId ?? null;
+    }
+    return ack;
+  };
+
+  const flushPendingFailoverRpcs = () => {
+    const queued = pendingRpcDuringFailover.splice(0, pendingRpcDuringFailover.length);
+    for (const item of queued) {
+      if (role === 'host' && hostCoordinator) {
+        void executeCoordinatorAction(socketId, item.event, item.args).then((res) => {
+          const cb = pendingAcks.get(item.reqId);
+          if (cb) {
+            pendingAcks.delete(item.reqId);
+            cb(res);
+          }
+          syncReplicaToAllGuests();
+        });
+      } else if (role === 'guest' && hostConnection) {
+        hostConnection.send({
+          kind: 'rpc:request',
+          reqId: item.reqId,
+          fromSocketId: socketId,
+          event: item.event,
+          args: item.args,
+        } satisfies P2PWireMessage);
+      }
+    }
+  };
+
+  const handleHostDisconnectedFailover = async (sanitizedRoomId: string): Promise<void> => {
+    if (failoverInProgress || IntentionalRoomClose || !isConnected || activeRoomId !== sanitizedRoomId) {
+      return;
+    }
+    failoverInProgress = true;
+
+    const snapshotAtDisconnect = lastKnownSnapshot
+      ? cloneRoomSnapshot(lastKnownSnapshot)
+      : {
+          roomId: sanitizedRoomId,
+          name: `Phòng nghe chung #${sanitizedRoomId}`,
+          createdAt: nowFn(),
+          participants: [],
+          queue: [],
+          playback: {
+            currentTrack: null,
+            isPlaying: false,
+            positionSec: 0,
+            updatedAtServerMs: nowFn(),
+            playbackRate: 1,
+          },
+          messages: [],
+          activeTabStreamerSocketId: null,
+        };
+
+    const departedHostId =
+      currentHostSocketId ??
+      snapshotAtDisconnect.participants.find((p) => p.socketId !== socketId)?.socketId ??
+      null;
+
+    const remainingCandidates = snapshotAtDisconnect.participants.filter(
+      (p) => p.socketId !== departedHostId
+    );
+
+    const myRank = Math.max(
+      0,
+      remainingCandidates.findIndex((p) => p.socketId === socketId)
+    );
+
+    try {
+      // Earliest-joined remaining peer attempts immediate promotion; others wait briefly then reconnect or promote
+      if (myRank > 0) {
+        await new Promise((r) => setTimeout(r, myRank * 45));
+      }
+
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (IntentionalRoomClose || !isConnected || activeRoomId !== sanitizedRoomId) {
+          return;
+        }
+
+        if (myRank === 0 || attempt >= 2) {
+          try {
+            await promoteSelfToHost(sanitizedRoomId, snapshotAtDisconnect, departedHostId);
+            flushPendingFailoverRpcs();
+            return;
+          } catch (err) {
+            const peerErr = err as PeerDriverError;
+            if (peerErr?.type !== 'unavailable-id') {
+              // Fall through to try guest connection
+            }
+          }
+        }
+
+        try {
+          const rejoined = await connectAsGuestToHost(sanitizedRoomId, 'failover-rejoin');
+          if (rejoined.ok) {
+            flushPendingFailoverRpcs();
+            return;
+          }
+        } catch {
+          // Wait briefly and retry election/rejoin
+        }
+
+        await new Promise((r) => setTimeout(r, 35 * (attempt + 1)));
+      }
+    } finally {
+      failoverInProgress = false;
+    }
+  };
+
+  const joinRoomP2P = async (
+    payload: RoomJoinPayload,
+    ack?: (res: RoomJoinAck) => void
+  ): Promise<void> => {
+    if (!payload || typeof payload.roomId !== 'string' || !payload.roomId.trim()) {
+      ack?.({ ok: false, error: 'Mã phòng không hợp lệ.' });
+      return;
+    }
+
+    const sanitizedRoomId = sanitizeP2PRoomId(payload.roomId);
+    if (activeRoomId && activeRoomId !== sanitizedRoomId) {
+      fileShare.clearRoomFiles();
+    }
+
+    IntentionalRoomClose = true;
+    destroyActivePeerResources();
+    IntentionalRoomClose = false;
+
+    activeRoomId = sanitizedRoomId;
+    activeNickname = sanitizeNickname(payload.nickname);
+    activeUserId =
+      typeof payload.userId === 'string' && payload.userId.trim()
+        ? payload.userId.trim().slice(0, 64)
+        : activeUserId || createUuid();
+
+    const hostPeerId = buildHostPeerId(sanitizedRoomId);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const claimedHostNode = await driver.acquirePeer(hostPeerId);
+        peerNode = claimedHostNode;
+        role = 'host';
+        currentHostSocketId = socketId;
+        hostCoordinator = new P2PRoomCoordinator(sanitizedRoomId, nowFn);
+
+        claimedHostNode.onIncomingConnection((conn) => {
+          attachIncomingGuestConnection(conn);
+        });
+
+        const rawJoinAck = (await executeCoordinatorAction(socketId, 'room:join', [
+          {
+            roomId: sanitizedRoomId,
+            userId: activeUserId,
+            nickname: activeNickname,
+          },
+        ])) as RoomJoinAck;
+
+        ack?.(mapRpcAckForLocalClient('room:join', rawJoinAck) as RoomJoinAck);
+        return;
+      } catch (err) {
+        const driverErr = err as PeerDriverError;
+        if (driverErr?.type === 'unavailable-id') {
+          try {
+            const guestAck = await connectAsGuestToHost(sanitizedRoomId, 'initial-join');
+            ack?.(mapRpcAckForLocalClient('room:join', guestAck) as RoomJoinAck);
+            return;
+          } catch {
+            // Host may have been mid-failover; retry loop will re-attempt claiming host or rejoining
+            await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+            continue;
+          }
+        }
+        ack?.({
+          ok: false,
+          error: driverErr?.message || 'Không thể kết nối mạng ngang hàng P2P.',
+        });
+        return;
+      }
+    }
+
+    ack?.({ ok: false, error: 'Không thể tham gia phòng P2P sau nhiều lần thử.' });
+  };
+
+  const leaveCurrentRoomCleanly = async (): Promise<void> => {
+    IntentionalRoomClose = true;
+    const prevRole = role;
+    role = 'idle';
+    const prevRoomId = activeRoomId;
+    activeRoomId = null;
+
+    if (prevRole === 'host' && hostCoordinator && prevRoomId) {
+      const removed = hostCoordinator.removeParticipant(socketId);
+      const snapAfterLeave = hostCoordinator.getSnapshot();
+      for (const conn of guestConnectionsBySocketId.values()) {
+        if (removed) {
+          if (removed.wasInVoice) {
+            conn.send({
+              kind: 'server:event',
+              event: 'voice:peer-left',
+              payload: {
+                socketId,
+                userId: removed.participant.userId,
+                nickname: removed.participant.nickname,
+              },
+              replicaSnapshot: snapAfterLeave,
+            } satisfies P2PWireMessage);
+          }
+          if (removed.wasTabStreamer) {
+            conn.send({
+              kind: 'server:event',
+              event: 'tab-audio:stopped',
+              payload: { streamerSocketId: socketId },
+              replicaSnapshot: snapAfterLeave,
+            } satisfies P2PWireMessage);
+          }
+          conn.send({
+            kind: 'server:event',
+            event: 'chat:message',
+            payload: removed.systemMessage,
+            replicaSnapshot: snapAfterLeave,
+          } satisfies P2PWireMessage);
+        }
+        conn.send({
+          kind: 'host:stepping-down',
+          formerHostSocketId: socketId,
+          snapshot: snapAfterLeave,
+        } satisfies P2PWireMessage);
+      }
+    } else if (prevRole === 'guest' && hostConnection && hostConnection.open) {
+      const reqId = `leave-${randomId(8)}`;
+      hostConnection.send({
+        kind: 'rpc:request',
+        reqId,
+        fromSocketId: socketId,
+        event: 'room:leave',
+        args: [],
+      } satisfies P2PWireMessage);
+    }
+
+    lastKnownSnapshot = null;
+    currentHostSocketId = null;
+    destroyActivePeerResources();
+    fileShare.clearRoomFiles();
+  };
+
+  const socketObj = {
+    get id() {
+      return socketId;
+    },
+    get connected() {
+      return isConnected;
+    },
+    get disconnected() {
+      return !isConnected;
+    },
+    getRole() {
+      return role;
+    },
+    getFileShareController() {
+      return fileShare;
+    },
+    on(event: string, listener: AnyListener) {
+      let set = listeners.get(event);
+      if (!set) {
+        set = new Set();
+        listeners.set(event, set);
+      }
+      set.add(listener);
+      return socketObj;
+    },
+    once(event: string, listener: AnyListener) {
+      const wrapper: AnyListener = (...args: unknown[]) => {
+        socketObj.off(event, wrapper);
+        listener(...args);
+      };
+      return socketObj.on(event, wrapper);
+    },
+    off(event: string, listener?: AnyListener) {
+      if (!listener) {
+        listeners.delete(event);
+        return socketObj;
+      }
+      listeners.get(event)?.delete(listener);
+      return socketObj;
+    },
+    removeListener(event: string, listener?: AnyListener) {
+      return socketObj.off(event, listener);
+    },
+    removeAllListeners(event?: string) {
+      if (event) {
+        listeners.delete(event);
+      } else {
+        listeners.clear();
+      }
+      return socketObj;
+    },
+    connect() {
+      if (!isConnected) {
+        isConnected = true;
+        IntentionalRoomClose = false;
+        queueMicrotask(() => {
+          if (isConnected) {
+            emitLocalEvent('connect');
+          }
+        });
+      }
+      return socketObj;
+    },
+    disconnect() {
+      const wasConnected = isConnected;
+      isConnected = false;
+      void leaveCurrentRoomCleanly();
+      fileShare.destroy();
+      if (wasConnected) {
+        emitLocalEvent('disconnect', 'io client disconnect');
+      }
+      return socketObj;
+    },
+    close() {
+      return socketObj.disconnect();
+    },
+    emit(event: keyof ClientToServerEvents, ...rawArgs: unknown[]) {
+      const maybeAck = extractAck<unknown>(rawArgs[0], rawArgs[1]);
+      const serializableArgs = rawArgs.filter((a) => typeof a !== 'function');
+
+      if (event === 'room:join') {
+        void joinRoomP2P(
+          (serializableArgs[0] ?? {}) as RoomJoinPayload,
+          maybeAck as ((res: RoomJoinAck) => void) | undefined
+        );
+        return socketObj;
+      }
+
+      if (event === 'room:leave') {
+        void leaveCurrentRoomCleanly().then(() => {
+          maybeAck?.({ ok: true });
+        });
+        return socketObj;
+      }
+
+      // Before joining any room, answer sync:ping directly with local clock
+      if (event === 'sync:ping' && role === 'idle') {
+        const payload = (serializableArgs[0] ?? {}) as SyncPingPayload;
+        const clientSendMs =
+          typeof payload.clientSendMs === 'number' && Number.isFinite(payload.clientSendMs)
+            ? payload.clientSendMs
+            : nowFn();
+        const pong: SyncPongPayload = { clientSendMs, serverNowMs: nowFn() };
+        queueMicrotask(() => {
+          maybeAck?.(pong);
+          emitLocalEvent('sync:pong', pong);
+        });
+        return socketObj;
+      }
+
+      if (role === 'host' && hostCoordinator) {
+        void executeCoordinatorAction(socketId, event, serializableArgs).then((rawRes) => {
+          const mappedAck = mapRpcAckForLocalClient(event, rawRes);
+          maybeAck?.(mappedAck);
+          syncReplicaToAllGuests();
+        });
+        return socketObj;
+      }
+
+      // Normalize local blob URLs in queue:add before sending over wire from Guest to Host
+      if (event === 'queue:add' && serializableArgs[0] && typeof serializableArgs[0] === 'object') {
+        const qPayload = serializableArgs[0] as QueueAddPayload;
+        serializableArgs[0] = {
+          ...qPayload,
+          url: fileShare.toCanonicalUrl(qPayload.url),
+        };
+      }
+
+      const reqId = `req-${randomId(10)}`;
+      if (maybeAck) {
+        pendingAcks.set(reqId, (rawRes) => {
+          maybeAck(mapRpcAckForLocalClient(event, rawRes));
+        });
+      }
+
+      if (role === 'guest' && hostConnection && !failoverInProgress) {
+        hostConnection.send({
+          kind: 'rpc:request',
+          reqId,
+          fromSocketId: socketId,
+          event,
+          args: serializableArgs,
+        } satisfies P2PWireMessage);
+        return socketObj;
+      }
+
+      if (failoverInProgress || (role === 'guest' && activeRoomId)) {
+        pendingRpcDuringFailover.push({
+          reqId,
+          event,
+          args: serializableArgs,
+        });
+        return socketObj;
+      }
+
+      maybeAck?.({ ok: false, error: 'Chưa tham gia phòng nghe nhạc.' });
+      return socketObj;
+    },
+  };
+
+  if (options.autoConnect !== false) {
+    socketObj.connect();
+  }
+
+  return socketObj as unknown as P2PVirtualSocket;
+}
