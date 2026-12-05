@@ -9,35 +9,47 @@ import {
 } from '../../../src/client/features/invite';
 
 describe('invite QR (Mã QR vào phòng)', () => {
-  it('builds the same invite link the landing screen understands', () => {
-    expect(buildInviteUrl('AB12CD', 'https://nghenhacchung.vercel.app')).toBe(
-      'https://nghenhacchung.vercel.app/?room=AB12CD'
+  it('builds ultra-short /<roomId> invite links and strips trailing origin slashes', () => {
+    expect(buildInviteUrl('r-7k2', 'https://nghenhacchung.vercel.app')).toBe(
+      'https://nghenhacchung.vercel.app/r-7k2'
+    );
+    expect(buildInviteUrl('r-7k2', 'https://nghenhacchung.vercel.app///')).toBe(
+      'https://nghenhacchung.vercel.app/r-7k2'
+    );
+    expect(buildInviteUrl('phong-ab12cd', 'https://nghenhacchung.vercel.app')).toBe(
+      'https://nghenhacchung.vercel.app/phong-ab12cd'
     );
   });
 
-  it('produces a valid QR matrix with dark modules and finder patterns', () => {
-    const { count, path } = buildQrPath('https://nghenhacchung.vercel.app/?room=AB12CD');
-    expect(count).toBeGreaterThanOrEqual(21);
-    expect((count - 17) % 4).toBe(0); // QR versions are 17 + 4n modules wide
+  it('produces a valid, sparser QR matrix (ECC level L) for short /r-7k2 URLs than legacy /?room=phong-ab12cd', () => {
+    const shortLocal = buildQrPath('http://localhost:3000/r-7k2');
+    const legacyLocal = buildQrPath('http://localhost:3000/?room=phong-ab12cd');
+    expect(shortLocal.count).toBeGreaterThanOrEqual(21);
+    expect((shortLocal.count - 17) % 4).toBe(0); // QR versions are 17 + 4n modules wide
+    expect(shortLocal.count).toBeLessThan(legacyLocal.count);
     // Top-left finder pattern starts with a 7-module dark run on row 0.
-    expect(path.startsWith('M0 0h7v1h-7z')).toBe(true);
+    expect(shortLocal.path.startsWith('M0 0h7v1h-7z')).toBe(true);
+
+    const shortProd = buildQrPath('https://nghenhacchung-app.vercel.app/r-7k2');
+    const legacyProd = buildQrPath('https://nghenhacchung-app.vercel.app/?room=phong-ab12cd');
+    expect(shortProd.count).toBeLessThan(legacyProd.count);
   });
 
-  it('opens a dialog with the QR, room code, and copy / close actions', async () => {
+  it('opens a dialog with the short QR URL, room code, and copy / close actions', async () => {
     const user = userEvent.setup();
-    render(<InviteQrButton roomId="AB12CD" roomName="Phòng test" />);
+    render(<InviteQrButton roomId="r-7k2" roomName="Phòng test" />);
     await user.click(screen.getByTestId('invite-qr-btn'));
 
     const dialog = screen.getByTestId('invite-qr-dialog');
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByTestId('invite-qr-room-code')).toHaveTextContent('AB12CD');
+    expect(screen.getByTestId('invite-qr-room-code')).toHaveTextContent('r-7k2');
     expect(screen.getByTestId('qr-code')).toHaveAttribute(
       'data-qr-value',
-      `${window.location.origin}/?room=AB12CD`
+      `${window.location.origin}/r-7k2`
     );
 
     await user.click(screen.getByTestId('invite-qr-copy'));
-    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/?room=AB12CD`);
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/r-7k2`);
     expect(screen.getByTestId('invite-qr-copy')).toHaveTextContent('Đã sao chép');
 
     await user.keyboard('{Escape}');

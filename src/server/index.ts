@@ -925,6 +925,41 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   let viteDevServerClose: (() => Promise<void>) | null = null;
   let frontendMounted = false;
 
+  const shouldServeSpaFallback = (reqPath: string): boolean => {
+    const lower = reqPath.toLowerCase();
+    if (
+      lower === '/api' ||
+      lower.startsWith('/api/') ||
+      lower === '/socket.io' ||
+      lower.startsWith('/socket.io/') ||
+      lower === '/demo-tracks' ||
+      lower.startsWith('/demo-tracks/') ||
+      lower === '/uploads' ||
+      lower.startsWith('/uploads/') ||
+      lower === '/assets' ||
+      lower.startsWith('/assets/') ||
+      lower === '/icons' ||
+      lower.startsWith('/icons/') ||
+      lower === '/sw.js' ||
+      lower === '/manifest.webmanifest' ||
+      lower.endsWith('.wav')
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const mountStaticSpaClient = () => {
+    app.use(express.static(clientDistDir));
+    app.get('*', (req: Request, res: Response, next: NextFunction) => {
+      if (!shouldServeSpaFallback(req.path)) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(clientDistDir, 'index.html'));
+    });
+  };
+
   const mountFrontendIfNeeded = async () => {
     if (frontendMounted) return;
     frontendMounted = true;
@@ -941,38 +976,14 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     }
 
     if (fs.existsSync(path.join(clientDistDir, 'index.html'))) {
-      app.use(express.static(clientDistDir));
-      app.get('*', (req: Request, res: Response, next: NextFunction) => {
-        if (
-          req.path.startsWith('/api/') ||
-          req.path.startsWith('/socket.io/') ||
-          req.path.startsWith('/demo-tracks/') ||
-          req.path.startsWith('/uploads/')
-        ) {
-          next();
-          return;
-        }
-        res.sendFile(path.join(clientDistDir, 'index.html'));
-      });
+      mountStaticSpaClient();
     }
   };
 
   // Mount static client synchronously if not in Vite dev mode so programmatic `httpServer.listen(0)` works immediately
   if (!options.dev && fs.existsSync(path.join(clientDistDir, 'index.html'))) {
     frontendMounted = true;
-    app.use(express.static(clientDistDir));
-    app.get('*', (req: Request, res: Response, next: NextFunction) => {
-      if (
-        req.path.startsWith('/api/') ||
-        req.path.startsWith('/socket.io/') ||
-        req.path.startsWith('/demo-tracks/') ||
-        req.path.startsWith('/uploads/')
-      ) {
-        next();
-        return;
-      }
-      res.sendFile(path.join(clientDistDir, 'index.html'));
-    });
+    mountStaticSpaClient();
   }
 
   const start = async (port = 0, host = '0.0.0.0'): Promise<{ port: number; url: string }> => {

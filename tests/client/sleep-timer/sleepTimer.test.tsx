@@ -534,9 +534,10 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     expect(screen.getByTestId('sleep-shutdown-screen')).toBeInTheDocument();
     expect(disconnectSpy).toHaveBeenCalledTimes(1);
     expect(emitSpy.mock.calls.map((c) => c[0])).not.toContain('playback:pause');
-    expect(window.location.search).toContain('room=phong-ngu-ngon');
+    expect(window.location.pathname).toBe('/phong-ngu-ngon');
+    expect(window.location.search).toBe('');
 
-    // Click "Mở lại chương trình" -> remounts RoomProvider + App with ?room=phong-ngu-ngon preserved!
+    // Click "Mở lại chương trình" -> remounts RoomProvider + App with /phong-ngu-ngon preserved!
     fireEvent.click(screen.getByTestId('wake-from-sleep-btn'));
 
     expect(screen.queryByTestId('sleep-shutdown-screen')).not.toBeInTheDocument();

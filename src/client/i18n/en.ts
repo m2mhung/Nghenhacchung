@@ -22,6 +22,7 @@ export const EN: Record<string, string> = {
   'Đang khởi tạo...': 'Creating...',
   'Tạo phòng nghe nhạc mới': 'Create a new listening room',
   'hoặc vào phòng có sẵn': 'or join an existing room',
+  'Mã phòng (vd: r-7k2) hoặc dán link mời': 'Room code (e.g. r-7k2) or paste invite link',
   'Mã phòng hoặc dán link mời (?room=...)': 'Room code or paste an invite link (?room=...)',
   'Mã phòng hoặc link mời': 'Room code or invite link',
   'Vào phòng': 'Join',

@@ -1,6 +1,6 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
-**Nghe Nhạc Chung** là ứng dụng web phòng nghe nhạc đồng bộ thời gian thực kết hợp trò chuyện văn bản và đàm thoại giọng nói trực tiếp (**WebRTC P2P Voice Chat**). Hai hoặc nhiều người trên **Máy tính (Windows, macOS)** hay **Điện thoại (iPhone/iPad Safari, Android Chrome)** có thể vào chung một phòng chỉ bằng một đường dẫn mời `?room=...`, cùng thưởng thức bài nhạc khớp từng nhịp, chia sẻ tệp nhạc trực tiếp ngang hàng (P2P), thả cảm xúc và trò chuyện như đang ngồi chung trong một phòng thu ấm cúng.
+**Nghe Nhạc Chung** là ứng dụng web phòng nghe nhạc đồng bộ thời gian thực kết hợp trò chuyện văn bản và đàm thoại giọng nói trực tiếp (**WebRTC P2P Voice Chat**). Hai hoặc nhiều người trên **Máy tính (Windows, macOS)** hay **Điện thoại (iPhone/iPad Safari, Android Chrome)** có thể vào chung một phòng chỉ bằng một đường dẫn mời siêu gọn `/r-7k2` (tương thích ngược cả `?room=...`), cùng thưởng thức bài nhạc khớp từng nhịp, chia sẻ tệp nhạc trực tiếp ngang hàng (P2P), thả cảm xúc và trò chuyện như đang ngồi chung trong một phòng thu ấm cúng.
 
 Ứng dụng hoạt động độc lập **100% miễn phí**, không cần đăng ký tài khoản, hỗ trợ cả **máy chủ Node.js/Socket.IO truyền thống** lẫn **triển khai Serverless 0 chi phí trên Vercel (WebRTC DataChannel P2P)** mà không yêu cầu bất kỳ API key hay cơ sở dữ liệu trả phí nào.
 
@@ -94,7 +94,7 @@ npm run build && npm start
 ### Cách 1: Qua Vercel HTTPS (Nhanh nhất cho cả Máy tính & Điện thoại — Khuyên dùng)
 Sau khi triển khai lên Vercel (xem mục **Triển khai lên Vercel** ở đầu tài liệu):
 1. Mở địa chỉ `https://<ten-du-an>.vercel.app`, nhập biệt danh và bấm **"Tạo phòng nghe nhạc mới"**.
-2. Bấm **"Sao chép link mời"** (`https://<ten-du-an>.vercel.app/?room=phong-xxxxxx`) và gửi qua Zalo/Messenger/iMessage cho bạn bè trên máy tính hoặc điện thoại.
+2. Bấm **"Sao chép link mời"** hoặc mở **"Mã QR"** (`https://<ten-du-an>.vercel.app/r-7k2`) và gửi qua Zalo/Messenger/iMessage hoặc quét camera điện thoại.
 3. Bạn bè mở link, nhập biệt danh và chạm **"Vào phòng & Bật âm thanh"** là cả hai nghe nhạc đồng bộ và đàm thoại Voice Chat ngay!
 
 ### Cách 2: Tự chạy máy chủ cục bộ qua Internet Tunnel (Cloudflare Tunnel / ngrok)

@@ -130,9 +130,33 @@ function createUuid(): string {
   return `id-${Date.now().toString(36)}-${randomId(10)}`;
 }
 
+const ROOM_CODE_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz';
+export const SHORT_P2P_ROOM_ID_REGEX = /^r-[2-9a-hj-km-np-z]{3}$/;
+
+export function generateShortP2PRoomId(): string {
+  const maxUnbiased = Math.floor(256 / ROOM_CODE_ALPHABET.length) * ROOM_CODE_ALPHABET.length;
+  let code = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint8Array(16);
+    while (code.length < 3) {
+      crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && code.length < 3; i += 1) {
+        if (buf[i] < maxUnbiased) {
+          code += ROOM_CODE_ALPHABET[buf[i] % ROOM_CODE_ALPHABET.length];
+        }
+      }
+    }
+    return `r-${code}`;
+  }
+  for (let i = 0; i < 3; i += 1) {
+    code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+  }
+  return `r-${code}`;
+}
+
 export function sanitizeP2PRoomId(raw?: string): string {
   if (!raw || typeof raw !== 'string') {
-    return `phong-${randomId(6)}`;
+    return generateShortP2PRoomId();
   }
   const slug = raw
     .trim()
@@ -140,7 +164,7 @@ export function sanitizeP2PRoomId(raw?: string): string {
     .replace(/[^a-z0-9-_]+/g, '-')
     .replace(/^[-\s_]+|[-\s_]+$/g, '')
     .slice(0, 48);
-  return slug.length >= 2 ? slug : `phong-${randomId(6)}`;
+  return slug.length >= 2 ? slug : generateShortP2PRoomId();
 }
 
 export function buildHostPeerId(sanitizedRoomId: string): string {

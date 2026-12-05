@@ -6,9 +6,13 @@ import {
 } from '../../../src/client/transport/createAdaptiveSocket.js';
 import { P2P_FILE_CHUNK_BYTES } from '../../../src/client/transport/p2pFileShare.js';
 import {
+  buildGuestPeerId,
+  buildHostPeerId,
   createInMemoryP2PNetwork,
   createLocalWebRtcDataChannelDriver,
   createP2PSocketAdapter,
+  sanitizeP2PRoomId,
+  SHORT_P2P_ROOM_ID_REGEX,
   type P2PVirtualSocket,
 } from '../../../src/client/transport/p2pSocketAdapter.js';
 import type {
@@ -51,6 +55,20 @@ describe('WebRTC P2P Virtual Socket, Failover & 64KB Chunked File Share', () => 
       s.disconnect();
     }
     vi.restoreAllMocks();
+  });
+
+  it('generates unambiguous short r-xxx room codes in sanitizeP2PRoomId while supporting r-xxx and legacy phong-xxxx peer IDs', () => {
+    for (let i = 0; i < 64; i += 1) {
+      const id = sanitizeP2PRoomId();
+      expect(id).toMatch(SHORT_P2P_ROOM_ID_REGEX);
+      expect(id).not.toMatch(/[0o1il]/);
+    }
+    expect(sanitizeP2PRoomId('!')).toMatch(SHORT_P2P_ROOM_ID_REGEX);
+    expect(sanitizeP2PRoomId('r-7k2')).toBe('r-7k2');
+    expect(sanitizeP2PRoomId('phong-ab12cd')).toBe('phong-ab12cd');
+    expect(buildHostPeerId('r-7k2')).toBe('nnc-v1-r-7k2-host');
+    expect(buildHostPeerId('phong-ab12cd')).toBe('nnc-v1-phong-ab12cd-host');
+    expect(buildGuestPeerId('r-7k2')).toMatch(/^nnc-v1-r-7k2-[a-z0-9]{6}$/);
   });
 
   it('auto-selects P2P on Vercel serverless /api/health and respects ?transport= query overrides', async () => {

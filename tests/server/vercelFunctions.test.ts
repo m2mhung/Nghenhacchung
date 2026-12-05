@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_TRACK_LIST, GET as getDemoTracks } from '../../api/demo-tracks.js';
@@ -8,6 +9,8 @@ import { GET as getHealth } from '../../api/health.js';
 import { GET as getProxyAudio } from '../../api/proxy-audio.js';
 import { POST as postResolveLink } from '../../api/resolve-link.js';
 import { POST as postRooms } from '../../api/rooms.js';
+import { createVercelStatelessServer } from '../../e2e/vercelStatelessServer.js';
+import { SHORT_ROOM_ID_REGEX } from '../../src/server/roomStore.js';
 
 describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
   let upstreamServer: http.Server;
@@ -80,16 +83,30 @@ describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
       rewrites?: Array<{ source: string; destination: string }>;
     };
 
+    const expectedSource =
+      '/((?!api/|demo-tracks/|assets/|icons/|sw\\.js$|manifest\\.webmanifest$|.*\\.wav$).*)';
     expect(vercelConfig.buildCommand).toBe('npm run build');
     expect(vercelConfig.outputDirectory).toBe('dist/client');
     expect(vercelConfig.rewrites).toEqual(
       expect.arrayContaining([
         {
-          source: '/((?!api/|demo-tracks/|assets/).*)',
+          source: expectedSource,
           destination: '/index.html',
         },
       ])
     );
+
+    const spaRegex = new RegExp(`^${expectedSource}$`);
+    expect(spaRegex.test('/')).toBe(true);
+    expect(spaRegex.test('/r-7k2')).toBe(true);
+    expect(spaRegex.test('/phong-ab12cd')).toBe(true);
+    expect(spaRegex.test('/api/health')).toBe(false);
+    expect(spaRegex.test('/demo-tracks/dem-mua-sai-gon.wav')).toBe(false);
+    expect(spaRegex.test('/assets/index-abc.js')).toBe(false);
+    expect(spaRegex.test('/icons/icon-192.png')).toBe(false);
+    expect(spaRegex.test('/sw.js')).toBe(false);
+    expect(spaRegex.test('/manifest.webmanifest')).toBe(false);
+    expect(spaRegex.test('/custom.wav')).toBe(false);
 
     const apiFiles = [
       'api/health.ts',
@@ -142,7 +159,7 @@ describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
     ]);
   });
 
-  it('POST /api/rooms statelessly generates friendly phong-xxxxxx slugs and honors custom roomId', async () => {
+  it('POST /api/rooms statelessly generates short r-xxx slugs and honors legacy phong-xxxx & custom roomId', async () => {
     const autoRes = await postRooms(
       new Request('https://nghenhac.vercel.app/api/rooms', {
         method: 'POST',
@@ -157,10 +174,21 @@ describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
       room: { roomId: string; name: string; participants: unknown[]; queue: unknown[] };
     };
     expect(autoBody.ok).toBe(true);
-    expect(autoBody.roomId).toMatch(/^phong-[a-f0-9]{6}$/);
+    expect(autoBody.roomId).toMatch(SHORT_ROOM_ID_REGEX);
     expect(autoBody.room.name).toBe('Phòng của Minh Acoustic');
     expect(autoBody.room.participants).toEqual([]);
     expect(autoBody.room.queue).toEqual([]);
+
+    const legacyRes = await postRooms(
+      new Request('https://nghenhac.vercel.app/api/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: 'phong-ab12cd' }),
+      })
+    );
+    expect(legacyRes.status).toBe(201);
+    const legacyBody = (await legacyRes.json()) as { ok: boolean; roomId: string };
+    expect(legacyBody.roomId).toBe('phong-ab12cd');
 
     const customRes = await postRooms(
       new Request('https://nghenhac.vercel.app/api/rooms', {
@@ -181,6 +209,38 @@ describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
       })
     );
     expect(badJsonRes.status).toBe(400);
+
+    // Stateless Vercel server SPA rewrite serves index.html on /r-7k2 & /phong-ab12cd without rewriting /api/*, /sw.js, /manifest.webmanifest, /assets/*, /icons/*, or /*.wav
+    const tempDist = fs.mkdtempSync(path.join(os.tmpdir(), 'nnc-vercel-spa-'));
+    fs.writeFileSync(path.join(tempDist, 'index.html'), '<!doctype html><title>Stateless SPA</title>');
+    fs.writeFileSync(path.join(tempDist, 'sw.js'), '/* vercel sw */');
+    const stateless = createVercelStatelessServer({ clientDistDir: tempDist });
+    try {
+      const { url } = await stateless.start(0, '127.0.0.1');
+      const shortRoute = await fetch(`${url}/r-7k2`);
+      expect(shortRoute.status).toBe(200);
+      expect(shortRoute.headers.get('content-type')).toContain('text/html');
+      expect(await shortRoute.text()).toContain('Stateless SPA');
+
+      const swRoute = await fetch(`${url}/sw.js`);
+      expect(swRoute.status).toBe(200);
+      expect(await swRoute.text()).toBe('/* vercel sw */');
+
+      for (const excluded of [
+        '/api/unknown',
+        '/manifest.webmanifest',
+        '/assets/missing.js',
+        '/icons/missing.png',
+        '/demo-tracks/missing.wav',
+        '/missing.wav',
+      ]) {
+        const r = await fetch(`${url}${excluded}`);
+        expect(r.status, `Expected 404 for ${excluded}`).toBe(404);
+      }
+    } finally {
+      await stateless.close();
+      fs.rmSync(tempDist, { recursive: true, force: true });
+    }
   });
 
   it('POST /api/resolve-link resolves YouTube, SoundCloud, direct audio & demo tracks and rejects invalid links', async () => {
