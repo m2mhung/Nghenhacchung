@@ -16,6 +16,11 @@
       "id": "M3",
       "name": "M3: Giao diện hoàn chỉnh & kiểm chứng thực tế đa trình duyệt",
       "due": "2026-12-08"
+    },
+    {
+      "id": "M4",
+      "name": "M4: Đa nền tảng Mobile/Desktop & Sẵn sàng triển khai Vercel Serverless P2P",
+      "due": "2026-12-08"
     }
   ],
   "autonomy": {
