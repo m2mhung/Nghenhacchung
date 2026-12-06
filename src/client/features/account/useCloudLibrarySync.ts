@@ -1,5 +1,5 @@
 import { useEffect, useState, type MutableRefObject } from 'react';
-import { mergeLibraryStates } from '../library/libraryStorage.js';
+import { MAX_RECENT_HISTORY, mergeLibraryStates } from '../library/libraryStorage.js';
 import type { MusicLibraryState } from '../library/types.js';
 import { useAccount } from './accountStore.js';
 import {
@@ -22,9 +22,57 @@ export interface InitialSyncDecision {
   push: MusicLibraryState | null;
 }
 
+/** Cheap fingerprint of what matters for sync, ignoring timestamps of the whole state. */
+function signature(s: MusicLibraryState): string {
+  return JSON.stringify([
+    s.recentHistory.map((h) => `${h.trackKey}:${h.playedAt}`),
+    Object.values(s.savedTracks)
+      .map((t) => [t.trackKey, t.playCount, t.lastPlayedAt])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    s.playlists.map((p) => [p.id, p.updatedAt, p.trackKeys.length]),
+  ]);
+}
+
+/**
+ * The newer side decides which tracks/playlists exist (so deletions stick), but listening
+ * history and play counts are never lost: they are unioned from both sides.
+ */
+export function reconcileLibraries(a: MusicLibraryState, b: MusicLibraryState): MusicLibraryState {
+  const [older, newer] = a.updatedAt > b.updatedAt ? [b, a] : [a, b];
+  const seen = new Map<string, MusicLibraryState['recentHistory'][number]>();
+  for (const h of [...newer.recentHistory, ...older.recentHistory]) {
+    const k = `${h.trackKey}:${h.playedAt}`;
+    if (!seen.has(k)) seen.set(k, h);
+  }
+  const recentHistory = [...seen.values()]
+    .sort((x, y) => y.playedAt - x.playedAt)
+    .slice(0, MAX_RECENT_HISTORY);
+  const savedTracks = { ...newer.savedTracks };
+  for (const [key, t] of Object.entries(savedTracks)) {
+    const o = older.savedTracks[key];
+    if (!o) continue;
+    savedTracks[key] = {
+      ...t,
+      playCount: Math.max(t.playCount, o.playCount),
+      lastPlayedAt:
+        t.lastPlayedAt === null
+          ? o.lastPlayedAt
+          : o.lastPlayedAt === null
+            ? t.lastPlayedAt
+            : Math.max(t.lastPlayedAt, o.lastPlayedAt),
+    };
+  }
+  return {
+    ...newer,
+    savedTracks,
+    recentHistory,
+    updatedAt: Math.max(a.updatedAt, b.updatedAt),
+  };
+}
+
 /**
  * First sign-in on a device: union the local library into the cloud (nothing is lost).
- * Afterwards the newer side wins as a whole, so deletions made on another device stick.
+ * Afterwards the newer side decides tracks/playlists, history and play counts are merged.
  */
 export function decideInitialSync(
   local: MusicLibraryState,
@@ -36,9 +84,12 @@ export function decideInitialSync(
     const merged = mergeLibraryStates(remote.state, local, 'max');
     return { apply: merged, push: merged };
   }
-  if (remote.updatedAt > local.updatedAt) return { apply: remote.state, push: null };
-  if (local.updatedAt > remote.updatedAt) return { apply: null, push: local };
-  return { apply: null, push: null };
+  const merged = reconcileLibraries(local, remote.state);
+  const sig = signature(merged);
+  return {
+    apply: sig !== signature(local) ? merged : null,
+    push: sig !== signature(remote.state) ? merged : null,
+  };
 }
 
 /**
@@ -115,8 +166,11 @@ export function useCloudLibrarySync(
         setStatus('synced');
         const unsub = await watchCloudLibrary(uid, (snap) => {
           if (snap.deviceId === getDeviceId()) return;
-          if (snap.updatedAt > stateRef.current.updatedAt) {
-            applyExternalState(snap.state);
+          const merged = reconcileLibraries(stateRef.current, snap.state);
+          if (signature(merged) !== signature(stateRef.current)) {
+            applyExternalState(merged);
+            // Our side had history the other device lacked: send the union back (once).
+            if (signature(merged) !== signature(snap.state)) push(merged);
             setStatus('synced');
           }
         });

@@ -51,6 +51,23 @@ describe('cloud library sync decisions', () => {
     const newerLocal = lib([pl('c', 'New', 3)], 40);
     expect(decideInitialSync(newerLocal, remote, false)).toEqual({ apply: null, push: newerLocal });
   });
+  it('listening history from both devices is kept even when one side is newer', () => {
+    const h = (trackKey: string, playedAt: number) => ({
+      trackKey,
+      title: trackKey,
+      url: `https://x/${trackKey}`,
+      sourceType: 'youtube' as const,
+      addedBy: 'Minh',
+      playedAt,
+    });
+    const desktop = { ...lib([], 50), recentHistory: [h('old-song', 5)] };
+    const phone = { ...lib([], 90), recentHistory: [h('new-song', 80)] };
+    const d = decideInitialSync(phone, { state: desktop, updatedAt: 50, deviceId: 'pc' }, false);
+    expect(d.apply?.recentHistory.map((e) => e.trackKey)).toEqual(['new-song', 'old-song']);
+    expect(d.push?.recentHistory.map((e) => e.trackKey)).toEqual(['new-song', 'old-song']);
+    const back = decideInitialSync(desktop, { state: phone, updatedAt: 90, deviceId: 'ph' }, false);
+    expect(back.apply?.recentHistory.map((e) => e.trackKey)).toEqual(['new-song', 'old-song']);
+  });
 });
 
 describe('AccountButton', () => {
