@@ -14,6 +14,18 @@ export interface FirebaseSdk {
 let sdkPromise: Promise<FirebaseSdk> | null = null;
 let loadedSdk: FirebaseSdk | null = null;
 
+/**
+ * Mobile carriers, proxies and in-app browsers often break Firestore's streaming channel;
+ * auto-detect lets the SDK fall back to long polling instead of failing to sync.
+ */
+function makeFirestore(fsMod: FsMod, app: import('firebase/app').FirebaseApp) {
+  try {
+    return fsMod.initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    return fsMod.getFirestore(app);
+  }
+}
+
 /** Lazily loads Firebase (its own chunk) so visitors who never sign in don't pay for it. */
 export function loadFirebase(): Promise<FirebaseSdk> {
   if (!sdkPromise) {
@@ -28,7 +40,7 @@ export function loadFirebase(): Promise<FirebaseSdk> {
         authMod,
         fsMod,
         auth: authMod.getAuth(app),
-        db: fsMod.getFirestore(app),
+        db: makeFirestore(fsMod, app),
       };
       loadedSdk = sdk;
       return sdk;

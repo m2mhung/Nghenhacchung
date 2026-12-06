@@ -986,7 +986,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           data-testid="player-adapter-stage"
           className={
             isYouTube && showYouTubeVideo && currentTrack
-              ? 'mt-4 aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black shadow-inner'
+              ? 'relative z-0 isolate mt-4 aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black shadow-inner [transform:translateZ(0)]'
               : 'pointer-events-none h-0 w-0 overflow-hidden opacity-0'
           }
         />
@@ -1113,7 +1113,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <div
                 key={item.id}
                 data-testid={`queue-item-${item.id}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/80 px-3.5 py-2.5 transition hover:border-slate-700"
+                className="flex flex-col gap-2.5 rounded-xl border border-slate-800/80 bg-slate-900/80 px-3.5 py-2.5 transition hover:border-slate-700 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-800 font-mono text-xs text-slate-400">
@@ -1141,13 +1141,13 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex w-full shrink-0 items-center gap-1.5 sm:w-auto">
                   <button
                     type="button"
                     disabled={!canControl}
                     data-testid={`queue-play-${item.id}`}
                     onClick={() => handlePlayQueuedTrack(item.id)}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
+                    className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg bg-indigo-600/20 sm:flex-none px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
                     <Play className="h-3 w-3 fill-current" />{t('Phát bài này')}</button>
                   <button
@@ -1155,7 +1155,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     disabled={!canControl}
                     data-testid={`queue-remove-${item.id}`}
                     onClick={() => handleRemoveQueuedTrack(item.id)}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
+                    className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 sm:flex-none px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                   >
                     <Trash2 className="h-3 w-3" />{t('Xoá')}</button>
                 </div>

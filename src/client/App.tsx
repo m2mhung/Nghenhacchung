@@ -674,7 +674,7 @@ export function App(): React.ReactElement {
       )}
 
       {/* Active Room Studio Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           {/* Brand Logo & Room Code Badge */}
           <div className="flex min-w-0 flex-1 basis-0 items-center gap-3 sm:flex-none sm:basis-auto">

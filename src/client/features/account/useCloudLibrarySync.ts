@@ -13,6 +13,7 @@ import {
 export type CloudSyncStatus = 'off' | 'syncing' | 'synced' | 'error';
 
 const PUSH_DEBOUNCE_MS = 1200;
+const RETRY_MS = 8000;
 const mergedFlagKey = (uid: string) => `nnc_cloud_merged_${uid}`;
 
 export interface InitialSyncDecision {
@@ -105,6 +106,7 @@ export function useCloudLibrarySync(
   const { user } = useAccount();
   const uid = user?.uid ?? null;
   const [status, setStatus] = useState<CloudSyncStatus>('off');
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!uid || !isHydrated) {
@@ -116,6 +118,7 @@ export function useCloudLibrarySync(
     let timer: number | undefined;
     let pending: MusicLibraryState | null = null;
     let unsubscribe: () => void = () => {};
+    let retryTimer: number | undefined;
 
     const flush = () => {
       if (timer !== undefined) window.clearTimeout(timer);
@@ -127,7 +130,8 @@ export function useCloudLibrarySync(
         .then(() => {
           if (!cancelled && !pending) setStatus('synced');
         })
-        .catch(() => {
+        .catch((err) => {
+          console.warn('[cloud-sync] push failed', err);
           if (!cancelled) setStatus('error');
         });
     };
@@ -176,19 +180,27 @@ export function useCloudLibrarySync(
         });
         if (cancelled) unsub();
         else unsubscribe = unsub;
-      } catch {
-        if (!cancelled) setStatus('error');
+      } catch (err) {
+        console.warn('[cloud-sync] initial sync failed', err);
+        if (!cancelled) {
+          setStatus('error');
+          retryTimer = window.setTimeout(() => setRetryTick((n) => n + 1), RETRY_MS);
+        }
       }
     })();
+    const onOnline = () => setRetryTick((n) => n + 1);
+    window.addEventListener('online', onOnline);
 
     return () => {
       cancelled = true;
       flush();
       pushRef.current = null;
       document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('online', onOnline);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       unsubscribe();
     };
-  }, [uid, isHydrated, stateRef, applyExternalState, pushRef]);
+  }, [uid, isHydrated, retryTick, stateRef, applyExternalState, pushRef]);
 
   return status;
 }
