@@ -1,54 +1,61 @@
-# T-19: Remove "Thử nhanh nhạc mẫu" Quick-Pick Sample Track Chips from Player UI
+# T-19: Player Add-Music Bar Polish — Remove "Thử nhanh nhạc mẫu" Chips & Split Link Input / Action Buttons into 2 Clean Rows
 
-## Context & Owner Request
-Owner requested removal of the sample tracks quick-pick row shown under the link input form in the listening room player (`"bỏ phần này nhé"`, referring to the row:
-`✨ Thử nhanh nhạc mẫu: [🎵 Đêm Mưa Sài Gòn] [🎵 Lofi Chiều Cuối Tuần] [🎵 Sóng Biển Hoàng Hôn]`).
+## Context & Combined Owner Requests
+Two owner UI requests target the exact same `Add Music Bar` card in `src/client/features/player/PlayerWorkspace.tsx` (~lines 750–865) and are combined into `T-19` to avoid merge conflicts:
+1. **`owner-nnc-remove-sample-tracks-chips-20261207` (`"bỏ phần này nhé"`):** Remove the entire `"✨ Thử nhanh nhạc mẫu:"` row and its 3 sample track chips (`Đêm Mưa Sài Gòn`, `Lofi Chiều Cuối Tuần`, `Sóng Biển Hoàng Hôn`).
+2. **`owner-nnc-link-input-two-rows-20261207` (`"làm thành 2 hàng - link youtube 1 hàng, phần còn lại 1 hàng"`):** Currently `sm:flex-row` squeezes `<textarea data-testid="music-url-input">` onto the same horizontal row as `"Phát ngay"`, `"+ Thêm vào hàng chờ"`, and `"Tải file nhạc"`, truncating the placeholder (`"YouTube Playlist (?"`) with an ugly scrollbar. Split the form cleanly into **2 dedicated rows**:
+   - **Row 1:** Full-width YouTube / music URL input (`w-full`).
+   - **Row 2:** All action buttons (`Phát ngay`, `Thêm vào hàng chờ`, `Tải file nhạc`) on a single balanced horizontal row across desktop, tablet, and mobile (`375px`–`1920px`) with zero horizontal overflow (`scrollWidth <= clientWidth`).
 
-## Scope & Exact Technical Changes
+## Exact Technical Requirements
 
-### 1. Remove the Sample Tracks Quick-Pick UI & Dead Component State (`src/client/features/player/PlayerWorkspace.tsx`)
-- Remove the entire `{/* Demo Tracks Quick-Pick */}` JSX block (`demoTracks.length > 0 && (...)` rendering `Thử nhanh nhạc mẫu:` and `data-testid="demo-track-chip-${idx}"` buttons) across all desktop and mobile breakpoints.
-- Remove dead code in `PlayerWorkspace.tsx` that existed solely for those quick-pick chips:
-  - Remove `const [demoTracks, setDemoTracks] = useState<DemoTrack[]>([]);`
-  - Remove the `useEffect` on mount that fetches `/api/demo-tracks` and populates `setDemoTracks(data.tracks)`.
-  - Remove unused imports in `PlayerWorkspace.tsx`: `Sparkles` from `lucide-react`, and `DemoTrack` / `DemoTracksResponse` from `../../../shared/types.js`.
-  - Keep `submitMusicUrl`'s optional 3rd `meta` parameter working cleanly for `handlePlayLibraryTrack` and `handleQueueLibraryTrack` by typing `meta` with `Partial<Pick<ResolvedTrack, 'url' | 'title' | 'artist' | 'durationSec'>>` (do NOT break playing or queueing saved library tracks!).
-- Verify layout spacing inside the `Add Music Bar` card (`div.space-y-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-4`): with the quick-pick row removed, there must be no empty wrapper `<div>`, stray padding, or broken layout when `feedback`/`adapterError` is absent or present.
+### 1. Part A — Remove "Thử nhanh nhạc mẫu" Quick-Pick Chips & Dead Code
+- In `src/client/features/player/PlayerWorkspace.tsx`:
+  - Remove the entire `{/* Demo Tracks Quick-Pick */}` JSX block (`demoTracks.length > 0 && (...)` rendering `Thử nhanh nhạc mẫu:` and `data-testid="demo-track-chip-${idx}"`).
+  - Remove `const [demoTracks, setDemoTracks] = useState<DemoTrack[]>([]);` and the mount `useEffect` fetching `/api/demo-tracks`.
+  - Remove unused imports `Sparkles` (from `lucide-react`) and `DemoTrack`, `DemoTracksResponse` (from `../../../shared/types.js`).
+  - Keep `submitMusicUrl`'s optional 3rd `meta` argument typed as `Partial<Pick<ResolvedTrack, 'url' | 'title' | 'artist' | 'durationSec'>>` so `handlePlayLibraryTrack` and `handleQueueLibraryTrack` continue working identically.
+- In `src/client/i18n/en.ts`:
+  - Remove `'Thử nhanh nhạc mẫu:': 'Try a sample:',`.
+- **DO NOT remove backend/transport demo track files** (`src/server/demoTracks.ts`, `api/demo-tracks.ts`, `scripts/generate-static-demo-tracks.mjs`, `src/server/index.ts`, `src/server/linkResolver.ts`, `src/client/transport/p2pSocketAdapter.ts`, `src/client/features/library/batchLinkImporter.ts`, `src/client/App.tsx`, `src/shared/types.ts`).
 
-### 2. Clean Unused i18n Key (`src/client/i18n/en.ts`)
-- Remove `'Thử nhanh nhạc mẫu:': 'Try a sample:',` from `src/client/i18n/en.ts` (verify zero remaining references to `'Thử nhanh nhạc mẫu'` anywhere in `src/`).
+### 2. Part B — Two-Row `Add Music Bar` Layout (`PlayerWorkspace.tsx`)
+Refactor `<form onSubmit={handleUrlFormSubmit}>` inside `Add Music Bar` into **2 explicit rows** (`flex flex-col gap-2.5`):
+- **Row 1 (Full-Width URL Input Row):**
+  - `<textarea data-testid="music-url-input" ...>` spans **100% width (`w-full`)** on every viewport (`375px`–`1920px`).
+  - When empty or single-line (`!urlInput.includes('\n')`, `rows={1}`), hide unneeded scrollbars (`overflow-hidden resize-none` when single-line, switching to `rows={3} overflow-y-auto resize-y` when multi-line) so there is NO vertical/horizontal scrollbar thumb clipping the placeholder when empty.
+  - Ensure the placeholder is readable in full without clipping on desktop/tablet and clean without horizontal scrollbars on `375px` mobile.
+  - Preserve 100% of existing behavior: `Enter` (without `Shift` on single-line) submits immediately, `Shift+Enter` / multi-line batch links & YouTube Playlist (`?list=...`) / SoundCloud Set work identically, and `disabled={!canControl || resolvingBatch}` is preserved.
+- **Row 2 (Single-Line Balanced Action Buttons Row):**
+  - Place `play-now-btn` (`Phát ngay`), `add-queue-btn` (`Thêm vào hàng chờ`), hidden `upload-audio-input`, and `upload-audio-btn` (`Tải file nhạc` / `Đang tải...`) in **Row 2** on **one single horizontal row** (`flex flex-nowrap items-center gap-1.5 sm:gap-2.5` or `grid` with `whitespace-nowrap`).
+  - **Responsive single-row & zero-overflow guarantee (`375px`–`1920px`):**
+    - On desktop & tablet (`>= 640px`): balanced single row (e.g. `flex-1` or clean proportional buttons on one line), never wrapping onto a second line.
+    - On narrow mobile (`375px` width): all 3 buttons MUST still stay on **1 single row** (same vertical row / `offsetTop`) with **zero horizontal overflow** (`document.documentElement.scrollWidth <= document.documentElement.clientWidth` and card `scrollWidth <= clientWidth`). Use compact mobile typography/padding (e.g. `min-w-0 flex-1 px-2 py-2.5 text-[11px] sm:px-4 sm:text-xs whitespace-nowrap`) so `"Phát ngay"`, `"Thêm vào hàng chờ"`, and `"Tải file nhạc"` fit comfortably side-by-side at `375px` without wrapping or overflowing!
+  - Ensure no extra empty space or dead wrapper `<div>` remains below Row 2 when `feedback`/`adapterError` is hidden.
 
-### 3. Keep Backend / Transport Demo Track Infrastructure Intact (DO NOT DELETE)
-- **DO NOT remove or modify** `src/server/demoTracks.ts`, `api/demo-tracks.ts`, `scripts/generate-static-demo-tracks.mjs`, `src/server/index.ts`, `src/server/linkResolver.ts`, `src/client/transport/p2pSocketAdapter.ts`, `src/client/features/library/batchLinkImporter.ts`, `src/client/App.tsx` (`RESERVED_TOP_LEVEL_SEGMENTS` `'demo-tracks'`), or `src/shared/types.ts` (`DemoTrack`, `DemoTracksResponse`). Those remain actively used by static/API WAV endpoints, offline link resolution, and E2E audio sync verification.
+### 3. Bump Service Worker Cache (`public/sw.js` & `tests/client/pwa/pwaInstallAndSw.test.tsx`)
+- Bump `CACHE_NAME` in `public/sw.js` to `'nnc-shell-v4'` and update `tests/client/pwa/pwaInstallAndSw.test.tsx` to expect `'nnc-shell-v4'`.
 
-### 4. Bump Service Worker App-Shell Cache (`public/sw.js` & `tests/client/pwa/pwaInstallAndSw.test.tsx`)
-- Bump `CACHE_NAME` in `public/sw.js` from `'nnc-shell-v3'` to `'nnc-shell-v4'` per `.agentgrid/LESSONS.md` §4 so installed PWAs and browsers immediately pick up the updated UI bundle.
-- Update the matching `CACHE_NAME` assertion in `tests/client/pwa/pwaInstallAndSw.test.tsx` to `'nnc-shell-v4'`.
-
-### 5. Update Affected Unit & Playwright E2E Tests Cleanly (Without Weakening Coverage)
+### 4. Update Unit & Playwright E2E Tests + Multi-Viewport Screenshot Verification
 - `tests/client/player/PlayerWorkspace.test.tsx`:
-  - Replace the old assertion `expect(screen.getByTestId('demo-track-chip-0')).toHaveTextContent('Đêm Mưa Sài Gòn')` with explicit assertions verifying that the sample-track quick-pick row is **absent** (`expect(screen.queryByText(/Thử nhanh nhạc mẫu/i)).not.toBeInTheDocument()` and `expect(screen.queryByTestId('demo-track-chip-0')).not.toBeInTheDocument()`), while keeping all URL input, `play-now-btn`, `add-queue-btn`, queue list, and playback control assertions intact.
+  - Assert `Thử nhanh nhạc mẫu` and `demo-track-chip-0` are NOT in the document.
+  - Assert the 2-row structure: `music-url-input` is full-width (`w-full`) in Row 1, and `play-now-btn`, `add-queue-btn`, `upload-audio-btn` are rendered in Row 2 (`flex-nowrap`), while all URL submit, queue, and upload behaviors pass.
 - `e2e/listen-together.spec.ts`:
-  - In **Scenario 2** (around lines 900–903, Serverless P2P Mode) and **Scenario 3** (around line 1317, M5 3-User Sync), replace clicking `demo-track-chip-0` with pasting the demo WAV URL into `music-url-input` and clicking `play-now-btn` (matching Scenario 1's pattern: e.g. `${resolvedServerlessUrl}/demo-tracks/dem-mua-sai-gon.wav` in Scenario 2 and `${resolvedBaseUrl}/demo-tracks/dem-mua-sai-gon.wav` in Scenario 3), AND assert `await expect(p2pHostPage.getByTestId('demo-track-chip-0')).toHaveCount(0)` / `await expect(minhPage.getByText('Thử nhanh nhạc mẫu:')).toHaveCount(0)` so E2E proves the UI chips are gone while full WAV audio sync, seek sync, `"Chọn bởi: Minh"`, roles, and library stats continue passing 100%!
+  - Update Scenarios 2 & 3 where `demo-track-chip-0` was previously clicked to instead fill `music-url-input` with `${resolvedServerlessUrl}/demo-tracks/dem-mua-sai-gon.wav` (Scenario 2) / `${resolvedBaseUrl}/demo-tracks/dem-mua-sai-gon.wav` (Scenario 3) and click `play-now-btn`, plus assert `demo-track-chip-0` count is `0`.
+- **Multi-Viewport Visual & Geometry Check (`375px`, `768px`, `1280px`, `1920px`):**
+  - Run a real Playwright verification against the built app across viewports `375x812`, `768x1024`, `1280x800`, and `1920x1080` inside an active room:
+    1. Assert `demo-track-chip-0` and `"Thử nhanh nhạc mẫu"` have count `0`.
+    2. Assert `music-url-input` bounding box `y` is strictly above Row 2 buttons (`inputBox.y + inputBox.height <= playBtnBox.y + 2`), and `inputBox.width` spans the card inner width.
+    3. Assert all 3 buttons (`play-now-btn`, `add-queue-btn`, `upload-audio-btn`) share the **exact same row** (`Math.abs(playBox.y - queueBox.y) <= 2` and `Math.abs(playBox.y - uploadBox.y) <= 2`) at **all 4 viewports (`375`, `768`, `1280`, `1920`)**.
+    4. Assert zero horizontal overflow (`documentElement.scrollWidth <= documentElement.clientWidth` and `inputEl.scrollWidth <= inputEl.clientWidth + 1` when empty) at all 4 viewports.
+    5. Capture and attach 4 screenshots (`add-music-bar-375.png`, `add-music-bar-768.png`, `add-music-bar-1280.png`, `add-music-bar-1920.png`) via `agrid ticket evidence T-19 file ...`.
 
 ### Files That MUST NOT Be Modified
-- Do NOT touch `src/client/features/account/useCloudLibrarySync.ts` or `src/client/features/library/LibraryPanel.tsx`.
+- Do NOT touch `src/client/features/account/useCloudLibrarySync.ts`, `src/client/features/library/LibraryPanel.tsx`, or `src/client/features/comms/useVoiceChat.ts` (another parallel ticket `T-20` owns `useVoiceChat.ts`!).
 - Do NOT touch `src/server/*`, `api/*`, `src/shared/types.ts`, `.agentgrid/RULES.md`, or `.agentgrid/MOA.md`.
-- Do NOT run `git push` or `vercel --prod` from the worktree.
+- Clean `dist/` and `test-results/` before `agrid ticket submit T-19` per `.agentgrid/LESSONS.md` §1. Do NOT run `git push` or `vercel --prod`.
 
-## Acceptance Criteria & Verification Commands
-
-1. **Quick-Pick Sample Track Row & Dead Code Completely Removed:**
-   - Zero occurrences of `Thử nhanh nhạc mẫu` or `demo-track-chip` anywhere in `src/` (and in compiled `dist/client/assets/*.js` after `npm run build`).
-   - `PlayerWorkspace.tsx` no longer imports `Sparkles`, `DemoTrack`, or `DemoTracksResponse` and no longer fetches `/api/demo-tracks` on mount; backend `/api/demo-tracks` and `/demo-tracks/*.wav` remain untouched and functional.
-   - Verify: `npm run build` exits `0` and searching `src/` + `dist/client/` for `Thử nhanh nhạc mẫu` and `demo-track-chip` returns 0 matches.
-
-2. **Unit Tests & Typecheck Green (`nnc-shell-v4` SW Cache Bumped):**
-   - `public/sw.js` sets `CACHE_NAME = 'nnc-shell-v4'`.
-   - `tests/client/player/PlayerWorkspace.test.tsx` explicitly asserts absence of `Thử nhanh nhạc mẫu` and `demo-track-chip-0` while testing URL submission, queue actions, and library playback without loosening any unrelated assertions.
-   - Verify: `npm run typecheck && npm test` exits `0` (all 27 test files pass).
-
-3. **Full Real-App 7-Scenario Playwright E2E (`npm run verify:ui`) Green + Visual Evidence:**
-   - `e2e/listen-together.spec.ts` Scenarios 2 & 3 start `/demo-tracks/dem-mua-sai-gon.wav` via `music-url-input` + `play-now-btn` and assert `demo-track-chip-0` count is `0`.
-   - Attach at least one real room player UI screenshot via `agrid ticket evidence T-19 file ...` confirming clean `Add Music Bar` layout with no `"Thử nhanh nhạc mẫu"` row and no empty gap, then clean `dist/` and `test-results/` before `agrid ticket submit T-19` per `.agentgrid/LESSONS.md` §1.
-   - Verify: `npm run verify:ui` exits `0` across all 7 E2E scenarios with `0` console/page errors.
+## Acceptance Criteria
+1. Zero occurrences of `'Thử nhanh nhạc mẫu'` or `'demo-track-chip'` in `src/` and built `dist/client/`, dead `demoTracks` state/fetch/imports removed from `PlayerWorkspace.tsx`, and backend/transport `demoTracks` infrastructure preserved intact.
+2. Two-row `Add Music Bar` verified in real Chromium across `375px`, `768px`, `1280px`, and `1920px`: Row 1 `music-url-input` spans full width without clipped placeholder or empty-state scrollbar; Row 2 keeps `play-now-btn`, `add-queue-btn`, and `upload-audio-btn` on 1 single row (`|Δy| <= 2px`) with `scrollWidth <= clientWidth`, and all 4 viewport screenshots attached as ticket evidence.
+3. `public/sw.js` `CACHE_NAME` bumped to `'nnc-shell-v4'`, `npm run typecheck && npm test` exits `0` across all 27 test files, `npm run verify:ui` exits `0` across all 7 E2E scenarios, and `dist/` + `test-results/` are cleaned before submit.
