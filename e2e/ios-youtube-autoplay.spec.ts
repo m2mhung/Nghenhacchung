@@ -884,3 +884,393 @@ test('T-14 iOS Safari / Standalone PWA Layer-2 502 -> Layer-1 pre-warmed persist
     await iphoneContext.close();
   }
 });
+
+test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without room subtitle, hidden mobile footer, YouTube singleton scroll/modal clipping & WCAG AA action contrast', async ({
+  browser,
+}) => {
+  const trackVideoId = 'jfKfPfyJRdk';
+  const durations = {
+    [trackVideoId]: 180,
+    dQw4w9WgXcQ: 180,
+  };
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const attachErrorWatchers = (page: Page, label: string) => {
+    page.on('pageerror', (err) => {
+      pageErrors.push(`[${label} pageerror] ${err.stack ?? err.message ?? String(err)}`);
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        const text = msg.text();
+        if (text.includes('Failed to load resource') && text.includes('502')) {
+          return;
+        }
+        consoleErrors.push(`[${label} console.error] ${text}`);
+      }
+    });
+  };
+
+  const hostContext = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    userAgent: UA_DESKTOP_WINDOWS,
+  });
+  const iphoneContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 3,
+    userAgent: UA_IPHONE_SAFARI_PWA,
+  });
+
+  await installCommonYouTubeMocks(hostContext, durations);
+  await installCommonYouTubeMocks(iphoneContext, durations);
+  await installIosStandalonePwaInstrumentation(iphoneContext);
+  await iphoneContext.addInitScript(() => {
+    (window as Window & { __nncForcePrewarmYouTube?: boolean }).__nncForcePrewarmYouTube = true;
+    // Give the mock YT iframe a vivid recognizable surface so scroll screenshots visually prove crisp clipping
+    const style = document.createElement('style');
+    style.textContent = `
+      #nnc-yt-singleton-host [data-nnc-mock-yt-iframe="true"] {
+        background: linear-gradient(135deg, #ef4444 0%, #f59e0b 50%, #3b82f6 100%) !important;
+      }
+    `;
+    document.addEventListener('DOMContentLoaded', () => document.head.appendChild(style));
+  });
+
+  await iphoneContext.route('**/api/youtube-audio*', (route) =>
+    route.fulfill({
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ok: false,
+        fallback: 'iframe',
+        error: 'Force Layer-1 singleton YT.Player for scroll clipping verification',
+      }),
+    })
+  );
+
+  const hostPage = await hostContext.newPage();
+  const iphonePage = await iphoneContext.newPage();
+  attachErrorWatchers(hostPage, 'HostT21');
+  attachErrorWatchers(iphonePage, 'iPhoneT21');
+
+  const evidenceDir = path.resolve(process.cwd(), 'test-results', 't21-mobile-ux');
+  fs.mkdirSync(evidenceDir, { recursive: true });
+
+  try {
+    // 1. Host creates room, plays YouTube video, and queues items so mobile page has rich vertical scroll range
+    await hostPage.goto(`${resolvedBaseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await hostPage.getByTestId('nickname-input').fill('Minh Host');
+    await hostPage.getByTestId('create-room-btn').click();
+    await expect(hostPage.getByTestId('active-room-id')).toBeVisible();
+    const roomId = (await hostPage.getByTestId('active-room-id').innerText()).trim();
+
+    // Desktop (>=640px) still displays active-room-footer without subtitle duplication in header
+    await expect(hostPage.getByTestId('active-room-footer')).toBeVisible();
+    await expect(hostPage.locator('header.sticky')).not.toContainText('Phòng nghe chung');
+    await expect(hostPage.locator('header.sticky')).not.toContainText('Phòng nghe #');
+
+    await hostPage.getByTestId('music-url-input').fill(`https://youtu.be/${trackVideoId}`);
+    await hostPage.getByTestId('play-now-btn').click();
+    await expect(hostPage.getByTestId('source-badge')).toHaveText('YouTube');
+
+    for (let i = 0; i < 4; i += 1) {
+      await hostPage.getByTestId('music-url-input').fill('https://youtu.be/dQw4w9WgXcQ');
+      await hostPage.getByTestId('add-queue-btn').click();
+    }
+    await expect(
+      hostPage.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]')
+    ).toHaveCount(4);
+
+    // 2. iPhone joins room and activates Layer-1 persistent singleton #nnc-yt-singleton-host
+    await iphonePage.goto(`${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await expect
+      .poll(
+        async () =>
+          iphonePage.evaluate(
+            () =>
+              (window as Window & { __nncYtTelemetry?: { constructCount: number } })
+                .__nncYtTelemetry?.constructCount ?? 0
+          ),
+        { timeout: 3000 }
+      )
+      .toBe(1);
+
+    await iphonePage.getByTestId('nickname-input').fill('Lan iPhone');
+    await iphonePage.getByTestId('join-room-submit').tap();
+    await expect(iphonePage.getByTestId('active-room-id')).toHaveText(roomId);
+
+    await expect
+      .poll(
+        async () =>
+          iphonePage.evaluate(() => {
+            const host = document.getElementById('nnc-yt-singleton-host');
+            const t = (
+              window as Window & {
+                __nncYtTelemetry?: { constructCount: number; activeState: number; currentTime: number };
+              }
+            ).__nncYtTelemetry;
+            return Boolean(
+              host &&
+                t &&
+                t.constructCount === 1 &&
+                t.activeState === 1 &&
+                t.currentTime > 0.2
+            );
+          }),
+        { timeout: 4000 }
+      )
+      .toBe(true);
+
+    // 3. Verify 375px, 390px, and 430px phone viewports:
+    //    - 1-row header alignment without 'Phòng nghe chung #...' subtitle
+    //    - hidden mobile footer & main bottom safe-area clearance >= 24px
+    //    - #nnc-yt-singleton-host visible with clip-path: none when scrolled right below sticky header,
+    //      and clips strictly below sticky header & mobile tabs on partial scroll
+    const mobileViewports = [
+      { width: 375, height: 812, tag: '375px' },
+      { width: 390, height: 844, tag: '390px' },
+      { width: 430, height: 932, tag: '430px' },
+    ];
+
+    for (const vp of mobileViewports) {
+      await iphonePage.setViewportSize({ width: vp.width, height: vp.height });
+      await iphonePage.evaluate(() => window.scrollTo(0, 0));
+      await iphonePage.waitForTimeout(120);
+
+      const headerAudit = await iphonePage.evaluate((expectedWidth) => {
+        const header = document.querySelector<HTMLElement>('header.sticky')!;
+        const emblem = header.querySelector<HTMLElement>('[data-testid="now-playing-emblem"]')!;
+        const title = header.querySelector<HTMLElement>('.nnc-brand-title')!;
+        const roomBadge = header.querySelector<HTMLElement>('[data-testid="active-room-id"]')!
+          .parentElement as HTMLElement;
+        const onlinePill = header.querySelector<HTMLElement>('[data-testid="online-count-mobile"]')!
+          .parentElement as HTMLElement;
+        const qrBtn = header.querySelector<HTMLElement>('[data-testid="invite-qr-btn-compact"]')!;
+        const menuBtn = header.querySelector<HTMLElement>('[data-testid="header-menu-btn"]')!;
+        const footer = document.querySelector<HTMLElement>('[data-testid="active-room-footer"]')!;
+        const main = document.querySelector<HTMLElement>('main')!;
+
+        const items = [emblem, title, roomBadge, onlinePill, qrBtn, menuBtn];
+        const centersY = items.map((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top + r.height / 2;
+        });
+        const minCenterY = Math.min(...centersY);
+        const maxCenterY = Math.max(...centersY);
+
+        return {
+          headerText: header.innerText,
+          hasParagraphSubtitle: Boolean(header.querySelector('p')),
+          titleTruncated: title.scrollWidth > title.clientWidth + 1,
+          centerSpreadPx: maxCenterY - minCenterY,
+          scrollWidth: document.documentElement.scrollWidth,
+          expectedWidth,
+          footerDisplay: window.getComputedStyle(footer).display,
+          mainPaddingBottomPx: parseFloat(window.getComputedStyle(main).paddingBottom),
+        };
+      }, vp.width);
+
+      expect(headerAudit.hasParagraphSubtitle, `${vp.tag} subtitle <p>`).toBe(false);
+      expect(headerAudit.titleTruncated, `${vp.tag} brand title fits untruncated`).toBe(false);
+      expect(headerAudit.headerText).not.toContain('Phòng nghe chung');
+      expect(headerAudit.headerText).not.toContain('Phòng nghe #');
+      expect(headerAudit.centerSpreadPx, `${vp.tag} 1-row vertical alignment`).toBeLessThanOrEqual(4);
+      expect(headerAudit.scrollWidth, `${vp.tag} zero horizontal overflow`).toBeLessThanOrEqual(
+        vp.width
+      );
+      expect(headerAudit.footerDisplay, `${vp.tag} mobile footer hidden`).toBe('none');
+      expect(headerAudit.mainPaddingBottomPx, `${vp.tag} main bottom clearance`).toBeGreaterThanOrEqual(
+        24
+      );
+
+      // Position YouTube stage cleanly 16px below sticky header ("before scroll overlap")
+      const belowHeaderSnap = await iphonePage.evaluate(async () => {
+        const header = document.querySelector<HTMLElement>('header.sticky')!;
+        const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
+        const stage = frame.parentElement as HTMLElement;
+        const headerRect = header.getBoundingClientRect();
+        const stageRect = stage.getBoundingClientRect();
+        const targetScrollY = Math.max(
+          0,
+          Math.round(window.scrollY + (stageRect.top - (headerRect.bottom + 16)))
+        );
+        window.scrollTo(0, targetScrollY);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const host = document.getElementById('nnc-yt-singleton-host')!;
+        return {
+          opacity: host.style.opacity,
+          pointerEvents: host.style.pointerEvents,
+          clipPath: host.style.getPropertyValue('clip-path') || host.style.clipPath,
+        };
+      });
+
+      expect(belowHeaderSnap.opacity, `${vp.tag} below-header opacity`).toBe('1');
+      expect(belowHeaderSnap.pointerEvents, `${vp.tag} below-header pointerEvents`).toBe('auto');
+      expect(belowHeaderSnap.clipPath, `${vp.tag} below-header unclipped`).toBe('none');
+
+      await iphonePage.screenshot({
+        path: path.join(evidenceDir, `mobile-${vp.tag}-before-scroll-overlap.png`),
+      });
+
+      // Scroll down so YouTube stage is ~55% tucked under sticky header + mobile tab bar ("after scroll overlap")
+      const partialSnap = await iphonePage.evaluate(async () => {
+        const header = document.querySelector<HTMLElement>('header.sticky')!;
+        const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
+        const stage = frame.parentElement as HTMLElement;
+        const headerRect = header.getBoundingClientRect();
+        const stageRect = stage.getBoundingClientRect();
+        const targetScrollY = Math.max(
+          20,
+          Math.round(window.scrollY + (stageRect.top - headerRect.bottom) + stageRect.height * 0.55)
+        );
+        window.scrollTo(0, targetScrollY);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const host = document.getElementById('nnc-yt-singleton-host')!;
+        const nextHeaderRect = header.getBoundingClientRect();
+        const hostRect = host.getBoundingClientRect();
+        const clipPath = host.style.getPropertyValue('clip-path') || host.style.clipPath;
+        const insetMatch = /^inset\((\d+)px\s+0px\s+0px(?:\s+0px)?\)$/.exec(clipPath.trim());
+        const topClipPx = insetMatch ? Number(insetMatch[1]) : -1;
+
+        const commsTab = document.querySelector<HTMLElement>('[data-testid="mobile-tab-comms"]')!;
+        const tabRect = commsTab.getBoundingClientRect();
+        const hitAtCommsTab = document.elementFromPoint(
+          tabRect.left + tabRect.width / 2,
+          tabRect.top + tabRect.height / 2
+        );
+
+        return {
+          clipPath,
+          topClipPx,
+          opacity: host.style.opacity,
+          visibleTopEdgePx: hostRect.top + Math.max(0, topClipPx),
+          stickyHeaderBottomPx: nextHeaderRect.bottom,
+          hitInsideHeader: Boolean(hitAtCommsTab && header.contains(hitAtCommsTab)),
+          hitInsideYtHost: Boolean(hitAtCommsTab && host.contains(hitAtCommsTab)),
+        };
+      });
+
+      expect(partialSnap.opacity, `${vp.tag} partial scroll opacity`).toBe('1');
+      expect(partialSnap.topClipPx, `${vp.tag} partial scroll topClipPx`).toBeGreaterThan(0);
+      expect(
+        partialSnap.visibleTopEdgePx,
+        `${vp.tag} clipped top edge strictly >= stickyHeaderBottom`
+      ).toBeGreaterThanOrEqual(Math.floor(partialSnap.stickyHeaderBottomPx));
+      expect(partialSnap.hitInsideHeader, `${vp.tag} mobile tab remains clickable`).toBe(true);
+      expect(partialSnap.hitInsideYtHost, `${vp.tag} YT host never intercepts header taps`).toBe(
+        false
+      );
+
+      await iphonePage.screenshot({
+        path: path.join(evidenceDir, `mobile-${vp.tag}-scrolled-clipped.png`),
+      });
+    }
+
+    // 4. On 390x844 while partially scrolled: open QR modal ([role="dialog"][aria-modal="true"]) ->
+    //    verify #nnc-yt-singleton-host hides behind modal without reparenting or stopping audio
+    await iphonePage.setViewportSize({ width: 390, height: 844 });
+    await iphonePage.waitForTimeout(80);
+    const timeBeforeModal = await iphonePage.evaluate(
+      () =>
+        (window as Window & { __nncYtTelemetry?: { currentTime: number } }).__nncYtTelemetry
+          ?.currentTime ?? 0
+    );
+
+    await iphonePage.getByTestId('invite-qr-btn-compact').tap();
+    await expect(iphonePage.locator('[role="dialog"][aria-modal="true"]')).toBeVisible();
+
+    const modalHostState = await iphonePage.evaluate(() => {
+      const host = document.getElementById('nnc-yt-singleton-host')!;
+      const t = (
+        window as Window & {
+          __nncYtTelemetry?: { constructCount: number; activeState: number; currentTime: number };
+        }
+      ).__nncYtTelemetry!;
+      return {
+        opacity: host.style.opacity,
+        pointerEvents: host.style.pointerEvents,
+        clipPath: host.style.getPropertyValue('clip-path') || host.style.clipPath,
+        parentTag: host.parentElement?.tagName,
+        constructCount: t.constructCount,
+        activeState: t.activeState,
+      };
+    });
+
+    expect(modalHostState.opacity).toBe('0');
+    expect(modalHostState.pointerEvents).toBe('none');
+    expect(modalHostState.clipPath).toMatch(/^inset\(100%\s+0px\s+0px(?:\s+0px)?\)$/);
+    expect(modalHostState.parentTag).toBe('BODY');
+    expect(modalHostState.constructCount).toBe(1);
+    expect(modalHostState.activeState).toBe(1);
+
+    await iphonePage.screenshot({
+      path: path.join(evidenceDir, 'mobile-390px-qr-modal-open.png'),
+    });
+
+    await iphonePage.keyboard.press('Escape');
+    await expect(iphonePage.locator('[role="dialog"][aria-modal="true"]')).toHaveCount(0);
+
+    // 5. Scroll completely past the YouTube stage -> hides cleanly while audio keeps advancing
+    const fullyScrolledState = await iphonePage.evaluate(async () => {
+      const header = document.querySelector<HTMLElement>('header.sticky')!;
+      const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
+      const stage = frame.parentElement as HTMLElement;
+      const headerRect = header.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
+      window.scrollTo(0, Math.round(window.scrollY + (stageRect.bottom - headerRect.bottom) + 40));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const host = document.getElementById('nnc-yt-singleton-host')!;
+      const t = (
+        window as Window & {
+          __nncYtTelemetry?: { constructCount: number; activeState: number; currentTime: number };
+        }
+      ).__nncYtTelemetry!;
+      return {
+        opacity: host.style.opacity,
+        pointerEvents: host.style.pointerEvents,
+        clipPath: host.style.getPropertyValue('clip-path') || host.style.clipPath,
+        constructCount: t.constructCount,
+        activeState: t.activeState,
+        currentTime: t.currentTime,
+      };
+    });
+
+    expect(fullyScrolledState.opacity).toBe('0');
+    expect(fullyScrolledState.pointerEvents).toBe('none');
+    expect(fullyScrolledState.clipPath).toMatch(/^inset\(100%\s+0px\s+0px(?:\s+0px)?\)$/);
+    expect(fullyScrolledState.constructCount).toBe(1);
+    expect(fullyScrolledState.activeState).toBe(1);
+    expect(fullyScrolledState.currentTime).toBeGreaterThan(timeBeforeModal + 0.1);
+
+    // 6. Scroll to bottom to capture safe-area clearance & hidden mobile footer, then switch to 'ocean' theme at top for WCAG AA button contrast proof
+    await iphonePage.evaluate(async () => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await iphonePage.screenshot({
+      path: path.join(evidenceDir, 'mobile-390px-bottom-safe-area-no-footer.png'),
+    });
+
+    await iphonePage.evaluate(() => {
+      window.scrollTo(0, 0);
+      document.documentElement.dataset.theme = 'ocean';
+    });
+    await iphonePage.waitForTimeout(80);
+    await iphonePage.screenshot({
+      path: path.join(evidenceDir, 'mobile-390px-ocean-wcag-contrast.png'),
+    });
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await hostContext.close();
+    await iphoneContext.close();
+  }
+});

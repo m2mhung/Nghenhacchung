@@ -331,10 +331,14 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
       expect(window.location.pathname).toBe('/r-7k2');
       expect(window.location.search).toBe('?transport=p2p-local');
 
-      // Header badges & listener count
+      // Header badges & listener count (redundant room.name / 'Phòng nghe #...' subtitle removed per T-21)
       expect(screen.getByText('Nghe Nhạc Chung')).toBeInTheDocument();
       expect(screen.getByTestId('active-room-id')).toHaveTextContent('r-7k2');
+      expect(screen.queryByText('Phòng nghe đêm mưa')).toBeNull();
+      expect(screen.queryByText(/Phòng nghe #/i)).toBeNull();
       expect(screen.getByTestId('online-count')).toHaveTextContent('2');
+      expect(screen.getByTestId('active-room-footer').className).toContain('hidden');
+      expect(screen.getByTestId('active-room-footer').className).toContain('sm:block');
 
       // Copy invite link writes exact ultra-short URL & shows Vietnamese toast
       fireEvent.click(screen.getByTestId('copy-invite-btn'));

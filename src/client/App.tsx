@@ -675,34 +675,33 @@ export function App(): React.ReactElement {
 
       {/* Active Room Studio Header */}
       <header className="sticky top-0 z-40 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
           {/* Brand Logo & Room Code Badge */}
-          <div className="flex min-w-0 flex-1 basis-0 items-center gap-3 sm:flex-none sm:basis-auto">
-            <NowPlayingEmblem track={room.playback?.currentTrack} isPlaying={Boolean(room.playback?.isPlaying)} />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="nnc-brand-title text-base font-bold tracking-tight text-white">{t('Nghe Nhạc Chung')}</span>
-                <span
-                  title={t('Mã phòng hiện tại')}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300"
-                >
-                  <span className="text-indigo-300/80">#</span>
-                  <span data-testid="active-room-id">{activeRoomId}</span>
-                </span>
-              </div>
-              <p className="truncate text-xs text-slate-400">
-                {room.name || t(`Phòng nghe #${activeRoomId}`)}
-              </p>
+          <div className="flex min-w-0 flex-1 basis-0 items-center gap-1.5 sm:flex-none sm:basis-auto sm:gap-3">
+            <NowPlayingEmblem
+              track={room.playback?.currentTrack}
+              isPlaying={Boolean(room.playback?.isPlaying)}
+              className="max-sm:h-8 max-sm:w-8"
+            />
+            <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+              <span className="nnc-brand-title truncate text-[13px] font-bold tracking-tight text-white sm:text-base">{t('Nghe Nhạc Chung')}</span>
+              <span
+                title={t('Mã phòng hiện tại')}
+                className="inline-flex max-w-[6.25rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:max-w-none sm:gap-1 sm:px-2.5 sm:text-xs"
+              >
+                <span className="text-indigo-300/80">#</span>
+                <span data-testid="active-room-id" className="truncate">{activeRoomId}</span>
+              </span>
             </div>
           </div>
 
           {/* Listener Count, Inline Nickname Editor, Copy Invite & Leave Controls.
               Phones: only the count, QR and a "⋯" toggle stay in the bar; the rest folds
               into a panel (hidden with CSS, never unmounted, so open editors keep state). */}
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:hidden">
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:hidden">
             <div
               title={t('Số người đang trực tuyến trong phòng')}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 px-2.5 text-xs font-semibold text-white"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 px-2 text-xs font-semibold text-white"
             >
               <Users className="h-3.5 w-3.5 text-emerald-400" />
               <span data-testid="online-count-mobile">{room.participants.length}</span>
@@ -906,7 +905,7 @@ export function App(): React.ReactElement {
 
       {/* Responsive 2-Column Studio Vinyl Lounge (~62% PlayerWorkspace / ~38% CommsPanel on >=1024px).
           CRITICAL: Uses CSS hidden/block so PlayerWorkspace and CommsPanel NEVER unmount! */}
-      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-start gap-6 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6">
+      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6">
         <div
           data-testid="player-workspace-pane"
           className={mobileTab === 'player' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}
@@ -921,8 +920,11 @@ export function App(): React.ReactElement {
         </div>
       </main>
 
-      {/* Subtle Studio Status Footer */}
-      <footer className="border-t border-slate-900/90 bg-slate-950/60 px-4 py-2.5 text-center text-[11px] text-slate-500">
+      {/* Subtle Studio Status Footer — hidden on mobile (<640px) to avoid truncation above bottom bar */}
+      <footer
+        data-testid="active-room-footer"
+        className="hidden border-t border-slate-900/90 bg-slate-950/60 px-4 py-2.5 text-center text-[11px] text-slate-500 sm:block"
+      >
         <span className="inline-flex items-center gap-1.5">
           <Radio className="h-3 w-3 text-indigo-400" />{t('Nghe Nhạc Chung · Đồng bộ thời gian thực & P2P Voice Lounge')}</span>
       </footer>

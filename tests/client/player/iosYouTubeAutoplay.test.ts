@@ -716,4 +716,185 @@ describe('T-14 iOS Safari / Standalone PWA 2-Layer Instant YouTube Audio', () =>
     adapter.destroy();
     stage.remove();
   });
+
+  it('T-21 clips #nnc-yt-singleton-host strictly below sticky header on scroll and hides behind open modal dialogs without reparenting iframe', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, fallback: 'iframe', error: 'Upstream blocked' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const savedInnerWidth = window.innerWidth;
+    const savedInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+
+    let playerConstructCount = 0;
+    const pauseVideoSpy = vi.fn();
+    const destroySpy = vi.fn();
+
+    window.YT = {
+      Player: class MockScrollClipYT {
+        constructor(
+          slot: HTMLElement | string,
+          opts: { events?: { onReady?: (e: { target: never }) => void } }
+        ) {
+          playerConstructCount += 1;
+          if (typeof slot !== 'string') {
+            const iframe = document.createElement('iframe');
+            iframe.src = 'https://www.youtube.com/embed/jfKfPfyJRdk';
+            slot.appendChild(iframe);
+          }
+          opts.events?.onReady?.({ target: this as never });
+        }
+        playVideo = vi.fn();
+        pauseVideo = pauseVideoSpy;
+        seekTo = vi.fn();
+        getCurrentTime = () => 12;
+        getDuration = () => 180;
+        setVolume = vi.fn();
+        setPlaybackRate = vi.fn();
+        mute = vi.fn();
+        unMute = vi.fn();
+        isMuted = () => false;
+        getPlayerState = () => 1;
+        loadVideoById = vi.fn();
+        cueVideoById = vi.fn();
+        destroy = destroySpy;
+      } as never,
+    };
+
+    const stickyHeader = document.createElement('header');
+    stickyHeader.className = 'sticky top-0 z-40';
+    let headerRect = {
+      left: 0,
+      top: 0,
+      right: 390,
+      bottom: 108,
+      width: 390,
+      height: 108,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    stickyHeader.getBoundingClientRect = () => headerRect;
+    document.body.appendChild(stickyHeader);
+
+    const stage = document.createElement('div');
+    let stageRect = {
+      left: 12,
+      top: 124,
+      right: 378,
+      bottom: 330,
+      width: 366,
+      height: 206,
+      x: 12,
+      y: 124,
+      toJSON: () => ({}),
+    } as DOMRect;
+    stage.getBoundingClientRect = () => stageRect;
+    document.body.appendChild(stage);
+
+    const adapter = new YouTubeAdapter(stage, {}, { persistentSingleton: true });
+    await adapter.load(makeYouTubeTrack('yt-scroll-1', 'jfKfPfyJRdk', 'Scroll Clip Song'), 0);
+
+    const host = getYouTubeSingletonHostElement()!;
+    expect(host).toBeTruthy();
+    const originalIframe = host.querySelector('iframe')!;
+    expect(originalIframe).toBeTruthy();
+    expect(playerConstructCount).toBe(1);
+
+    // 1. Stage completely below sticky header (top=124 > stickyBottom=108): no clip
+    expect(host.style.top).toBe('124px');
+    expect(host.style.left).toBe('12px');
+    expect(host.style.opacity).toBe('1');
+    expect(host.style.pointerEvents).toBe('auto');
+    expect(host.style.clipPath).toBe('none');
+    expect((host.style as CSSStyleDeclaration & { webkitClipPath?: string }).webkitClipPath).toBe(
+      'none'
+    );
+
+    // 2. Partial scroll under sticky header + mobile tabs (top=60 < stickyBottom=108 => topClipPx=48)
+    stageRect = {
+      ...stageRect,
+      top: 60,
+      bottom: 266,
+      y: 60,
+    };
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(host.style.top).toBe('60px');
+    expect(host.style.opacity).toBe('1');
+    expect(host.style.pointerEvents).toBe('auto');
+    expect(host.style.clipPath).toMatch(/^inset\(48px 0px 0px(?: 0px)?\)$/);
+    expect((host.style as CSSStyleDeclaration & { webkitClipPath?: string }).webkitClipPath).toMatch(
+      /^inset\(48px 0px 0px(?: 0px)?\)$/
+    );
+    expect(host.parentElement).toBe(document.body);
+    expect(host.querySelector('iframe')).toBe(originalIframe);
+    expect(pauseVideoSpy).not.toHaveBeenCalled();
+
+    // 3. Opening a modal dialog ([role="dialog"][aria-modal="true"]) hides host interaction/visuals without reparenting
+    const qrModal = document.createElement('div');
+    qrModal.setAttribute('role', 'dialog');
+    qrModal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(qrModal);
+    await Promise.resolve();
+
+    expect(host.style.opacity).toBe('0');
+    expect(host.style.pointerEvents).toBe('none');
+    expect(host.style.clipPath).toMatch(/^inset\(100% 0px 0px(?: 0px)?\)$/);
+    expect((host.style as CSSStyleDeclaration & { webkitClipPath?: string }).webkitClipPath).toMatch(
+      /^inset\(100% 0px 0px(?: 0px)?\)$/
+    );
+    expect(host.parentElement).toBe(document.body);
+    expect(host.querySelector('iframe')).toBe(originalIframe);
+    expect(pauseVideoSpy).not.toHaveBeenCalled();
+
+    // Closing modal restores exact partial scroll clip
+    qrModal.remove();
+    await Promise.resolve();
+
+    expect(host.style.opacity).toBe('1');
+    expect(host.style.pointerEvents).toBe('auto');
+    expect(host.style.clipPath).toMatch(/^inset\(48px 0px 0px(?: 0px)?\)$/);
+
+    // 4. Scrolled almost/fully behind sticky header (rect.bottom <= stickyBottom + 8 => 114 <= 116)
+    stageRect = {
+      ...stageRect,
+      top: -92,
+      bottom: 114,
+      y: -92,
+    };
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(host.style.opacity).toBe('0');
+    expect(host.style.pointerEvents).toBe('none');
+    expect(host.style.clipPath).toMatch(/^inset\(100% 0px 0px(?: 0px)?\)$/);
+    expect(host.parentElement).toBe(document.body);
+    expect(host.querySelector('iframe')).toBe(originalIframe);
+    expect(destroySpy).not.toHaveBeenCalled();
+    expect(pauseVideoSpy).not.toHaveBeenCalled();
+
+    // 5. Scroll back to top -> restores unclipped visibility
+    stageRect = {
+      ...stageRect,
+      top: 124,
+      bottom: 330,
+      y: 124,
+    };
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(host.style.opacity).toBe('1');
+    expect(host.style.pointerEvents).toBe('auto');
+    expect(host.style.getPropertyValue('clip-path')).toBe('none');
+    expect(playerConstructCount).toBe(1);
+
+    adapter.destroy();
+    stickyHeader.remove();
+    stage.remove();
+    Object.defineProperty(window, 'innerWidth', { value: savedInnerWidth, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: savedInnerHeight, configurable: true });
+  });
 });

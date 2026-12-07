@@ -85,6 +85,13 @@ function createAutoplayBlockedDomException(): Error {
   return fallbackErr;
 }
 
+function setSingletonHostClipPath(host: HTMLElement, value: string): void {
+  host.style.clipPath = value;
+  host.style.setProperty('clip-path', value);
+  host.style.setProperty('-webkit-clip-path', value);
+  (host.style as CSSStyleDeclaration & { webkitClipPath?: string }).webkitClipPath = value;
+}
+
 function applyHiddenSingletonHostStyles(host: HTMLElement): void {
   host.style.position = 'fixed';
   host.style.width = '1px';
@@ -95,6 +102,85 @@ function applyHiddenSingletonHostStyles(host: HTMLElement): void {
   host.style.top = '0px';
   host.style.overflow = 'hidden';
   host.style.zIndex = '-1';
+  setSingletonHostClipPath(host, 'none');
+}
+
+function isElementVisiblyRendered(el: HTMLElement): boolean {
+  if (!el.isConnected || el.hidden) return false;
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const style = window.getComputedStyle(el);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity) === 0
+      ) {
+        return false;
+      }
+    } catch {
+      // ignore style inspection errors
+    }
+  }
+  return true;
+}
+
+function measureStickyHeaderBottom(): number {
+  if (typeof document === 'undefined') return 0;
+  const stickyHeader = document.querySelector<HTMLElement>('header.sticky');
+  if (!stickyHeader || !isElementVisiblyRendered(stickyHeader)) {
+    return 0;
+  }
+  const headerRect = stickyHeader.getBoundingClientRect();
+  const headerTop = Number.isFinite(headerRect.top) ? headerRect.top : 0;
+  const headerHeight = Number.isFinite(headerRect.height) ? headerRect.height : 0;
+  const headerBottom = Number.isFinite(headerRect.bottom)
+    ? headerRect.bottom
+    : headerTop + headerHeight;
+  if (headerHeight > 0 && headerTop <= 4) {
+    return Math.max(0, headerBottom);
+  }
+  return 0;
+}
+
+function hasOpenBlockingDialog(
+  stageLeft: number,
+  stageTop: number,
+  stageRight: number,
+  stageBottom: number
+): boolean {
+  if (typeof document === 'undefined') return false;
+
+  const modalDialogs = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"][aria-modal="true"]'
+  );
+  for (const modal of modalDialogs) {
+    if (isElementVisiblyRendered(modal)) {
+      return true;
+    }
+  }
+
+  const nonModalDialogs = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"]:not([aria-modal="true"])'
+  );
+  for (const dialog of nonModalDialogs) {
+    if (!isElementVisiblyRendered(dialog)) continue;
+    const dRect = dialog.getBoundingClientRect();
+    if (dRect.width <= 0 || dRect.height <= 0) continue;
+    const dLeft = Number.isFinite(dRect.left) ? dRect.left : 0;
+    const dTop = Number.isFinite(dRect.top) ? dRect.top : 0;
+    const dRight = Number.isFinite(dRect.right) ? dRect.right : dLeft + dRect.width;
+    const dBottom = Number.isFinite(dRect.bottom) ? dRect.bottom : dTop + dRect.height;
+    if (
+      dBottom > stageTop + 2 &&
+      dTop < stageBottom - 2 &&
+      dRight > stageLeft + 2 &&
+      dLeft < stageRight - 2
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function applyIframeInlineAllowAttributes(root: ParentNode | null | undefined): void {
@@ -705,38 +791,64 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
 
-    let hiddenByCss = false;
-    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-      try {
-        const style = window.getComputedStyle(this.container);
-        if (
-          style.display === 'none' ||
-          style.visibility === 'hidden' ||
-          Number(style.opacity) === 0
-        ) {
-          hiddenByCss = true;
-        }
-      } catch {
-        // ignore style inspection errors
-      }
-    }
-
+    const hiddenByCss = !isElementVisiblyRendered(this.container);
     const rect = this.container.getBoundingClientRect();
     if (hiddenByCss || rect.width < 8 || rect.height < 8) {
       applyHiddenSingletonHostStyles(singletonHostEl);
       return;
     }
 
+    const rectLeft = Number.isFinite(rect.left) ? rect.left : 0;
+    const rectTop = Number.isFinite(rect.top) ? rect.top : 0;
+    const rectRight = Number.isFinite(rect.right) ? rect.right : rectLeft + rect.width;
+    const rectBottom = Number.isFinite(rect.bottom) ? rect.bottom : rectTop + rect.height;
+
+    const roundedLeft = Math.round(rectLeft);
+    const roundedTop = Math.round(rectTop);
+    const roundedWidth = Math.round(rect.width);
+    const roundedHeight = Math.round(rect.height);
+
+    const viewportWidth =
+      typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1024;
+    const viewportHeight =
+      typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 768;
+
+    const stickyBottom = measureStickyHeaderBottom();
+    const rawTopOverlap = stickyBottom - rectTop;
+    const topClipPx =
+      rawTopOverlap > 0.05 ? Math.max(0, Math.ceil(stickyBottom - roundedTop)) : 0;
+
     singletonHostEl.style.position = 'fixed';
-    singletonHostEl.style.left = `${Math.round(rect.left)}px`;
-    singletonHostEl.style.top = `${Math.round(rect.top)}px`;
-    singletonHostEl.style.width = `${Math.round(rect.width)}px`;
-    singletonHostEl.style.height = `${Math.round(rect.height)}px`;
-    singletonHostEl.style.opacity = '1';
-    singletonHostEl.style.pointerEvents = 'auto';
+    singletonHostEl.style.left = `${roundedLeft}px`;
+    singletonHostEl.style.top = `${roundedTop}px`;
+    singletonHostEl.style.width = `${roundedWidth}px`;
+    singletonHostEl.style.height = `${roundedHeight}px`;
     singletonHostEl.style.overflow = 'hidden';
     singletonHostEl.style.borderRadius = '12px';
     singletonHostEl.style.zIndex = '20';
+
+    const occludedOrOffscreen =
+      rectBottom <= stickyBottom + 8 ||
+      rectTop >= viewportHeight - 4 ||
+      rectRight <= 4 ||
+      rectLeft >= viewportWidth - 4 ||
+      topClipPx >= roundedHeight ||
+      hasOpenBlockingDialog(rectLeft, rectTop, rectRight, rectBottom);
+
+    if (occludedOrOffscreen) {
+      setSingletonHostClipPath(singletonHostEl, 'inset(100% 0px 0px 0px)');
+      singletonHostEl.style.opacity = '0';
+      singletonHostEl.style.pointerEvents = 'none';
+      return;
+    }
+
+    if (topClipPx > 0) {
+      setSingletonHostClipPath(singletonHostEl, `inset(${topClipPx}px 0px 0px 0px)`);
+    } else {
+      setSingletonHostClipPath(singletonHostEl, 'none');
+    }
+    singletonHostEl.style.opacity = '1';
+    singletonHostEl.style.pointerEvents = 'auto';
   }
 
   private startAlignmentSync(): void {
@@ -745,8 +857,17 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
 
-    const sync = () => this.syncSingletonHostPosition();
-    sync();
+    let rafId: number | null = null;
+    const sync = () => {
+      this.syncSingletonHostPosition();
+      if (typeof window.requestAnimationFrame === 'function' && rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          this.syncSingletonHostPosition();
+        });
+      }
+    };
+    this.syncSingletonHostPosition();
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver === 'function' && this.container) {
@@ -756,6 +877,10 @@ export class YouTubeAdapter implements PlayerAdapter {
         if (document.body) {
           resizeObserver.observe(document.body);
         }
+        const stickyHeader = document.querySelector<HTMLElement>('header.sticky');
+        if (stickyHeader) {
+          resizeObserver.observe(stickyHeader);
+        }
       } catch {
         resizeObserver = null;
       }
@@ -764,7 +889,14 @@ export class YouTubeAdapter implements PlayerAdapter {
     let mutationObserver: MutationObserver | null = null;
     if (typeof MutationObserver === 'function' && this.container) {
       try {
-        mutationObserver = new MutationObserver(sync);
+        mutationObserver = new MutationObserver((records) => {
+          const hasExternalChange = records.some(
+            (record) => !singletonHostEl || !singletonHostEl.contains(record.target)
+          );
+          if (hasExternalChange) {
+            sync();
+          }
+        });
         let node: HTMLElement | null = this.container;
         while (node && node !== document.documentElement) {
           mutationObserver.observe(node, {
@@ -772,6 +904,14 @@ export class YouTubeAdapter implements PlayerAdapter {
             attributeFilter: ['class', 'style', 'hidden'],
           });
           node = node.parentElement;
+        }
+        if (document.body) {
+          mutationObserver.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class', 'hidden', 'aria-modal', 'data-open'],
+          });
         }
       } catch {
         mutationObserver = null;
@@ -782,6 +922,10 @@ export class YouTubeAdapter implements PlayerAdapter {
     window.addEventListener('scroll', sync, { capture: true, passive: true });
 
     this.cleanupAlignmentObservers = () => {
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       window.removeEventListener('resize', sync);

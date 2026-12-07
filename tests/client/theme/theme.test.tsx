@@ -1,6 +1,7 @@
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -195,5 +196,47 @@ describe('theme presets', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(document.documentElement.dataset.theme).toBe('vinyl');
+  });
+
+  it('guarantees WCAG AA (>= 4.5:1) contrast against #ffffff for --nnc-primary-500, --nnc-primary-600, --nnc-secondary-500, and --nnc-secondary-600 across all 12 generated theme blocks', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../../../src/client/themes.generated.css'),
+      'utf8'
+    );
+    const themeGenUrl = pathToFileURL(
+      path.resolve(__dirname, '../../../scripts/generate-themes.mjs')
+    ).href;
+    const { contrast, PRESETS } = (await import(themeGenUrl)) as {
+      PRESETS: Array<{ id: string }>;
+      contrast: (a: string, b: string) => number;
+    };
+
+    expect(PRESETS).toHaveLength(12);
+    expect(THEME_PRESETS).toHaveLength(12);
+
+    for (const preset of THEME_PRESETS) {
+      const selector =
+        preset.id === 'vinyl'
+          ? ':root, :root[data-theme="vinyl"] {'
+          : `:root[data-theme="${preset.id}"] {`;
+      const startIdx = css.indexOf(selector);
+      expect(startIdx, `missing block for ${preset.id}`).toBeGreaterThanOrEqual(0);
+      const endIdx = css.indexOf('}', startIdx);
+      const block = css.slice(startIdx, endIdx);
+
+      for (const token of [
+        '--nnc-primary-500',
+        '--nnc-primary-600',
+        '--nnc-secondary-500',
+        '--nnc-secondary-600',
+      ]) {
+        const match = block.match(new RegExp(`${token}:\\s*([^;]+);`));
+        expect(match, `${preset.id} ${token}`).not.toBeNull();
+        const ratio = contrast(match![1]!.trim(), '#ffffff');
+        expect(ratio, `${preset.id} ${token} (${match![1]!.trim()}) vs #ffffff`).toBeGreaterThanOrEqual(
+          4.5
+        );
+      }
+    }
   });
 });
