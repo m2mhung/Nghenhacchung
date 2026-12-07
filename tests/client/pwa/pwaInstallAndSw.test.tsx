@@ -629,12 +629,12 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
 
       await harness.triggerInstall();
       expect(harness.skipWaitingSpy).toHaveBeenCalledTimes(1);
-      expect(harness.cacheStore.has('nnc-shell-v3')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v4')).toBe(true);
 
       await harness.triggerActivate();
       expect(harness.cacheStore.has('nnc-shell-v0-legacy')).toBe(false);
       expect(harness.cacheStore.has('old-workbox-cache')).toBe(false);
-      expect(harness.cacheStore.has('nnc-shell-v3')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v4')).toBe(true);
       expect(harness.clientsClaimSpy).toHaveBeenCalledTimes(1);
     });
 

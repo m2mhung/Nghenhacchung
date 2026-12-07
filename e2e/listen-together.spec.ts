@@ -897,9 +897,12 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
     await expect(p2pHostPage.getByTestId('online-count')).toHaveText('2');
     await expect(p2pGuestPage.getByTestId('online-count')).toHaveText('2');
 
-    // 3. Static Demo Track Play & Seek Sync over P2P DataChannel
-    await expect(p2pHostPage.getByTestId('demo-track-chip-0')).toBeVisible();
-    await p2pHostPage.getByTestId('demo-track-chip-0').click();
+    // 3. Static Demo Track Play & Seek Sync over P2P DataChannel (sample quick-pick chips absent)
+    await expect(p2pHostPage.getByTestId('demo-track-chip-0')).toHaveCount(0);
+    await expect(p2pHostPage.getByText('Thử nhanh nhạc mẫu:')).toHaveCount(0);
+    const p2pDemoWavUrl = `${resolvedServerlessUrl}/demo-tracks/dem-mua-sai-gon.wav`;
+    await p2pHostPage.getByTestId('music-url-input').fill(p2pDemoWavUrl);
+    await p2pHostPage.getByTestId('play-now-btn').click();
 
     await expect(p2pHostPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');
     await expect(p2pGuestPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');
@@ -1314,7 +1317,12 @@ test('Scenario 3 — Full M5 N-User (Host Minh, DJ Lan, Mobile Member Hùng): 3-
     await expect(hungPage.getByTestId('play-now-btn')).toBeDisabled();
 
     // 4. N-User (3 browsers) simultaneous synced playback (< 600ms lock) & 3-tier smooth playbackRate
-    await minhPage.getByTestId('demo-track-chip-0').click();
+    await expect(minhPage.getByTestId('demo-track-chip-0')).toHaveCount(0);
+    await expect(minhPage.getByText('Thử nhanh nhạc mẫu:')).toHaveCount(0);
+    await expect(hungPage.getByTestId('demo-track-chip-0')).toHaveCount(0);
+    const m5DemoWavUrl = `${resolvedBaseUrl}/demo-tracks/dem-mua-sai-gon.wav`;
+    await minhPage.getByTestId('music-url-input').fill(m5DemoWavUrl);
+    await minhPage.getByTestId('play-now-btn').click();
 
     await expect(minhPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');
     await expect(lanPage.getByTestId('now-playing-title')).toHaveText('Đêm Mưa Sài Gòn');

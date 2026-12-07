@@ -199,7 +199,7 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders URL input, emits queue:add for play-now-btn and add-queue-btn, renders demo tracks, and manages queue items', async () => {
+  it('renders URL input without sample track quick-pick chips, emits queue:add for play-now-btn and add-queue-btn, and manages queue items', async () => {
     const queuedItems: TrackItem[] = [
       {
         id: 'q-track-1',
@@ -235,13 +235,26 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
       'Đồng bộ trực tiếp · RTT 14ms'
     );
 
-    // Demo track chip loaded from /api/demo-tracks
-    await waitFor(() => {
-      expect(screen.getByTestId('demo-track-chip-0')).toHaveTextContent('Đêm Mưa Sài Gòn');
-    });
+    // Sample track quick-pick row ("Thử nhanh nhạc mẫu") must be absent and /api/demo-tracks not fetched
+    expect(screen.queryByText(/Thử nhanh nhạc mẫu/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('demo-track-chip-0')).not.toBeInTheDocument();
+    const demoTrackFetches = vi
+      .mocked(globalThis.fetch)
+      .mock.calls.filter(([input]) => String(input).includes('/api/demo-tracks'));
+    expect(demoTrackFetches).toHaveLength(0);
+
+    // Two-row Add Music Bar structure: Row 1 full-width input (no scrollbar/resize when single-line), Row 2 single-line flex-nowrap actions
+    const urlInput = screen.getByTestId('music-url-input');
+    expect(urlInput).toHaveClass('w-full', 'overflow-hidden', 'resize-none');
+    expect(urlInput).toHaveAttribute('rows', '1');
+    const actionsRow = screen.getByTestId('add-music-actions-row');
+    expect(actionsRow).toHaveClass('flex', 'w-full', 'flex-nowrap');
+    expect(actionsRow).toContainElement(screen.getByTestId('play-now-btn'));
+    expect(actionsRow).toContainElement(screen.getByTestId('add-queue-btn'));
+    expect(actionsRow).toContainElement(screen.getByTestId('upload-audio-btn'));
+    expect(actionsRow).not.toContainElement(urlInput);
 
     // Paste URL and click "Phát ngay" (playNow: true)
-    const urlInput = screen.getByTestId('music-url-input');
     fireEvent.change(urlInput, {
       target: { value: 'https://cdn.example.com/music/chill-guitar.mp3' },
     });
@@ -645,6 +658,32 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     expect(screen.getByTestId('library-panel')).toBeInTheDocument();
     expect(screen.getByTestId('play-count-badge')).toHaveTextContent('Đã nghe 1 lần');
 
+    // Verify playing & queueing a saved library track still passes track metadata cleanly
+    fireEvent.click(screen.getByRole('button', { name: '▶ Phát ngay' }));
+    expect(emitSpy).toHaveBeenCalledWith(
+      'queue:add',
+      expect.objectContaining({
+        url: '/demo-tracks/dem-mua-sai-gon.wav',
+        title: 'Đêm Mưa Sài Gòn',
+        artist: 'Acoustic Studio',
+        durationSec: 15,
+        playNow: true,
+      }),
+      expect.any(Function)
+    );
+    fireEvent.click(screen.getByRole('button', { name: '+ Hàng chờ' }));
+    expect(emitSpy).toHaveBeenCalledWith(
+      'queue:add',
+      expect.objectContaining({
+        url: '/demo-tracks/dem-mua-sai-gon.wav',
+        title: 'Đêm Mưa Sài Gòn',
+        artist: 'Acoustic Studio',
+        durationSec: 15,
+        playNow: false,
+      }),
+      expect.any(Function)
+    );
+
     // Switch Library to Stats & History tab -> "Chọn bởi: Minh" also in Recent History!
     fireEvent.click(screen.getByTestId('lib-tab-stats'));
     expect(screen.getAllByTestId('history-track-item')[0]).toHaveTextContent('Chọn bởi: Minh');
@@ -666,6 +705,8 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
         value: 'https://youtu.be/jfKfPfyJRdk\nhttps://youtu.be/dQw4w9WgXcQ',
       },
     });
+    expect(urlBar).toHaveAttribute('rows', '3');
+    expect(urlBar).toHaveClass('overflow-y-auto', 'resize-y');
     fireEvent.click(screen.getByTestId('add-queue-btn'));
 
     await waitFor(() => {
