@@ -366,10 +366,15 @@ export function CommsPanel(): React.ReactElement {
         onClearError={voice.clearError}
         peerStatuses={voice.peerStatuses}
         connectedCount={voice.connectedCount}
+        isRecoveringVoice={voice.isRecoveringVoice}
+        recoveryFailed={voice.recoveryFailed}
         onJoinVoice={() => {
           void voice.joinVoice();
         }}
         onLeaveVoice={voice.leaveVoice}
+        onReconnectVoice={() => {
+          void voice.reconnectVoice();
+        }}
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
         onChangeVoiceVolume={voice.setVoiceVolume}

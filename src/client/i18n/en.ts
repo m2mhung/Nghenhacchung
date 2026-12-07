@@ -133,6 +133,13 @@ export const EN: Record<string, string> = {
   '· Đang ghép nối ({0})...': '· Connecting ({0})...',
   '· Lỗi kết nối P2P': '· P2P connection error',
   '· Sẵn sàng': '· Ready',
+  'Đang tự kết nối lại âm thanh...': 'Reconnecting voice audio...',
+  'Âm thanh Voice bị gián đoạn — hãy bấm Kết nối lại Voice để khôi phục ngay.':
+    'Voice audio was interrupted — tap Reconnect Voice to restore it right away.',
+  'Kết nối lại Voice': 'Reconnect Voice',
+  'Làm mới kết nối âm thanh Voice 1 chạm': 'One-tap refresh for voice audio',
+  'Micro vừa bị ngắt kết nối ({0}). Bấm "Kết nối lại Voice" để thử lại.':
+    'Microphone disconnected ({0}). Tap "Reconnect Voice" to try again.',
   'Rời Voice': 'Leave voice',
   'Đã tắt Mic': 'Mic off',
   'Mic đang bật': 'Mic on',

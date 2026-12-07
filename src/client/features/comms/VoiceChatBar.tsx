@@ -7,6 +7,7 @@ import {
   PhoneCall,
   PhoneOff,
   Radio,
+  RefreshCw,
   ScreenShare,
   Square,
   Volume2,
@@ -34,8 +35,11 @@ export interface VoiceChatBarProps {
   onClearError: () => void;
   peerStatuses: Record<string, VoicePeerConnectionStatus>;
   connectedCount: number;
+  isRecoveringVoice?: boolean;
+  recoveryFailed?: boolean;
   onJoinVoice: () => void;
   onLeaveVoice: () => void;
+  onReconnectVoice?: () => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onChangeVoiceVolume: (volume: number) => void;
@@ -68,8 +72,11 @@ export function VoiceChatBar({
   onClearError,
   peerStatuses,
   connectedCount,
+  isRecoveringVoice = false,
+  recoveryFailed = false,
   onJoinVoice,
   onLeaveVoice,
+  onReconnectVoice,
   onToggleMute,
   onToggleDeafen,
   onChangeVoiceVolume,
@@ -92,6 +99,7 @@ export function VoiceChatBar({
   const peerStatusEntries = Object.entries(peerStatuses);
   const connectingCount = peerStatusEntries.filter(([, s]) => s === 'connecting').length;
   const failedCount = peerStatusEntries.filter(([, s]) => s === 'failed').length;
+  const isDegraded = inVoice && Boolean(recoveryFailed || failedCount > 0 || errorMessage);
   const volumePercent = Math.round(voiceVolume * 100);
 
   useEffect(() => {
@@ -102,6 +110,8 @@ export function VoiceChatBar({
     <section
       data-testid="voice-status-bar"
       data-voice-connected-peers={connectedCount}
+      data-voice-recovering={isRecoveringVoice ? 'true' : 'false'}
+      data-voice-degraded={isDegraded ? 'true' : 'false'}
       aria-label={t('Điều khiển Voice Chat và chia sẻ âm thanh Tab')}
       className="flex flex-col gap-3 rounded-xl border border-slate-800/90 bg-slate-950/65 p-3.5"
     >
@@ -134,32 +144,114 @@ export function VoiceChatBar({
           </button>
         ) : (
           <div className="flex w-full flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="relative flex h-2.5 w-2.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                  <span
+                    className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                      isRecoveringVoice
+                        ? 'bg-amber-400'
+                        : isDegraded
+                          ? 'bg-rose-400'
+                          : 'bg-emerald-400'
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                      isRecoveringVoice
+                        ? 'bg-amber-400'
+                        : isDegraded
+                          ? 'bg-rose-400'
+                          : 'bg-emerald-400'
+                    }`}
+                  />
                 </span>
-                <span className="text-xs font-semibold text-emerald-300">{t('Voice trực tiếp')}{connectedCount > 0
-                    ? t(` · ${connectedCount} peer đã kết nối`)
-                    : connectingCount > 0
-                      ? t(` · Đang ghép nối (${connectingCount})...`)
-                      : failedCount > 0
-                        ? t(' · Lỗi kết nối P2P')
-                        : t(' · Sẵn sàng')}
+                <span
+                  className={`text-xs font-semibold ${
+                    isRecoveringVoice
+                      ? 'text-amber-300'
+                      : isDegraded
+                        ? 'text-rose-300'
+                        : 'text-emerald-300'
+                  }`}
+                >
+                  {t('Voice trực tiếp')}
+                  {isRecoveringVoice ? (
+                    <span data-testid="voice-recovery-status">
+                      {' · '}
+                      {t('Đang tự kết nối lại âm thanh...')}
+                    </span>
+                  ) : connectedCount > 0 ? (
+                    t(` · ${connectedCount} peer đã kết nối`)
+                  ) : connectingCount > 0 ? (
+                    t(` · Đang ghép nối (${connectingCount})...`)
+                  ) : failedCount > 0 || recoveryFailed ? (
+                    t(' · Lỗi kết nối P2P')
+                  ) : (
+                    t(' · Sẵn sàng')
+                  )}
                 </span>
               </div>
 
-              <button
-                type="button"
-                data-testid="voice-leave-btn"
-                onClick={onLeaveVoice}
-                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[36px]"
-              >
-                <PhoneOff className="h-3.5 w-3.5" />
-                <span>{t('Rời Voice')}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {!isDegraded && onReconnectVoice && (
+                  <button
+                    type="button"
+                    data-testid="voice-reconnect-btn"
+                    title={t('Làm mới kết nối âm thanh Voice 1 chạm')}
+                    onClick={() => {
+                      void unlockPlatformAudio();
+                      onReconnectVoice();
+                    }}
+                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200 sm:min-h-[36px]"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
+                    />
+                    <span>{t('Kết nối lại Voice')}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="voice-leave-btn"
+                  onClick={onLeaveVoice}
+                  className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[36px]"
+                >
+                  <PhoneOff className="h-3.5 w-3.5" />
+                  <span>{t('Rời Voice')}</span>
+                </button>
+              </div>
             </div>
+
+            {isDegraded && (
+              <div
+                role="status"
+                data-testid="voice-degraded-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span>
+                    {t('Âm thanh Voice bị gián đoạn — hãy bấm Kết nối lại Voice để khôi phục ngay.')}
+                  </span>
+                </div>
+                {onReconnectVoice && (
+                  <button
+                    type="button"
+                    data-testid="voice-reconnect-btn"
+                    onClick={() => {
+                      void unlockPlatformAudio();
+                      onReconnectVoice();
+                    }}
+                    className="inline-flex min-h-[36px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-amber-400"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>{t('Kết nối lại Voice')}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <button

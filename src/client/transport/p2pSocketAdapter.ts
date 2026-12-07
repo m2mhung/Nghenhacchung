@@ -473,10 +473,16 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
 // Driver 1: Production WebRTC PeerJS Driver
 // ============================================================================
 
+export const DEFAULT_FREE_STUN_URLS: string[] = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+  'stun:stun.cloudflare.com:3478',
+];
+
 export function parseConfiguredIceServers(envJson?: string): RTCIceServer[] {
   const defaults: RTCIceServer[] = [
     {
-      urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+      urls: [...DEFAULT_FREE_STUN_URLS],
     },
   ];
   const raw =
@@ -492,12 +498,33 @@ export function parseConfiguredIceServers(envJson?: string): RTCIceServer[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return [...defaults, ...(parsed as RTCIceServer[])];
+      const validCustom = parsed.filter(
+        (item): item is RTCIceServer =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              'urls' in item &&
+              (typeof (item as RTCIceServer).urls === 'string' ||
+                Array.isArray((item as RTCIceServer).urls))
+          )
+      );
+      if (validCustom.length > 0) {
+        return [...defaults, ...validCustom];
+      }
     }
   } catch {
     // ignore malformed VITE_ICE_SERVERS_JSON and keep STUN defaults
   }
   return defaults;
+}
+
+export interface PeerJsInstanceLike {
+  destroyed?: boolean;
+  disconnected?: boolean;
+  connect: (peerId: string, opts?: Record<string, unknown>) => unknown;
+  on: (event: string, handler: (...args: any[]) => void) => void;
+  reconnect?: () => void;
+  destroy: () => void;
 }
 
 export interface PeerJsDriverOptions {
@@ -506,10 +533,15 @@ export interface PeerJsDriverOptions {
   port?: number;
   path?: string;
   secure?: boolean;
+  maxReconnectAttempts?: number;
+  reconnectBaseDelayMs?: number;
+  peerCtor?: new (id: string, config: Record<string, unknown>) => PeerJsInstanceLike;
 }
 
 export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTransportDriver {
   const iceServers = options.iceServers ?? parseConfiguredIceServers();
+  const maxReconnectAttempts = Math.max(0, options.maxReconnectAttempts ?? 3);
+  const reconnectBaseDelayMs = Math.max(10, options.reconnectBaseDelayMs ?? 400);
 
   const wrapDataConnection = (rawConn: {
     peer: string;
@@ -616,8 +648,16 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
   return {
     name: 'peerjs',
     async acquirePeer(requestedId: string): Promise<PeerNode> {
-      const peerModule = await import('peerjs');
-      const PeerCtor = peerModule.Peer ?? peerModule.default;
+      let PeerCtor: new (id: string, config: Record<string, unknown>) => PeerJsInstanceLike;
+      if (options.peerCtor) {
+        PeerCtor = options.peerCtor;
+      } else {
+        const peerModule = await import('peerjs');
+        PeerCtor = (peerModule.Peer ?? peerModule.default) as unknown as new (
+          id: string,
+          config: Record<string, unknown>
+        ) => PeerJsInstanceLike;
+      }
 
       return new Promise<PeerNode>((resolve, reject) => {
         const peerConfig: Record<string, unknown> = {
@@ -631,6 +671,44 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
         const peer = new PeerCtor(requestedId, peerConfig);
         let settled = false;
         let destroyed = false;
+        let reconnectAttempts = 0;
+        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        let inReconnectCall = false;
+
+        const clearReconnectTimer = () => {
+          if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+        };
+
+        const runBoundedReconnect = () => {
+          reconnectTimer = null;
+          if (destroyed || peer.destroyed || inReconnectCall) return;
+          if (reconnectAttempts >= maxReconnectAttempts) return;
+          if (typeof peer.reconnect !== 'function') return;
+
+          reconnectAttempts += 1;
+          inReconnectCall = true;
+          try {
+            peer.reconnect();
+          } catch {
+            // ignore transient broker reconnect errors; bounded retry handles follow-up
+          } finally {
+            inReconnectCall = false;
+          }
+
+          if (
+            !destroyed &&
+            !peer.destroyed &&
+            peer.disconnected === true &&
+            reconnectAttempts < maxReconnectAttempts &&
+            reconnectTimer === null
+          ) {
+            const delay = reconnectBaseDelayMs * Math.pow(2, reconnectAttempts - 1);
+            reconnectTimer = setTimeout(runBoundedReconnect, delay);
+          }
+        };
 
         const incomingHandlers = new Set<(conn: PeerDataConnection) => void>();
         const disconnectedHandlers = new Set<() => void>();
@@ -643,12 +721,22 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
 
         peer.on('disconnected', () => {
           for (const h of disconnectedHandlers) h();
+          if (destroyed || peer.destroyed || reconnectAttempts >= maxReconnectAttempts) {
+            return;
+          }
+          if (reconnectAttempts === 0) {
+            runBoundedReconnect();
+          } else if (reconnectTimer === null) {
+            const delay = reconnectBaseDelayMs * Math.pow(2, reconnectAttempts - 1);
+            reconnectTimer = setTimeout(runBoundedReconnect, delay);
+          }
         });
 
         peer.on('error', (err: Error & { type?: string }) => {
           if (!settled) {
             settled = true;
             destroyed = true;
+            clearReconnectTimer();
             try {
               peer.destroy();
             } catch {
@@ -661,6 +749,8 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
         });
 
         peer.on('open', (openedId: string) => {
+          reconnectAttempts = 0;
+          clearReconnectTimer();
           if (settled) return;
           settled = true;
 
@@ -669,7 +759,7 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
               return openedId || requestedId;
             },
             get destroyed() {
-              return destroyed || peer.destroyed;
+              return Boolean(destroyed || peer.destroyed);
             },
             connect(targetPeerId: string): PeerDataConnection {
               const rawConn = peer.connect(targetPeerId, {
@@ -695,6 +785,7 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
             destroy() {
               if (destroyed) return;
               destroyed = true;
+              clearReconnectTimer();
               try {
                 peer.destroy();
               } catch {
