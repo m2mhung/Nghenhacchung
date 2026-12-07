@@ -29,7 +29,11 @@ export function buildDefaultVoiceRtcConfig(envJson?: string): RTCConfiguration {
 export const DEFAULT_VOICE_RTC_CONFIG: RTCConfiguration = buildDefaultVoiceRtcConfig();
 
 export const VOICE_DUCKED_FACTOR = 0.28;
-export const VOICE_DUCK_RELEASE_MS = 600;
+export const VOICE_DUCK_HOLD_MS = 3000;
+export const VOICE_DUCK_FADE_IN_MS = 1200;
+export const VOICE_DUCK_FADE_STEP_MS = 50;
+/** @deprecated Kept for backwards compatibility; use VOICE_DUCK_HOLD_MS + VOICE_DUCK_FADE_IN_MS. */
+export const VOICE_DUCK_RELEASE_MS = VOICE_DUCK_HOLD_MS;
 export const VOICE_SPEECH_RMS_THRESHOLD = 0.02;
 export const VOICE_VAD_INTERVAL_MS = 100;
 
@@ -57,6 +61,9 @@ export interface UseVoiceChatOptions {
   meshReconcileGraceMs?: number;
   micRetryMaxAttempts?: number;
   micRetryDelayMs?: number;
+  duckHoldMs?: number;
+  duckFadeInMs?: number;
+  duckFadeStepMs?: number;
 }
 
 interface ResolvedVoiceRecoveryOptions {
@@ -69,6 +76,9 @@ interface ResolvedVoiceRecoveryOptions {
   meshReconcileGraceMs: number;
   micRetryMaxAttempts: number;
   micRetryDelayMs: number;
+  duckHoldMs: number;
+  duckFadeInMs: number;
+  duckFadeStepMs: number;
 }
 
 interface InternalPeerEntry {
@@ -286,6 +296,9 @@ function resolveRecoveryOptions(options?: UseVoiceChatOptions): ResolvedVoiceRec
     meshReconcileGraceMs: Math.max(50, options?.meshReconcileGraceMs ?? DEFAULT_VOICE_MESH_RECONCILE_GRACE_MS),
     micRetryMaxAttempts: Math.max(1, options?.micRetryMaxAttempts ?? DEFAULT_VOICE_MIC_RETRY_ATTEMPTS),
     micRetryDelayMs: Math.max(10, options?.micRetryDelayMs ?? DEFAULT_VOICE_MIC_RETRY_DELAY_MS),
+    duckHoldMs: Math.max(0, options?.duckHoldMs ?? VOICE_DUCK_HOLD_MS),
+    duckFadeInMs: Math.max(0, options?.duckFadeInMs ?? VOICE_DUCK_FADE_IN_MS),
+    duckFadeStepMs: Math.max(10, options?.duckFadeStepMs ?? VOICE_DUCK_FADE_STEP_MS),
   };
 }
 
@@ -345,6 +358,7 @@ export function useVoiceChat(
   const voiceVolumeRef = useRef<number>(voiceVolume);
   const autoDuckEnabledRef = useRef<boolean>(autoDuckEnabled);
   const isDuckedRef = useRef<boolean>(false);
+  const currentDuckFactorRef = useRef<number>(1.0);
 
   const optionsRef = useRef<ResolvedVoiceRecoveryOptions>(resolveRecoveryOptions(options));
   optionsRef.current = resolveRecoveryOptions(options);
@@ -369,7 +383,8 @@ export function useVoiceChat(
   const lastVadResumeAttemptMsRef = useRef<number>(0);
   const analysersRef = useRef<Map<string, StreamAnalyserEntry>>(new Map());
   const vadTimerRef = useRef<number | null>(null);
-  const duckReleaseTimerRef = useRef<number | null>(null);
+  const duckHoldTimerRef = useRef<number | null>(null);
+  const duckFadeTimerRef = useRef<number | null>(null);
   const roomParticipantsRef = useRef(room?.participants ?? []);
   roomParticipantsRef.current = room?.participants ?? [];
 
@@ -493,19 +508,36 @@ export function useVoiceChat(
     }
   }, []);
 
-  const clearDuckReleaseTimer = useCallback(() => {
-    if (duckReleaseTimerRef.current !== null) {
-      window.clearTimeout(duckReleaseTimerRef.current);
-      duckReleaseTimerRef.current = null;
+  const clearDuckTimers = useCallback(() => {
+    if (duckHoldTimerRef.current !== null) {
+      window.clearTimeout(duckHoldTimerRef.current);
+      duckHoldTimerRef.current = null;
+    }
+    if (duckFadeTimerRef.current !== null) {
+      window.clearInterval(duckFadeTimerRef.current);
+      duckFadeTimerRef.current = null;
     }
   }, []);
 
   const resetDuckingImmediate = useCallback(() => {
-    clearDuckReleaseTimer();
+    clearDuckTimers();
     isDuckedRef.current = false;
+    currentDuckFactorRef.current = 1.0;
     setIsDuckingActive(false);
     setAudioDuckingFactorRef.current(1.0);
-  }, [clearDuckReleaseTimer]);
+  }, [clearDuckTimers]);
+
+  const engageDuckingImmediate = useCallback(() => {
+    clearDuckTimers();
+    if (!isDuckedRef.current) {
+      isDuckedRef.current = true;
+      setIsDuckingActive(true);
+    }
+    if (currentDuckFactorRef.current !== VOICE_DUCKED_FACTOR) {
+      currentDuckFactorRef.current = VOICE_DUCKED_FACTOR;
+      setAudioDuckingFactorRef.current(VOICE_DUCKED_FACTOR);
+    }
+  }, [clearDuckTimers]);
 
   const detachLocalTrackListeners = useCallback(() => {
     const cleanups = localTrackCleanupsRef.current.splice(0, localTrackCleanupsRef.current.length);
@@ -613,18 +645,14 @@ export function useVoiceChat(
     }
   }, []);
 
-  const startVadLoop = useCallback(() => {
-    if (vadTimerRef.current !== null) return;
+  const sampleActiveSpeakers = useCallback((attemptSuspendedResume: boolean): Set<string> => {
+    const activeSpeakers = new Set<string>();
+    const mySocketId = socketRef.current?.id ?? 'local';
+    const ctx = audioCtxRef.current;
+    const ctxSuspended = isAudioContextSuspendedLike(ctx);
 
-    vadTimerRef.current = window.setInterval(() => {
-      if (!inVoiceRef.current) return;
-
-      const activeSpeakers = new Set<string>();
-      const mySocketId = socketRef.current?.id ?? 'local';
-      const ctx = audioCtxRef.current;
-      const ctxSuspended = isAudioContextSuspendedLike(ctx);
-
-      if (ctxSuspended) {
+    if (ctxSuspended) {
+      if (attemptSuspendedResume) {
         const now = Date.now();
         if (
           now - lastVadResumeAttemptMsRef.current >= VAD_SUSPENDED_RESUME_THROTTLE_MS &&
@@ -637,86 +665,171 @@ export function useVoiceChat(
             // ignore
           }
         }
-      } else {
-        for (const [key, item] of analysersRef.current.entries()) {
-          const isLocal = key === 'local';
-          if (isLocal) {
-            if (isMutedRef.current || !hasLiveAudioTracks(localStreamRef.current)) {
-              continue;
-            }
-          } else {
-            if (isDeafenedRef.current) {
-              continue;
-            }
-            const peerEntry = peersRef.current.get(key);
-            if (!peerEntry || peerEntry.status !== 'connected') {
-              continue;
-            }
-            const peerParticipant = roomParticipantsRef.current.find((p) => p.socketId === key);
-            if (peerParticipant?.isMuted) {
-              continue;
-            }
+      }
+    } else {
+      for (const [key, item] of analysersRef.current.entries()) {
+        const isLocal = key === 'local';
+        if (isLocal) {
+          if (isMutedRef.current || !hasLiveAudioTracks(localStreamRef.current)) {
+            continue;
           }
+        } else {
+          if (isDeafenedRef.current) {
+            continue;
+          }
+          const peerEntry = peersRef.current.get(key);
+          if (!peerEntry || peerEntry.status !== 'connected') {
+            continue;
+          }
+          const peerParticipant = roomParticipantsRef.current.find((p) => p.socketId === key);
+          if (peerParticipant?.isMuted) {
+            continue;
+          }
+        }
 
-          let rms = 0;
-          if (typeof item.analyser.getFloatTimeDomainData === 'function') {
-            item.analyser.getFloatTimeDomainData(item.floatBuffer);
-            let sumSq = 0;
-            for (let i = 0; i < item.floatBuffer.length; i++) {
-              const sample = item.floatBuffer[i];
-              sumSq += sample * sample;
-            }
-            rms = item.floatBuffer.length > 0 ? Math.sqrt(sumSq / item.floatBuffer.length) : 0;
-          } else if (typeof item.analyser.getByteTimeDomainData === 'function') {
-            item.analyser.getByteTimeDomainData(item.byteBuffer);
-            let sumSq = 0;
-            for (let i = 0; i < item.byteBuffer.length; i++) {
-              const norm = (item.byteBuffer[i] - 128) / 128;
-              sumSq += norm * norm;
-            }
-            rms = item.byteBuffer.length > 0 ? Math.sqrt(sumSq / item.byteBuffer.length) : 0;
+        let rms = 0;
+        if (typeof item.analyser.getFloatTimeDomainData === 'function') {
+          item.analyser.getFloatTimeDomainData(item.floatBuffer);
+          let sumSq = 0;
+          for (let i = 0; i < item.floatBuffer.length; i++) {
+            const sample = item.floatBuffer[i];
+            sumSq += sample * sample;
           }
+          rms = item.floatBuffer.length > 0 ? Math.sqrt(sumSq / item.floatBuffer.length) : 0;
+        } else if (typeof item.analyser.getByteTimeDomainData === 'function') {
+          item.analyser.getByteTimeDomainData(item.byteBuffer);
+          let sumSq = 0;
+          for (let i = 0; i < item.byteBuffer.length; i++) {
+            const norm = (item.byteBuffer[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          rms = item.byteBuffer.length > 0 ? Math.sqrt(sumSq / item.byteBuffer.length) : 0;
+        }
 
-          if (rms > VOICE_SPEECH_RMS_THRESHOLD) {
-            activeSpeakers.add(isLocal ? mySocketId : key);
-          }
+        if (rms > VOICE_SPEECH_RMS_THRESHOLD) {
+          activeSpeakers.add(isLocal ? mySocketId : key);
         }
       }
+    }
 
-      setSpeakingSocketIds((prev) => {
-        if (prev.size === activeSpeakers.size) {
-          let identical = true;
-          for (const id of activeSpeakers) {
-            if (!prev.has(id)) {
-              identical = false;
-              break;
-            }
+    setSpeakingSocketIds((prev) => {
+      if (prev.size === activeSpeakers.size) {
+        let identical = true;
+        for (const id of activeSpeakers) {
+          if (!prev.has(id)) {
+            identical = false;
+            break;
           }
-          if (identical) return prev;
         }
-        return activeSpeakers;
-      });
+        if (identical) return prev;
+      }
+      return activeSpeakers;
+    });
 
+    return activeSpeakers;
+  }, []);
+
+  const startDuckFadeInRamp = useCallback(() => {
+    if (!inVoiceRef.current || !isDuckedRef.current || !autoDuckEnabledRef.current) {
+      resetDuckingImmediate();
+      return;
+    }
+
+    const fadeInMs = optionsRef.current.duckFadeInMs;
+    const stepMs = optionsRef.current.duckFadeStepMs;
+    const startFactor = clamp01(currentDuckFactorRef.current);
+
+    if (fadeInMs <= 0 || startFactor >= 1.0) {
+      resetDuckingImmediate();
+      return;
+    }
+
+    if (duckFadeTimerRef.current !== null) {
+      window.clearInterval(duckFadeTimerRef.current);
+      duckFadeTimerRef.current = null;
+    }
+
+    const startedAtMs = Date.now();
+    let stepCount = 0;
+
+    duckFadeTimerRef.current = window.setInterval(() => {
+      if (!inVoiceRef.current || !isDuckedRef.current || !autoDuckEnabledRef.current) {
+        resetDuckingImmediate();
+        return;
+      }
+
+      const midFadeSpeakers = sampleActiveSpeakers(false);
+      if (midFadeSpeakers.size > 0) {
+        engageDuckingImmediate();
+        return;
+      }
+
+      stepCount += 1;
+      const elapsedMs = Math.max(Date.now() - startedAtMs, stepCount * stepMs);
+      const progress = clamp01(elapsedMs / fadeInMs);
+
+      if (progress >= 1) {
+        clearDuckTimers();
+        isDuckedRef.current = false;
+        currentDuckFactorRef.current = 1.0;
+        setIsDuckingActive(false);
+        setAudioDuckingFactorRef.current(1.0);
+        return;
+      }
+
+      const nextFactor =
+        Math.round((startFactor + (1 - startFactor) * progress) * 10000) / 10000;
+      if (nextFactor > currentDuckFactorRef.current) {
+        currentDuckFactorRef.current = nextFactor;
+        setAudioDuckingFactorRef.current(nextFactor);
+      }
+    }, stepMs);
+  }, [clearDuckTimers, engageDuckingImmediate, resetDuckingImmediate, sampleActiveSpeakers]);
+
+  const scheduleDuckHoldAndFadeIn = useCallback(() => {
+    if (duckHoldTimerRef.current !== null || duckFadeTimerRef.current !== null) {
+      return;
+    }
+
+    const holdMs = optionsRef.current.duckHoldMs;
+    if (holdMs <= 0) {
+      startDuckFadeInRamp();
+      return;
+    }
+
+    duckHoldTimerRef.current = window.setTimeout(() => {
+      duckHoldTimerRef.current = null;
+      if (!inVoiceRef.current || !isDuckedRef.current || !autoDuckEnabledRef.current) {
+        resetDuckingImmediate();
+        return;
+      }
+
+      const speakersAtHoldEnd = sampleActiveSpeakers(false);
+      if (speakersAtHoldEnd.size > 0) {
+        engageDuckingImmediate();
+        return;
+      }
+
+      startDuckFadeInRamp();
+    }, holdMs);
+  }, [engageDuckingImmediate, resetDuckingImmediate, sampleActiveSpeakers, startDuckFadeInRamp]);
+
+  const startVadLoop = useCallback(() => {
+    if (vadTimerRef.current !== null) return;
+
+    vadTimerRef.current = window.setInterval(() => {
+      if (!inVoiceRef.current) return;
+
+      const activeSpeakers = sampleActiveSpeakers(true);
       const someoneSpeaking = activeSpeakers.size > 0;
+
       if (someoneSpeaking && autoDuckEnabledRef.current) {
-        clearDuckReleaseTimer();
-        if (!isDuckedRef.current) {
-          isDuckedRef.current = true;
-          setIsDuckingActive(true);
-          setAudioDuckingFactorRef.current(VOICE_DUCKED_FACTOR);
-        }
+        engageDuckingImmediate();
       } else if (!someoneSpeaking && isDuckedRef.current) {
-        if (duckReleaseTimerRef.current === null) {
-          duckReleaseTimerRef.current = window.setTimeout(() => {
-            duckReleaseTimerRef.current = null;
-            isDuckedRef.current = false;
-            setIsDuckingActive(false);
-            setAudioDuckingFactorRef.current(1.0);
-          }, VOICE_DUCK_RELEASE_MS);
-        }
+        scheduleDuckHoldAndFadeIn();
       }
     }, VOICE_VAD_INTERVAL_MS);
-  }, [clearDuckReleaseTimer]);
+  }, [engageDuckingImmediate, sampleActiveSpeakers, scheduleDuckHoldAndFadeIn]);
 
   const stopVadAndCloseAudioContext = useCallback(() => {
     if (vadTimerRef.current !== null) {
@@ -1702,15 +1815,13 @@ export function useVoiceChat(
   }, []);
 
   const toggleAutoDuck = useCallback(() => {
-    setAutoDuckEnabled((prev) => {
-      const next = !prev;
-      autoDuckEnabledRef.current = next;
-      persistAutoDuck(next);
-      if (!next) {
-        resetDuckingImmediate();
-      }
-      return next;
-    });
+    const next = !autoDuckEnabledRef.current;
+    autoDuckEnabledRef.current = next;
+    setAutoDuckEnabled(next);
+    persistAutoDuck(next);
+    if (!next) {
+      resetDuckingImmediate();
+    }
   }, [resetDuckingImmediate]);
 
   const clearError = useCallback(() => {

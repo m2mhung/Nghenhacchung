@@ -1056,9 +1056,21 @@ describe('T-18 — WebRTC Voice Chat Self-Healing Auto-Recovery & 1-Tap Reconnec
       audioPausedState = true;
     });
 
-    // VAD loop sees suspended AudioContext and MUST release ducking back to 1.0 instead of sticking at 0.28
+    // VAD loop sees suspended AudioContext and MUST release ducking (3s hold + 1.2s smooth fade-in) back to 1.0 instead of sticking at 0.28
     act(() => {
-      vi.advanceTimersByTime(750);
+      vi.advanceTimersByTime(2500);
+    });
+    expect(screen.getByTestId('ducking-readout')).toHaveTextContent('0.28');
+
+    act(() => {
+      vi.advanceTimersByTime(1150);
+    });
+    const suspendedMidFade = Number(screen.getByTestId('ducking-readout').textContent);
+    expect(suspendedMidFade).toBeGreaterThan(0.35);
+    expect(suspendedMidFade).toBeLessThan(0.9);
+
+    act(() => {
+      vi.advanceTimersByTime(700);
     });
     expect(screen.getByTestId('ducking-readout')).toHaveTextContent('1');
 
