@@ -502,7 +502,7 @@ describe('WebRTC Voice Chat, Early ICE Buffering, Auto-Ducking & Live Tab Audio 
     ]);
   });
 
-  it('activates Auto-Ducking (0.28) + speaking indicator on voice activity, restores after 600ms silence, and always resets to 1.0 on leave', async () => {
+  it('activates Auto-Ducking (0.28) + speaking indicator on voice activity, holds for 3s then smoothly fades back to 1.0 over 1.2s, and always resets to 1.0 on leave', async () => {
     vi.useFakeTimers();
 
     mockSocket.emit.mockImplementation((event: string, ...args: unknown[]) => {
@@ -533,16 +533,24 @@ describe('WebRTC Voice Chat, Early ICE Buffering, Auto-Ducking & Live Tab Audio 
       'true'
     );
 
-    // Silence for 300ms (< 600ms release window) keeps music ducked at 0.28
+    // Silence for 2000ms (< 3000ms hold window) keeps music ducked steady at 0.28
     currentSyntheticRmsAmplitude = 0;
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(2000);
     });
     expect(screen.getByTestId('ducking-readout')).toHaveTextContent('0.28');
 
-    // After 600ms of silence, ducking smoothly restores to 1.0
+    // Mid-fade (~3650ms after silence started: 50ms next VAD tick + 3000ms hold + 600ms into 1200ms fade-in)
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(1650);
+    });
+    const midFadeFactor = Number(screen.getByTestId('ducking-readout').textContent);
+    expect(midFadeFactor).toBeGreaterThan(0.35);
+    expect(midFadeFactor).toBeLessThan(0.9);
+
+    // After full 3000ms hold + 1200ms fade-in completes, ducking smoothly restores to 1.0
+    act(() => {
+      vi.advanceTimersByTime(700);
     });
     expect(screen.getByTestId('ducking-readout')).toHaveTextContent('1');
 
