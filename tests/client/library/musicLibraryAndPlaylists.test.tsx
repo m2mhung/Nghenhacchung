@@ -1,7 +1,27 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const cloudMocks = vi.hoisted(() => ({
+  readCloudLibraryImpl: null as (() => Promise<unknown>) | null,
+}));
+
+vi.mock('../../../src/client/features/account/cloudLibrary.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/client/features/account/cloudLibrary.js')>();
+  return {
+    ...actual,
+    readCloudLibrary: vi.fn(async (uid: string) => {
+      if (cloudMocks.readCloudLibraryImpl) {
+        return cloudMocks.readCloudLibraryImpl() as ReturnType<typeof actual.readCloudLibrary>;
+      }
+      return actual.readCloudLibrary(uid);
+    }),
+  };
+});
+
+import { resetAccountForTests } from '../../../src/client/features/account/accountStore.js';
+import { getLastCloudSyncError } from '../../../src/client/features/account/useCloudLibrarySync.js';
 import {
   getNextPlaylistTrack,
   LIBRARY_DB_NAME,
@@ -126,6 +146,8 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
   });
 
   afterEach(() => {
+    cloudMocks.readCloudLibraryImpl = null;
+    resetAccountForTests();
     vi.unstubAllGlobals();
   });
 
@@ -514,5 +536,103 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
       expect(badImport.ok).toBe(true);
       expect(badImport.importedTracks).toBe(0);
     });
+  });
+
+  it('T-23: renders 1-row 3-column segmented tabs, single-row high-contrast saved-track actions, and cloud sync error code badge', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    cloudMocks.readCloudLibraryImpl = () =>
+      Promise.reject(
+        Object.assign(new Error('Missing or insufficient permissions.'), {
+          code: 'firestore/permission-denied',
+        })
+      );
+    resetAccountForTests({
+      configured: true,
+      ready: true,
+      user: {
+        uid: 'u-cloud-err-1',
+        displayName: 'Minh',
+        email: 'minh@example.com',
+        photoURL: null,
+      },
+    });
+
+    // Seed a saved track before rendering LibraryPanel
+    const seed = renderHook(() => useMusicLibrary());
+    act(() => {
+      seed.result.current.saveTrack({
+        url: '/demo-tracks/dem-mua-sai-gon.wav',
+        title: 'Đêm Mưa Sài Gòn',
+        artist: 'Acoustic Studio',
+        addedBy: 'Minh',
+      });
+    });
+    seed.unmount();
+
+    const onPlayTrack = vi.fn();
+    const onQueueTrack = vi.fn();
+
+    render(
+      <LibraryPanel
+        currentUserName="Minh"
+        onPlayTrack={onPlayTrack}
+        onQueueTrack={onQueueTrack}
+      />
+    );
+
+    // 1. Segmented 1-row 3-column tab bar (never grid-cols-1)
+    const tablist = screen.getByRole('tablist', { name: 'Chế độ xem thư viện' });
+    expect(tablist.className).toContain('grid');
+    expect(tablist.className).toContain('grid-cols-3');
+    expect(tablist.className).not.toContain('grid-cols-1');
+
+    const tabSaved = screen.getByTestId('lib-tab-saved');
+    const tabPlaylists = screen.getByTestId('lib-tab-playlists');
+    const tabStats = screen.getByTestId('lib-tab-stats');
+
+    expect(tabSaved).toHaveAttribute('role', 'tab');
+    expect(tabSaved).toHaveAttribute('aria-selected', 'true');
+    expect(tabSaved).toHaveAttribute('title', 'Thư viện đã lưu');
+    expect(tabSaved).toHaveTextContent('1');
+
+    expect(tabPlaylists).toHaveAttribute('role', 'tab');
+    expect(tabPlaylists).toHaveAttribute('aria-selected', 'false');
+    expect(tabPlaylists).toHaveAttribute('title', 'Danh sách phát (Playlist)');
+    expect(tabPlaylists).toHaveTextContent('0');
+
+    expect(tabStats).toHaveAttribute('role', 'tab');
+    expect(tabStats).toHaveAttribute('aria-selected', 'false');
+    expect(tabStats).toHaveAttribute('title', 'Top nghe nhiều & Lịch sử');
+
+    // 2. Saved track card action row uses single-row flex-nowrap (never flex-wrap) and high-contrast primary button
+    const row = screen.getByTestId('saved-track-row');
+    const actionsRow = within(row).getByTestId('saved-track-actions');
+    expect(actionsRow.className).toContain('flex-nowrap');
+    expect(actionsRow.className).not.toContain('flex-wrap');
+
+    const playBtn = within(row).getByTestId('saved-track-play-btn');
+    const queueBtn = within(row).getByTestId('saved-track-queue-btn');
+    const playlistBtn = within(row).getByTestId('saved-track-playlist-btn');
+    const deleteBtn = within(row).getByTestId('saved-track-delete-btn');
+
+    expect(playBtn).toHaveTextContent('▶ Phát ngay');
+    expect(playBtn.className).toContain('bg-indigo-600');
+    expect(playBtn.className).toContain('text-white');
+    expect(playBtn.className).toContain('font-semibold');
+    expect(playBtn.className).toContain('hover:bg-indigo-500');
+    expect(playBtn.className).toContain('whitespace-nowrap');
+
+    expect(queueBtn).toHaveTextContent('+ Hàng chờ');
+    expect(playlistBtn).toHaveTextContent('+ Vào Playlist');
+    expect(deleteBtn).toHaveAttribute('aria-label', 'Xoá Đêm Mưa Sài Gòn khỏi thư viện');
+
+    // 3. Owner's library-cloud-error-code renders when cloudSync === 'error' and an error code was recorded
+    await waitFor(() => {
+      expect(screen.getByTestId('library-cloud-status')).toHaveAttribute('data-status', 'error');
+      expect(screen.getByTestId('library-cloud-error-code')).toHaveTextContent('(permission-denied)');
+    });
+    expect(getLastCloudSyncError()).toBe('permission-denied');
+
+    warnSpy.mockRestore();
   });
 });

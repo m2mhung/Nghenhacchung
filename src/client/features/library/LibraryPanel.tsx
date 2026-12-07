@@ -425,15 +425,15 @@ function LibraryPanelView({
     <section
       data-testid="library-panel"
       aria-label={t('Thư viện nhạc, Playlist và Thống kê lượt nghe')}
-      className="rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 p-5 shadow-xl"
+      className="min-w-0 rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 px-2.5 py-3.5 shadow-xl sm:p-5"
     >
       {/* Header + Quick Save Current Track */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5 sm:pb-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
             <Library className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 className="text-sm font-bold tracking-tight text-white sm:text-base">{t('Thư viện cá nhân & Playlist')}</h3>
             <p className="text-xs text-slate-400">
               {library.savedTracks.length}{' '}{t('bài đã lưu •')}{' '}{library.playlists.length}{' '}{t(library.cloudSync === 'off' ? 'playlist • Tự lưu bền vững trên trình duyệt' : 'playlist')}</p>
@@ -481,30 +481,33 @@ function LibraryPanelView({
         )}
       </div>
 
-      {/* Tab Navigation */}
+      {/* Tab Navigation — 1-row 3-column segmented control */}
       <div
         role="tablist"
         aria-label={t('Chế độ xem thư viện')}
-        className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3"
+        className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'saved'}
           data-testid="lib-tab-saved"
+          title={t('Thư viện đã lưu')}
           onClick={() => {
             setActiveTab('saved');
             setNotice(null);
           }}
-          className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden rounded-lg border px-1 py-1.5 text-[10.5px] font-semibold tracking-tight transition sm:gap-2 sm:px-3 sm:py-2 sm:text-xs sm:tracking-normal ${
             activeTab === 'saved'
               ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
-              : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
           }`}
         >
-          <Music2 className="h-3.5 w-3.5" />
-          <span>{t('Thư viện đã lưu')}</span>
-          <span className="rounded-full bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+          <Music2 className="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
+          <span className="min-w-0 truncate" title={t('Thư viện đã lưu')}>
+            {t('Thư viện đã lưu')}
+          </span>
+          <span className="shrink-0 rounded-full bg-slate-800/90 px-1 py-0.5 text-[9.5px] leading-none text-slate-300 sm:px-1.5 sm:text-[10px]">
             {library.savedTracks.length}
           </span>
         </button>
@@ -514,19 +517,22 @@ function LibraryPanelView({
           role="tab"
           aria-selected={activeTab === 'playlists'}
           data-testid="lib-tab-playlists"
+          title={t('Danh sách phát (Playlist)')}
           onClick={() => {
             setActiveTab('playlists');
             setNotice(null);
           }}
-          className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden rounded-lg border px-1 py-1.5 text-[10.5px] font-semibold tracking-tight transition sm:gap-2 sm:px-3 sm:py-2 sm:text-xs sm:tracking-normal ${
             activeTab === 'playlists'
               ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
-              : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
           }`}
         >
-          <ListMusic className="h-3.5 w-3.5" />
-          <span>{t('Danh sách phát (Playlist)')}</span>
-          <span className="rounded-full bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+          <ListMusic className="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
+          <span className="min-w-0 truncate" title={t('Danh sách phát (Playlist)')}>
+            {t('Danh sách phát')}
+          </span>
+          <span className="shrink-0 rounded-full bg-slate-800/90 px-1 py-0.5 text-[9.5px] leading-none text-slate-300 sm:px-1.5 sm:text-[10px]">
             {library.playlists.length}
           </span>
         </button>
@@ -536,18 +542,21 @@ function LibraryPanelView({
           role="tab"
           aria-selected={activeTab === 'stats'}
           data-testid="lib-tab-stats"
+          title={t('Top nghe nhiều & Lịch sử')}
           onClick={() => {
             setActiveTab('stats');
             setNotice(null);
           }}
-          className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden rounded-lg border px-1 py-1.5 text-[10.5px] font-semibold tracking-tight transition sm:gap-2 sm:px-3 sm:py-2 sm:text-xs sm:tracking-normal ${
             activeTab === 'stats'
               ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
-              : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
           }`}
         >
-          <BarChart3 className="h-3.5 w-3.5" />
-          <span>{t('Top nghe nhiều & Lịch sử')}</span>
+          <BarChart3 className="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
+          <span className="min-w-0 truncate" title={t('Top nghe nhiều & Lịch sử')}>
+            {t('Top nghe nhiều & Lịch sử')}
+          </span>
         </button>
       </div>
 
@@ -576,7 +585,7 @@ function LibraryPanelView({
               <p className="mt-1 text-xs text-slate-500">{t('Mọi bài nhạc đã phát trong phòng sẽ tự động lưu lại kèm số lần nghe để mở lại bất cứ lúc nào.')}</p>
             </div>
           ) : (
-            <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
+            <ul className="max-h-80 space-y-2 overflow-y-auto sm:pr-1">
               {library.savedTracks.map((track) => {
                 const dur = formatDurationShort(track.durationSec);
                 const isMenuOpen = openAddMenuTrackKey === track.trackKey;
@@ -585,7 +594,7 @@ function LibraryPanelView({
                   <li
                     key={track.trackKey}
                     data-testid="saved-track-row"
-                    className="rounded-xl border border-slate-800/90 bg-slate-900/75 p-3 transition hover:border-slate-700"
+                    className="min-w-0 rounded-xl border border-slate-800/90 bg-slate-900/75 p-2.5 transition hover:border-slate-700 sm:p-3"
                   >
                     <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0 flex-1">
@@ -618,29 +627,36 @@ function LibraryPanelView({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div
+                        data-testid="saved-track-actions"
+                        className="flex min-w-0 shrink-0 flex-nowrap items-center gap-1 sm:gap-1.5"
+                      >
                         <button
                           type="button"
+                          data-testid="saved-track-play-btn"
                           disabled={!canControlPlayback}
                           onClick={() => onPlayTrack?.(track)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex grow cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-indigo-600 px-1.5 py-1.5 text-[10.5px] font-semibold tracking-tight text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 min-[420px]:px-2 min-[420px]:text-[11px] min-[420px]:tracking-normal sm:grow-0 sm:px-2.5 sm:text-xs"
                         >{t('▶ Phát ngay')}</button>
                         <button
                           type="button"
+                          data-testid="saved-track-queue-btn"
                           disabled={!canControlPlayback}
                           onClick={() => onQueueTrack?.(track)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex grow cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800/90 px-1.5 py-1.5 text-[10.5px] font-medium tracking-tight text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 min-[420px]:px-2 min-[420px]:text-[11px] min-[420px]:tracking-normal sm:grow-0 sm:px-2.5 sm:text-xs"
                         >{t('+ Hàng chờ')}</button>
                         <button
                           type="button"
+                          data-testid="saved-track-playlist-btn"
                           onClick={() => handleQuickAddToPlaylistClick(track)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition hover:border-amber-500/50 hover:bg-slate-800"
+                          className="inline-flex grow cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800/90 px-1.5 py-1.5 text-[10.5px] font-medium tracking-tight text-amber-200 transition hover:border-amber-500/50 hover:bg-slate-800 min-[420px]:px-2 min-[420px]:text-[11px] min-[420px]:tracking-normal sm:grow-0 sm:px-2.5 sm:text-xs"
                         >{t('+ Vào Playlist')}</button>
                         <button
                           type="button"
+                          data-testid="saved-track-delete-btn"
                           aria-label={t(`Xoá ${track.title} khỏi thư viện`)}
                           onClick={() => library.removeSavedTrack(track.trackKey)}
-                          className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
+                          className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
