@@ -21,8 +21,9 @@ Addresses items 3, 4, 5, and 6-empty-state from Owner's iPhone Safari UX review 
      - Hide the verbose subtitle `"Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên"` on mobile (`hidden sm:block`) and tighten card padding on mobile (`p-3.5 sm:p-6`, `gap-3.5 sm:gap-5`).
      - Arrange the status/action chips (`toggle-room-lock-btn` / `room-control-mode-badge`, `SleepTimerControl`, `sync-status-badge`, plus conditional `smooth-rate-badge` / `resync-indicator`) into a **compact, tidy single-row wrap/cluster** with concise padding (`px-2.5 py-1 text-[11px]`) so all 3 main chips fit cleanly without bloated vertical gaps, preserving every `data-testid` and `data-playback-rate` / `data-control-mode` attribute required by existing tests & E2E!
 
-4. **Item 6 Follow-Up — Update Empty-State Copy After Sample Chips Removal (`paste-20261207-121535.png`):**
-   - Replace `"Dán link YouTube, SoundCloud, MP3/WAV, tải tệp nhạc lên hoặc bấm nhạc mẫu phía trên để cả phòng cùng nghe đồng bộ ngay lập tức."` with `"Dán link YouTube, SoundCloud, MP3/WAV hoặc tải tệp nhạc lên ở khung phía trên để cả phòng cùng nghe đồng bộ ngay lập tức."` (and update `src/client/i18n/en.ts` accordingly) so there is zero mention of the removed sample tracks.
+4. **Item 6 Follow-Up — Concise 1-Line Mobile URL Placeholder & Clean Empty-State Copy (`paste-20261207-121535.png`, `add-music-bar-375.png`):**
+   - Shorten the `music-url-input` placeholder from the 86-char string (`"Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng..."`, which wraps/clips at `"(?"` on a 1-row `375px` mobile textarea!) to a crisp, concise string (~42 chars, e.g. `"Dán link YouTube, SoundCloud, MP3 hoặc Playlist..."`, with matching EN entry in `src/client/i18n/en.ts`) so the **entire placeholder fits on 1 single line at `375px`** without cutting off mid-parenthesis!
+   - Confirm empty-state copy under `"Chưa có bài nhạc nào đang phát trong phòng"` does NOT mention `"nhạc mẫu"`.
 
 ## Files That MUST NOT Be Modified
 - Do NOT touch `src/client/features/account/useCloudLibrarySync.ts` or `src/client/features/library/LibraryPanel.tsx`.
