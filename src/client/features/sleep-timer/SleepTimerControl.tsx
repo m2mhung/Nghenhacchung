@@ -14,11 +14,13 @@ import { t } from '../../i18n/index.js';
 export interface SleepTimerControlProps {
   currentTrack?: TrackItem | null;
   className?: string;
+  compact?: boolean;
 }
 
 export function SleepTimerControl({
   currentTrack = null,
   className = '',
+  compact = false,
 }: SleepTimerControlProps): React.ReactElement {
   const {
     mode,
@@ -107,7 +109,11 @@ export function SleepTimerControl({
           setIsOpen((prev) => !prev);
         }}
         title={t('Hẹn giờ tự động tắt chương trình trên thiết bị của bạn (không làm dừng nhạc của bạn bè trong phòng)')}
-        className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition sm:min-h-[40px] ${
+        className={`inline-flex cursor-pointer touch-manipulation items-center rounded-full border font-semibold transition ${
+          compact
+            ? 'gap-1 px-2.5 py-1 text-[11px] leading-tight'
+            : 'min-h-[44px] gap-1.5 px-3.5 py-1.5 text-xs sm:min-h-[40px]'
+        } ${
           isActive
             ? 'border-indigo-400/60 bg-gradient-to-r from-indigo-500/25 via-violet-500/25 to-indigo-500/25 text-indigo-100 shadow-sm shadow-indigo-500/25 ring-1 ring-indigo-400/30 hover:border-indigo-300/75 hover:from-indigo-500/35 hover:to-violet-500/35'
             : 'border-slate-700/85 bg-slate-900/90 text-slate-200 hover:border-indigo-500/45 hover:bg-slate-800/90 hover:text-white'

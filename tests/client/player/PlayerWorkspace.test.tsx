@@ -13,6 +13,7 @@ import type {
   PlayerAdapterCallbacks,
 } from '../../../src/client/features/player/adapters/index.js';
 import { PlayerWorkspace } from '../../../src/client/features/player/PlayerWorkspace.js';
+import { EN } from '../../../src/client/i18n/en.js';
 import type { PlaybackState, RoomSnapshot, TrackItem } from '../../../src/shared/types.js';
 
 interface ControllableMockAdapter extends PlayerAdapter {
@@ -748,5 +749,118 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     expect(screen.getByTestId('play-now-btn')).toBeDisabled();
     expect(screen.getByTestId('play-pause-btn')).toBeDisabled();
     expect(screen.getByTestId('skip-next-btn')).toBeDisabled();
+  });
+
+  it('applies T-22 mobile UX relayout: w-full + line-clamp-2 track title, compact status strip, balanced transport/volume row, concise placeholder & clean empty-state copy', async () => {
+    const factory: AdapterFactory = (_source, _container, callbacks) =>
+      createMockAdapter('html5', callbacks, false);
+
+    // 1. Empty state check: concise 1-line placeholder + zero "nhạc mẫu" mention
+    const { ctx: emptyCtx } = makeRoomContextValue(
+      { userId: 'user-1', nickname: 'Minh' },
+      {
+        controlMode: 'open',
+        hostSocketId: 'sock-1',
+      }
+    );
+
+    const { rerender, container } = render(
+      <RoomContext.Provider value={emptyCtx}>
+        <PlayerWorkspace adapterFactory={factory} />
+      </RoomContext.Provider>
+    );
+
+    const sectionEl = container.querySelector('section');
+    expect(sectionEl).toHaveClass('p-3.5', 'sm:p-6', 'gap-3.5', 'sm:gap-5');
+
+    const subtitleEl = screen.getByText(
+      'Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên'
+    );
+    expect(subtitleEl).toHaveClass('hidden', 'sm:block');
+
+    const lockChip = screen.getByTestId('toggle-room-lock-btn');
+    const sleepChip = screen.getByTestId('sleep-timer-btn');
+    const syncChip = screen.getByTestId('sync-status-badge');
+    expect(lockChip).toHaveClass('px-2.5', 'py-1', 'text-[11px]');
+    expect(lockChip).toHaveAttribute('data-control-mode', 'open');
+    expect(sleepChip).toHaveClass('px-2.5', 'py-1', 'text-[11px]');
+    expect(syncChip).toHaveClass('px-2.5', 'py-1', 'text-[11px]');
+    expect(syncChip).toHaveAttribute('data-playback-rate', '1');
+
+    const urlInput = screen.getByTestId('music-url-input');
+    const placeholderVi = urlInput.getAttribute('placeholder') ?? '';
+    expect(placeholderVi).toBe('Dán link YouTube, Playlist, MP3…');
+    expect(placeholderVi.length).toBeLessThanOrEqual(42);
+    expect(EN[placeholderVi]).toBe('Paste YouTube, playlist or MP3…');
+
+    const emptyState = screen.getByTestId('player-empty-state');
+    expect(emptyState).toHaveTextContent('Chưa có bài nhạc nào đang phát trong phòng');
+    expect(emptyState.textContent).not.toMatch(/nhạc mẫu/i);
+
+    // 2. Active long-title track check: w-full max-w-full metadata + line-clamp-2 break-words + compact vinyl + balanced transport/volume
+    const longTrack: TrackItem = {
+      id: 'track-long-t22',
+      url: '/demo-tracks/dem-mua-sai-gon.wav',
+      title:
+        'Tình Yêu Màu Hồng - Hồ Văn Quý x Xám x Bình (Version Nữ Hot TikTok) | Trên một chiếc xe tay ga cùng người thương',
+      artist: 'Hồ Văn Quý x Xám',
+      sourceType: 'audio',
+      durationSec: 185,
+      addedBy: 'Minh',
+      addedAt: Date.now(),
+    };
+
+    const { ctx: playingCtx } = makeRoomContextValue(
+      { userId: 'user-1', nickname: 'Minh' },
+      {
+        controlMode: 'open',
+        hostSocketId: 'sock-1',
+        playback: {
+          currentTrack: longTrack,
+          isPlaying: true,
+          positionSec: 12,
+          updatedAtServerMs: Date.now(),
+          playbackRate: 1,
+          lastAction: `Minh đang phát "${longTrack.title}"`,
+        },
+      }
+    );
+
+    await act(async () => {
+      rerender(
+        <RoomContext.Provider value={playingCtx}>
+          <PlayerWorkspace adapterFactory={factory} />
+        </RoomContext.Provider>
+      );
+    });
+
+    const titleEls = screen.getAllByTestId('now-playing-title');
+    expect(titleEls).toHaveLength(1);
+    expect(titleEls[0]).toHaveClass('line-clamp-2', 'break-words');
+    expect(titleEls[0]).not.toHaveClass('truncate');
+
+    const metadataBox = screen.getByTestId('now-playing-metadata');
+    expect(metadataBox).toHaveClass('w-full', 'max-w-full', 'min-w-0', 'flex-1');
+
+    const vinylOuter = screen.getByTestId('vinyl-artwork').parentElement;
+    expect(vinylOuter).toHaveClass('h-20', 'w-20', 'sm:h-28', 'sm:w-28');
+
+    const transportRow = screen.getByTestId('player-transport-row');
+    expect(transportRow).toContainElement(screen.getByTestId('play-pause-btn'));
+    expect(transportRow).toContainElement(screen.getByTestId('skip-next-btn'));
+    expect(screen.getByTestId('play-pause-btn')).toHaveClass('flex-1', 'sm:flex-none');
+    expect(screen.getByTestId('skip-next-btn')).toHaveClass('flex-1', 'sm:flex-none');
+
+    const volumeRow = screen.getByTestId('player-volume-row');
+    expect(volumeRow).toHaveClass('flex-nowrap', 'items-center', 'gap-2.5');
+    expect(volumeRow).toContainElement(screen.getByTestId('music-mute-btn'));
+    expect(volumeRow).toContainElement(screen.getByTestId('music-volume-slider'));
+    expect(volumeRow).toContainElement(screen.getByTestId('music-volume-percent'));
+    expect(screen.getByTestId('music-volume-slider')).toHaveClass('flex-1', 'min-w-0');
+    expect(screen.getByTestId('music-volume-percent')).toHaveClass(
+      'w-10',
+      'shrink-0',
+      'tabular-nums'
+    );
   });
 });
