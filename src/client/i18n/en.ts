@@ -326,6 +326,8 @@ export const EN: Record<string, string> = {
     ' mode. You can still listen in sync, save songs and chat as usual!',
   'Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng...':
     'Paste a music link, YouTube playlist (?list=...), SoundCloud set or several links on separate lines...',
+  'Dán link YouTube, Playlist, MP3…':
+    'Paste YouTube, playlist or MP3…',
   'Đường dẫn bài nhạc hoặc danh sách phát': 'Song or playlist link',
   'Phát ngay': 'Play now',
   'Thêm vào hàng chờ': 'Add to queue',

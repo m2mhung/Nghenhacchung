@@ -622,21 +622,27 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   return (
     <section
       aria-label={t('Không gian phát nhạc đồng bộ')}
-      className="flex flex-col gap-5 rounded-2xl border border-slate-800/80 bg-slate-900/75 p-5 shadow-xl backdrop-blur sm:p-6"
+      className="flex flex-col gap-3.5 rounded-2xl border border-slate-800/80 bg-slate-900/75 p-3.5 shadow-xl backdrop-blur sm:gap-5 sm:p-6"
     >
-      {/* Header & Live Sync Pill */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-500/30">
-            <Disc3 className={`h-5 w-5 ${isPlaying ? 'animate-spin-vinyl' : ''}`} />
+      {/* Header & Compact Live Status Strip */}
+      <div
+        data-testid="player-header-strip"
+        className="flex flex-col gap-2 border-b border-slate-800/90 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-4"
+      >
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-500/30 sm:h-10 sm:w-10">
+            <Disc3 className={`h-4 w-4 sm:h-5 sm:w-5 ${isPlaying ? 'animate-spin-vinyl' : ''}`} />
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-slate-100">{t('Trình phát nhạc đồng bộ')}</h2>
-            <p className="text-xs text-slate-400">{t('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')}</p>
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold text-slate-100 sm:text-base">{t('Trình phát nhạc đồng bộ')}</h2>
+            <p className="hidden text-xs text-slate-400 sm:block">{t('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')}</p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          data-testid="player-status-chips"
+          className="flex flex-wrap items-center gap-1.5"
+        >
           {isHost ? (
             <button
               type="button"
@@ -644,16 +650,16 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               data-control-mode={controlMode}
               onClick={() => void handleToggleRoomLock()}
               title={t('Chủ phòng: Chuyển đổi quyền chọn bài & điều khiển nhạc trong phòng')}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] leading-tight font-semibold transition ${
                 controlMode === 'host-dj-only'
                   ? 'border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
                   : 'border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
               }`}
             >
               {controlMode === 'host-dj-only' ? (
-                <Lock className="h-3.5 w-3.5 text-amber-300" />
+                <Lock className="h-3 w-3 shrink-0 text-amber-300" />
               ) : (
-                <Unlock className="h-3.5 w-3.5 text-indigo-300" />
+                <Unlock className="h-3 w-3 shrink-0 text-indigo-300" />
               )}
               <span>{t(getControlModeLabelVi(controlMode))}</span>
             </button>
@@ -661,16 +667,16 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             <span
               data-testid="room-control-mode-badge"
               data-control-mode={controlMode}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] leading-tight font-medium ${
                 controlMode === 'host-dj-only'
                   ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
                   : 'border-slate-700/80 bg-slate-900/80 text-slate-300'
               }`}
             >
               {controlMode === 'host-dj-only' ? (
-                <Lock className="h-3 w-3 text-amber-300" />
+                <Lock className="h-3 w-3 shrink-0 text-amber-300" />
               ) : (
-                <Unlock className="h-3 w-3 text-slate-400" />
+                <Unlock className="h-3 w-3 shrink-0 text-slate-400" />
               )}
               <span>{t(getControlModeLabelVi(controlMode))}</span>
             </span>
@@ -679,7 +685,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           {Math.abs(effectivePlaybackRate - 1) > 0.002 && (
             <span
               data-testid="smooth-rate-badge"
-              className="inline-flex items-center rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-violet-200"
+              className="inline-flex items-center rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] leading-tight font-semibold text-violet-200"
             >
               {effectivePlaybackRate.toFixed(2)}x
             </span>
@@ -688,17 +694,17 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           {resyncFlash && (
             <span
               data-testid="resync-indicator"
-              className="inline-flex items-center gap-1 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200"
+              className="inline-flex items-center gap-1 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] leading-tight font-medium text-indigo-200"
             >
-              <RefreshCw className="h-3 w-3 animate-spin" />{t('Đã đồng bộ lại')}</span>
+              <RefreshCw className="h-3 w-3 shrink-0 animate-spin" />{t('Đã đồng bộ lại')}</span>
           )}
-          <SleepTimerControl currentTrack={currentTrack} />
+          <SleepTimerControl currentTrack={currentTrack} compact />
           <span
             data-testid="sync-status-badge"
             data-playback-rate={effectivePlaybackRate}
-            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300"
+            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] leading-tight font-medium text-emerald-300"
           >
-            <Radio className="h-3.5 w-3.5" />{t('Đồng bộ trực tiếp · RTT')}{' '}{rttMs}ms
+            <Radio className="h-3 w-3 shrink-0" />{t('Đồng bộ trực tiếp · RTT')}{' '}{rttMs}ms
           </span>
         </div>
       </div>
@@ -750,9 +756,9 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 submitMusicUrl(urlInput, !currentTrack);
               }
             }}
-            placeholder={t('Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng...')}
+            placeholder={t('Dán link YouTube, Playlist, MP3…')}
             aria-label={t('Đường dẫn bài nhạc hoặc danh sách phát')}
-            className={`w-full min-w-0 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm ${
+            className={`w-full min-w-0 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:px-3.5 sm:text-sm ${
               urlInput.includes('\n')
                 ? 'min-h-[88px] resize-y overflow-y-auto py-2.5 leading-relaxed'
                 : 'h-11 min-h-[44px] resize-none overflow-hidden py-0 leading-[42px]'
@@ -832,12 +838,15 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       </div>
 
       {/* Now Playing Stage Card */}
-      <div className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/30 p-5">
+      <div
+        data-testid="now-playing-card"
+        className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/30 p-3.5 sm:p-5"
+      >
         {currentTrack ? (
-          <div className="space-y-4">
-            <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+          <div className="space-y-3.5 sm:space-y-4">
+            <div className="flex flex-col items-center gap-3.5 sm:flex-row sm:items-center sm:gap-5">
               {/* Vinyl / Album Artwork */}
-              <div className="relative flex h-28 w-28 shrink-0 items-center justify-center rounded-full border-4 border-slate-800 bg-gradient-to-tr from-slate-950 via-slate-800 to-slate-900 shadow-2xl">
+              <div className="relative flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-4 border-slate-800 bg-gradient-to-tr from-slate-950 via-slate-800 to-slate-900 shadow-2xl sm:h-28 sm:w-28">
                 <div
                   data-testid="vinyl-artwork"
                   className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-full ${
@@ -853,16 +862,19 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center nnc-artwork-fallback">
-                      <Music2 className="h-8 w-8 text-indigo-300" />
+                      <Music2 className="h-6 w-6 text-indigo-300 sm:h-8 sm:w-8" />
                     </div>
                   )}
-                  <div className="pointer-events-none absolute h-6 w-6 rounded-full border-2 border-slate-700 bg-slate-950 shadow-inner" />
+                  <div className="pointer-events-none absolute h-5 w-5 rounded-full border-2 border-slate-700 bg-slate-950 shadow-inner sm:h-6 sm:w-6" />
                 </div>
               </div>
 
               {/* Track Metadata & Badges */}
-              <div className="min-w-0 flex-1 text-center sm:text-left">
-                <div className="mb-2 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+              <div
+                data-testid="now-playing-metadata"
+                className="w-full max-w-full min-w-0 flex-1 text-center sm:text-left"
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-center gap-1.5 sm:justify-start sm:gap-2">
                   <span
                     data-testid="source-badge"
                     className="inline-flex items-center rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200"
@@ -895,19 +907,19 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
                 <h3
                   data-testid="now-playing-title"
-                  className="truncate text-lg font-bold tracking-tight text-white sm:text-xl"
+                  className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight text-white sm:text-xl"
                   title={currentTrack.title}
                 >
                   {currentTrack.title}
                 </h3>
-                <p className="mt-0.5 truncate text-sm text-slate-400">
+                <p className="mt-0.5 max-w-full truncate text-xs text-slate-400 sm:text-sm">
                   {currentTrack.artist ?? getSourceBadgeLabel(currentTrack.sourceType)}
                 </p>
 
                 {playback?.lastAction && (
                   <p
                     data-testid="last-action-note"
-                    className="mt-2 inline-block rounded-lg bg-slate-900/90 px-2.5 py-1 text-xs text-slate-300 ring-1 ring-slate-800"
+                    className="mt-2 inline-block max-w-full truncate rounded-lg bg-slate-900/90 px-2.5 py-1 align-bottom text-xs text-slate-300 ring-1 ring-slate-800"
                   >
                     {t(playback.lastAction)}
                   </p>
@@ -938,9 +950,12 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             )}
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/90 text-slate-400">
-              <Disc3 className="h-7 w-7" />
+          <div
+            data-testid="player-empty-state"
+            className="flex flex-col items-center justify-center py-6 text-center sm:py-8"
+          >
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/90 text-slate-400 sm:h-14 sm:w-14">
+              <Disc3 className="h-6 w-6 sm:h-7 sm:w-7" />
             </div>
             <p className="text-sm font-medium text-slate-200">{t('Chưa có bài nhạc nào đang phát trong phòng')}</p>
             <p className="mt-1 max-w-md text-xs text-slate-400">{t('Dán link YouTube, SoundCloud, MP3/WAV hoặc tải tệp nhạc lên để cả phòng cùng nghe đồng bộ ngay lập tức.')}</p>
@@ -959,7 +974,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         />
 
         {/* Transport, Seek Bar & Local Volume Controls */}
-        <div className="mt-5 space-y-3 border-t border-slate-800/80 pt-4">
+        <div className="mt-4 space-y-3 border-t border-slate-800/80 pt-3.5 sm:mt-5 sm:pt-4">
           <div className="flex items-center gap-3">
             <input
               type="range"
@@ -975,14 +990,17 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             />
             <span
               data-testid="playback-time"
-              className="shrink-0 font-mono text-xs text-slate-300"
+              className="shrink-0 font-mono text-xs tabular-nums text-slate-300"
             >
               {formatDurationMmSs(displayedPositionSec)} / {formatDurationMmSs(effectiveDurationSec)}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+            <div
+              data-testid="player-transport-row"
+              className="flex w-full items-center gap-2.5 sm:w-auto sm:shrink-0"
+            >
               <button
                 type="button"
                 data-testid="play-pause-btn"
@@ -992,16 +1010,16 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 }
                 onClick={handlePlayPauseToggle}
                 aria-label={isPlaying ? t('Tạm dừng') : t('Phát nhạc')}
-                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none"
               >
                 {isPlaying ? (
                   <>
-                    <Pause className="h-4 w-4 fill-current" />
+                    <Pause className="h-4 w-4 shrink-0 fill-current" />
                     <span>{t('Tạm dừng')}</span>
                   </>
                 ) : (
                   <>
-                    <Play className="h-4 w-4 fill-current" />
+                    <Play className="h-4 w-4 shrink-0 fill-current" />
                     <span>{t('Phát')}</span>
                   </>
                 )}
@@ -1013,50 +1031,58 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 disabled={(!currentTrack && queue.length === 0) || !canControl}
                 onClick={handleSkipNext}
                 aria-label={t('Chuyển bài tiếp theo')}
-                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none"
               >
-                <SkipForward className="h-4 w-4" />
+                <SkipForward className="h-4 w-4 shrink-0" />
                 <span>{t('Bài tiếp')}</span>
               </button>
             </div>
 
             {/* Local Music Volume & Voice Ducking Status */}
-            <div className="flex items-center gap-2.5">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
               {isDucked && (
                 <span
                   data-testid="ducking-active-badge"
-                  className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300"
+                  className="self-start whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 sm:self-auto"
                 >{t('Tự giảm nhạc khi nói')}</span>
               )}
 
-              <button
-                type="button"
-                data-testid="music-mute-btn"
-                onClick={toggleMute}
-                aria-label={isMuted || volumePercent === 0 ? t('Bật tiếng nhạc') : t('Tắt tiếng nhạc')}
-                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 transition hover:border-slate-700 hover:text-white"
+              <div
+                data-testid="player-volume-row"
+                className="flex w-full min-w-0 flex-nowrap items-center gap-2.5 sm:w-auto"
               >
-                {isMuted || volumePercent === 0 ? (
-                  <VolumeX className="h-4 w-4 text-rose-400" />
-                ) : (
-                  <Volume2 className="h-4 w-4 text-indigo-300" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  data-testid="music-mute-btn"
+                  onClick={toggleMute}
+                  aria-label={isMuted || volumePercent === 0 ? t('Bật tiếng nhạc') : t('Tắt tiếng nhạc')}
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 transition hover:border-slate-700 hover:text-white"
+                >
+                  {isMuted || volumePercent === 0 ? (
+                    <VolumeX className="h-4 w-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-indigo-300" />
+                  )}
+                </button>
 
-              <input
-                type="range"
-                data-testid="music-volume-slider"
-                aria-label={t('Âm lượng nhạc cục bộ')}
-                min={0}
-                max={100}
-                step={1}
-                value={volumePercent}
-                onChange={handleVolumeSliderChange}
-                className="nnc-touch-range h-1.5 w-24 cursor-pointer touch-manipulation accent-indigo-500 sm:w-28"
-              />
-              <span className="w-9 text-right font-mono text-xs text-slate-400">
-                {volumePercent}%
-              </span>
+                <input
+                  type="range"
+                  data-testid="music-volume-slider"
+                  aria-label={t('Âm lượng nhạc cục bộ')}
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={volumePercent}
+                  onChange={handleVolumeSliderChange}
+                  className="nnc-touch-range h-2 min-w-0 flex-1 cursor-pointer touch-manipulation accent-indigo-500 sm:w-28 sm:flex-none"
+                />
+                <span
+                  data-testid="music-volume-percent"
+                  className="w-10 shrink-0 text-right font-mono text-xs leading-none tabular-nums text-slate-400"
+                >
+                  {volumePercent}%
+                </span>
+              </div>
             </div>
           </div>
         </div>
