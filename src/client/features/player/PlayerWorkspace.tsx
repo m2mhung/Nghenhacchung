@@ -13,7 +13,6 @@ import {
   Radio,
   RefreshCw,
   SkipForward,
-  Sparkles,
   Trash2,
   Unlock,
   Upload,
@@ -23,8 +22,6 @@ import {
 import { useRoom } from '../../context/RoomContext.js';
 import { unlockPlatformAudio } from '../../lib/platformAudio.js';
 import type {
-  DemoTrack,
-  DemoTracksResponse,
   QueueAddAck,
   ResolvedTrack,
   RoomControlMode,
@@ -135,7 +132,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   });
 
   const [urlInput, setUrlInput] = useState<string>('');
-  const [demoTracks, setDemoTracks] = useState<DemoTrack[]>([]);
   const [uploadingFile, setUploadingFile] = useState<boolean>(false);
   const [resolvingBatch, setResolvingBatch] = useState<boolean>(false);
   const [showYouTubeVideo, setShowYouTubeVideo] = useState<boolean>(true);
@@ -158,31 +154,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
       }
-    };
-  }, []);
-
-  // Load 1-click demo tracks on mount
-  useEffect(() => {
-    if (typeof fetch !== 'function') return;
-    let cancelled = false;
-    const controller = new AbortController();
-
-    void (async () => {
-      try {
-        const res = await fetch('/api/demo-tracks', { signal: controller.signal });
-        if (!res || !res.ok) return;
-        const data = (await res.json()) as Partial<DemoTracksResponse>;
-        if (!cancelled && data.ok && Array.isArray(data.tracks)) {
-          setDemoTracks(data.tracks);
-        }
-      } catch {
-        // gracefully ignore when offline or unmocked in unit tests
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      controller.abort();
     };
   }, []);
 
@@ -378,7 +349,11 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   }, [controlMode, isHost, setRoomControlMode, showNotice, socket]);
 
   const submitMusicUrl = useCallback(
-    (rawUrl: string, playNow: boolean, meta?: Partial<DemoTrack>) => {
+    (
+      rawUrl: string,
+      playNow: boolean,
+      meta?: Partial<Pick<ResolvedTrack, 'url' | 'title' | 'artist' | 'durationSec'>>
+    ) => {
       void unlockPlatformAudio();
       const trimmed = rawUrl.trim();
       if (!trimmed) {
@@ -748,7 +723,10 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       )}
 
       {/* Add Music Bar */}
-      <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-4">
+      <div
+        data-testid="add-music-bar"
+        className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3 sm:p-4"
+      >
         {!canControl && (
           <div
             data-testid="locked-room-notice"
@@ -760,95 +738,84 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         )}
 
         <form onSubmit={handleUrlFormSubmit} className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-            <textarea
-              rows={urlInput.includes('\n') ? 3 : 1}
-              data-testid="music-url-input"
+          <textarea
+            rows={urlInput.includes('\n') ? 3 : 1}
+            data-testid="music-url-input"
+            disabled={!canControl || resolvingBatch}
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !urlInput.includes('\n')) {
+                e.preventDefault();
+                submitMusicUrl(urlInput, !currentTrack);
+              }
+            }}
+            placeholder={t('Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng...')}
+            aria-label={t('Đường dẫn bài nhạc hoặc danh sách phát')}
+            className={`w-full min-w-0 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm ${
+              urlInput.includes('\n')
+                ? 'min-h-[88px] resize-y overflow-y-auto py-2.5 leading-relaxed'
+                : 'h-11 min-h-[44px] resize-none overflow-hidden py-0 leading-[42px]'
+            }`}
+          />
+
+          <div
+            data-testid="add-music-actions-row"
+            className="flex w-full flex-nowrap items-center gap-1.5 sm:gap-2.5"
+          >
+            <button
+              type="button"
+              data-testid="play-now-btn"
               disabled={!canControl || resolvingBatch}
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !urlInput.includes('\n')) {
-                  e.preventDefault();
-                  submitMusicUrl(urlInput, !currentTrack);
-                }
-              }}
-              placeholder={t('Dán link nhạc, YouTube Playlist (?list=...), SoundCloud Set hoặc nhiều link nhiều dòng...')}
-              aria-label={t('Đường dẫn bài nhạc hoặc danh sách phát')}
-              className="min-h-[44px] min-w-0 flex-1 resize-y rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm"
+              onClick={() => submitMusicUrl(urlInput, true)}
+              className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-2 py-2.5 text-[11px] font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-400 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1 sm:gap-1.5 sm:px-4 sm:text-xs"
+            >
+              {resolvingBatch ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Play className="hidden h-3.5 w-3.5 shrink-0 fill-current min-[420px]:inline-block" />
+              )}
+              <span>{t('Phát ngay')}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="add-queue-btn"
+              disabled={!canControl || resolvingBatch}
+              onClick={() => submitMusicUrl(urlInput, false)}
+              className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-700 bg-slate-800/90 px-2 py-2.5 text-[11px] font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1 sm:gap-1.5 sm:px-3.5 sm:text-xs"
+            >
+              <Plus className="hidden h-3.5 w-3.5 shrink-0 min-[420px]:inline-block" />
+              <span>{t('Thêm vào hàng chờ')}</span>
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              data-testid="upload-audio-input"
+              accept=".mp3,.wav,.m4a,.ogg,.aac,.flac,audio/*"
+              onChange={(e) => void handleUploadFileChange(e)}
+              className="hidden"
             />
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-testid="play-now-btn"
-                disabled={!canControl || resolvingBatch}
-                onClick={() => submitMusicUrl(urlInput, true)}
-                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-400 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
-              >
-                {resolvingBatch ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                )}{t('Phát ngay')}</button>
-
-              <button
-                type="button"
-                data-testid="add-queue-btn"
-                disabled={!canControl || resolvingBatch}
-                onClick={() => submitMusicUrl(urlInput, false)}
-                className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
-              >
-                <Plus className="h-3.5 w-3.5" />{t('Thêm vào hàng chờ')}</button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                data-testid="upload-audio-input"
-                accept=".mp3,.wav,.m4a,.ogg,.aac,.flac,audio/*"
-                onChange={(e) => void handleUploadFileChange(e)}
-                className="hidden"
-              />
-              <button
-                type="button"
-                data-testid="upload-audio-btn"
-                disabled={uploadingFile || !canControl}
-                onClick={() => {
-                  void unlockPlatformAudio();
-                  fileInputRef.current?.click();
-                }}
-                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-55"
-              >
-                {uploadingFile ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                ) : (
-                  <Upload className="h-3.5 w-3.5 text-indigo-400" />
-                )}
-                {uploadingFile ? t('Đang tải...') : t('Tải file nhạc')}
-              </button>
-            </div>
+            <button
+              type="button"
+              data-testid="upload-audio-btn"
+              disabled={uploadingFile || !canControl}
+              onClick={() => {
+                void unlockPlatformAudio();
+                fileInputRef.current?.click();
+              }}
+              className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-700/90 bg-slate-900 px-2 py-2.5 text-[11px] font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-55 sm:flex-1 sm:gap-1.5 sm:px-3.5 sm:text-xs"
+            >
+              {uploadingFile ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+              ) : (
+                <Upload className="hidden h-3.5 w-3.5 shrink-0 text-indigo-400 min-[420px]:inline-block" />
+              )}
+              <span>{uploadingFile ? t('Đang tải...') : t('Tải file nhạc')}</span>
+            </button>
           </div>
         </form>
-
-        {/* Demo Tracks Quick-Pick */}
-        {demoTracks.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-              <Sparkles className="h-3 w-3 text-indigo-400" />{t('Thử nhanh nhạc mẫu:')}</span>
-            {demoTracks.map((demo, idx) => (
-              <button
-                key={demo.url}
-                type="button"
-                disabled={!canControl}
-                data-testid={`demo-track-chip-${idx}`}
-                onClick={() => submitMusicUrl(demo.url, true, demo)}
-                className="cursor-pointer rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-indigo-500/60 hover:bg-indigo-500/15 hover:text-indigo-200 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                🎵 {demo.title}
-              </button>
-            ))}
-          </div>
-        )}
 
         {(feedback || adapterError) && (
           <div
@@ -976,7 +943,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               <Disc3 className="h-7 w-7" />
             </div>
             <p className="text-sm font-medium text-slate-200">{t('Chưa có bài nhạc nào đang phát trong phòng')}</p>
-            <p className="mt-1 max-w-md text-xs text-slate-400">{t('Dán link YouTube, SoundCloud, MP3/WAV, tải tệp nhạc lên hoặc bấm nhạc mẫu phía trên để cả phòng cùng nghe đồng bộ ngay lập tức.')}</p>
+            <p className="mt-1 max-w-md text-xs text-slate-400">{t('Dán link YouTube, SoundCloud, MP3/WAV hoặc tải tệp nhạc lên để cả phòng cùng nghe đồng bộ ngay lập tức.')}</p>
           </div>
         )}
 

@@ -331,13 +331,12 @@ export const EN: Record<string, string> = {
   'Thêm vào hàng chờ': 'Add to queue',
   'Đang tải...': 'Uploading...',
   'Tải file nhạc': 'Upload music',
-  'Thử nhanh nhạc mẫu:': 'Try a sample:',
   'Ẩn video': 'Hide video',
   'Hiện video': 'Show video',
   'Đang nghe phát trực tiếp âm thanh Tab từ': 'Listening to live tab audio from',
   'Chưa có bài nhạc nào đang phát trong phòng': 'Nothing is playing in this room yet',
-  'Dán link YouTube, SoundCloud, MP3/WAV, tải tệp nhạc lên hoặc bấm nhạc mẫu phía trên để cả phòng cùng nghe đồng bộ ngay lập tức.':
-    'Paste a YouTube, SoundCloud or MP3/WAV link, upload a file, or tap a sample above and the whole room hears it in sync.',
+  'Dán link YouTube, SoundCloud, MP3/WAV hoặc tải tệp nhạc lên để cả phòng cùng nghe đồng bộ ngay lập tức.':
+    'Paste a YouTube, SoundCloud or MP3/WAV link, or upload a file and the whole room hears it in sync.',
   'Thanh tua thời gian bài hát': 'Song position',
   'Tạm dừng': 'Pause',
   'Phát nhạc': 'Play',
