@@ -13,6 +13,16 @@ import {
 export type CloudSyncStatus = 'off' | 'syncing' | 'synced' | 'error';
 
 const PUSH_DEBOUNCE_MS = 1200;
+
+let lastErrorCode = '';
+/** Firebase error code of the last failed sync (e.g. "permission-denied"), for the status line. */
+export function getLastCloudSyncError(): string {
+  return lastErrorCode;
+}
+function noteError(err: unknown) {
+  const code = (err as { code?: unknown } | null)?.code;
+  lastErrorCode = typeof code === 'string' ? code.replace(/^firestore\//, '') : 'unknown';
+}
 const RETRY_MS = 8000;
 const mergedFlagKey = (uid: string) => `nnc_cloud_merged_${uid}`;
 
@@ -132,6 +142,7 @@ export function useCloudLibrarySync(
         })
         .catch((err) => {
           console.warn('[cloud-sync] push failed', err);
+          noteError(err);
           if (!cancelled) setStatus('error');
         });
     };
@@ -182,6 +193,7 @@ export function useCloudLibrarySync(
         else unsubscribe = unsub;
       } catch (err) {
         console.warn('[cloud-sync] initial sync failed', err);
+        noteError(err);
         if (!cancelled) {
           setStatus('error');
           retryTimer = window.setTimeout(() => setRetryTick((n) => n + 1), RETRY_MS);

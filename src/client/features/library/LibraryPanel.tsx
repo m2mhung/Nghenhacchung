@@ -39,6 +39,7 @@ import { useMusicLibrary, type UseMusicLibraryResult } from './useMusicLibrary.j
 
 import { t } from '../../i18n/index.js';
 import { AccountButton } from '../account/AccountButton.js';
+import { getLastCloudSyncError } from '../account/useCloudLibrarySync.js';
 export type LibraryTabId = 'saved' | 'playlists' | 'stats';
 
 export interface LibraryPanelProps {
@@ -450,6 +451,11 @@ function LibraryPanelView({
                   : library.cloudSync === 'syncing'
                     ? t('Đang đồng bộ…')
                     : t('Chưa đồng bộ được, sẽ thử lại khi có thay đổi')}
+                {library.cloudSync === 'error' && getLastCloudSyncError() && (
+                  <span data-testid="library-cloud-error-code" className="font-mono opacity-70">
+                    ({getLastCloudSyncError()})
+                  </span>
+                )}
               </p>
             )}
           </div>
