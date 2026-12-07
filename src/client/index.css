@@ -142,6 +142,10 @@ body {
   --color-white: #ffffff;
 }
 
+:root[data-mode='light'] .bg-indigo-600\/90 {
+  background-color: var(--color-indigo-600);
+}
+
 :root[data-mode='light'] .shadow-black\/50,
 :root[data-mode='light'] .shadow-black\/60 {
   --tw-shadow-color: color-mix(in oklab, var(--nnc-gray-500) 25%, transparent);
