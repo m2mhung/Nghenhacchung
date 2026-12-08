@@ -12,10 +12,15 @@ import type {
   ChatMessage,
   ClientToServerEvents,
   CreateRoomResponse,
+  MeetingActionAck,
+  MeetingEntryAddPayload,
+  MeetingMinutesUpdatePayload,
+  MeetingSpeechLang,
   Participant,
   PlaybackState,
   RoomControlMode,
   RoomControlModeUpdatedPayload,
+  RoomMeetingNotesState,
   RoomSetThemeAck,
   RoomSetThemePayload,
   RoomThemeUpdatedPayload,
@@ -73,6 +78,12 @@ export interface RoomContextValue {
     role: 'dj' | 'member'
   ) => Promise<{ ok: boolean; error?: string }>;
   setRoomTheme?: (payload: RoomSetThemePayload) => Promise<RoomSetThemeAck>;
+  startMeetingRecording?: (lang?: MeetingSpeechLang) => Promise<MeetingActionAck>;
+  stopMeetingRecording?: (autoGenerate?: boolean) => Promise<MeetingActionAck>;
+  addMeetingTranscriptEntry?: (payload: MeetingEntryAddPayload) => Promise<MeetingActionAck>;
+  generateMeetingMinutes?: () => Promise<MeetingActionAck>;
+  updateMeetingMinutes?: (patch: MeetingMinutesUpdatePayload) => Promise<MeetingActionAck>;
+  clearMeetingNotes?: () => Promise<MeetingActionAck>;
 }
 
 export const RoomContext = createContext<RoomContextValue | null>(null);
@@ -255,6 +266,10 @@ export function RoomProvider({
       setRoom((prev) => (prev ? { ...prev, activeTabStreamerSocketId: null } : prev));
     };
 
+    const handleMeetingUpdated = (meetingNotes: RoomMeetingNotesState) => {
+      setRoom((prev) => (prev ? { ...prev, meetingNotes } : prev));
+    };
+
     sock.on('connect', handleConnect);
     sock.on('disconnect', handleDisconnect);
     sock.on('room:state', handleRoomState);
@@ -266,6 +281,7 @@ export function RoomProvider({
     sock.on('chat:message', handleChatMessage);
     sock.on('tab-audio:started', handleTabStarted);
     sock.on('tab-audio:stopped', handleTabStopped);
+    sock.on('meeting:updated', handleMeetingUpdated);
 
     if (sock.connected) {
       handleConnect();
@@ -288,6 +304,7 @@ export function RoomProvider({
       sock.off('chat:message', handleChatMessage);
       sock.off('tab-audio:started', handleTabStarted);
       sock.off('tab-audio:stopped', handleTabStopped);
+      sock.off('meeting:updated', handleMeetingUpdated);
       sock.disconnect();
     };
   }, [serverUrl, socketFactory, sendClockPing, userId]);
@@ -510,6 +527,106 @@ export function RoomProvider({
     [socket]
   );
 
+  const startMeetingRecording = useCallback(
+    (lang?: MeetingSpeechLang): Promise<MeetingActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('meeting:start', lang ? { lang } : {}, (ack: MeetingActionAck) => {
+          if (ack.ok && ack.meetingNotes) {
+            setRoom((prev) => (prev ? { ...prev, meetingNotes: ack.meetingNotes } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const stopMeetingRecording = useCallback(
+    (autoGenerate?: boolean): Promise<MeetingActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit(
+          'meeting:stop',
+          autoGenerate !== undefined ? { autoGenerate } : {},
+          (ack: MeetingActionAck) => {
+            if (ack.ok && ack.meetingNotes) {
+              setRoom((prev) => (prev ? { ...prev, meetingNotes: ack.meetingNotes } : prev));
+            }
+            resolve(ack);
+          }
+        );
+      });
+    },
+    [socket]
+  );
+
+  const addMeetingTranscriptEntry = useCallback(
+    (payload: MeetingEntryAddPayload): Promise<MeetingActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('meeting:entry-add', payload, (ack: MeetingActionAck) => {
+          if (ack.ok && ack.meetingNotes) {
+            setRoom((prev) => (prev ? { ...prev, meetingNotes: ack.meetingNotes } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const generateMeetingMinutes = useCallback((): Promise<MeetingActionAck> => {
+    if (!socket) {
+      return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+    }
+    return new Promise((resolve) => {
+      socket.emit('meeting:generate', {}, (ack: MeetingActionAck) => {
+        if (ack.ok && ack.meetingNotes) {
+          setRoom((prev) => (prev ? { ...prev, meetingNotes: ack.meetingNotes } : prev));
+        }
+        resolve(ack);
+      });
+    });
+  }, [socket]);
+
+  const updateMeetingMinutes = useCallback(
+    (patch: MeetingMinutesUpdatePayload): Promise<MeetingActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('meeting:minutes-update', patch, (ack: MeetingActionAck) => {
+          if (ack.ok && ack.meetingNotes) {
+            setRoom((prev) => (prev ? { ...prev, meetingNotes: ack.meetingNotes } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const clearMeetingNotes = useCallback((): Promise<MeetingActionAck> => {
+    if (!socket) {
+      return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+    }
+    return new Promise((resolve) => {
+      socket.emit('meeting:clear', {}, (ack: MeetingActionAck) => {
+        if (ack.ok && ack.meetingNotes) {
+          setRoom((prev) => (prev ? { ...prev, meetingNotes: ack.meetingNotes } : prev));
+        }
+        resolve(ack);
+      });
+    });
+  }, [socket]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.__nncSetRoomControlMode = (controlMode: RoomControlMode) =>
@@ -539,6 +656,12 @@ export function RoomProvider({
       setRoomControlMode,
       setParticipantRole,
       setRoomTheme,
+      startMeetingRecording,
+      stopMeetingRecording,
+      addMeetingTranscriptEntry,
+      generateMeetingMinutes,
+      updateMeetingMinutes,
+      clearMeetingNotes,
     }),
     [
       socket,
@@ -559,6 +682,12 @@ export function RoomProvider({
       setRoomControlMode,
       setParticipantRole,
       setRoomTheme,
+      startMeetingRecording,
+      stopMeetingRecording,
+      addMeetingTranscriptEntry,
+      generateMeetingMinutes,
+      updateMeetingMinutes,
+      clearMeetingNotes,
     ]
   );
 

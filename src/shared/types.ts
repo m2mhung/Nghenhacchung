@@ -157,6 +157,50 @@ export interface ReactionEvent {
   createdAt: number;
 }
 
+export type MeetingSpeechLang = 'vi-VN' | 'en-US';
+export type MeetingTranscriptSource = 'speech' | 'manual';
+export type MeetingTaskStatus = 'todo' | 'in-progress' | 'done';
+
+export interface MeetingTranscriptEntry {
+  id: string;
+  speakerId: string;
+  speakerName: string;
+  text: string;
+  createdAt: number;
+  source: MeetingTranscriptSource;
+}
+
+export interface MeetingTaskItem {
+  id: string;
+  title: string;
+  assignee: string;
+  dueDate: string;
+  status: MeetingTaskStatus;
+  sourceEntryId?: string;
+}
+
+export interface MeetingMinutesDocument {
+  title: string;
+  summary: string;
+  discussionPoints: string[];
+  decisions: string[];
+  tasks: MeetingTaskItem[];
+  generatedAt: number | null;
+  updatedAt: number | null;
+  updatedBy?: string;
+}
+
+export interface RoomMeetingNotesState {
+  isRecording: boolean;
+  lang: MeetingSpeechLang;
+  startedAt: number | null;
+  startedBy: string | null;
+  stoppedAt: number | null;
+  stoppedBy: string | null;
+  entries: MeetingTranscriptEntry[];
+  minutes: MeetingMinutesDocument;
+}
+
 export interface RoomSnapshot {
   roomId: string;
   name: string;
@@ -169,6 +213,7 @@ export interface RoomSnapshot {
   playback: PlaybackState;
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
+  meetingNotes?: RoomMeetingNotesState;
 }
 
 // REST API Contracts
@@ -411,6 +456,37 @@ export interface RoomControlModeUpdatedPayload {
   updatedBy: string;
 }
 
+export interface MeetingStartPayload {
+  lang?: MeetingSpeechLang;
+}
+
+export interface MeetingStopPayload {
+  autoGenerate?: boolean;
+}
+
+export interface MeetingEntryAddPayload {
+  text: string;
+  source?: MeetingTranscriptSource;
+  speakerName?: string;
+  createdAt?: number;
+}
+
+export interface MeetingMinutesUpdatePayload {
+  title?: string;
+  summary?: string;
+  discussionPoints?: string[];
+  decisions?: string[];
+  tasks?: MeetingTaskItem[];
+}
+
+export interface MeetingActionAck {
+  ok: boolean;
+  meetingNotes?: RoomMeetingNotesState;
+  entry?: MeetingTranscriptEntry;
+  deduplicated?: boolean;
+  error?: string;
+}
+
 export interface ClientToServerEvents {
   'room:join': (payload: RoomJoinPayload, ack?: (res: RoomJoinAck) => void) => void;
   'room:leave': (ack?: (res: { ok: boolean }) => void) => void;
@@ -498,6 +574,25 @@ export interface ClientToServerEvents {
       | [payload: Record<string, never>, ack?: (res: { ok: boolean }) => void]
   ) => void;
   'tab-audio:signal': (payload: VoiceSignalSendPayload, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+
+  'meeting:start': (payload: MeetingStartPayload, ack?: (res: MeetingActionAck) => void) => void;
+  'meeting:stop': (payload: MeetingStopPayload, ack?: (res: MeetingActionAck) => void) => void;
+  'meeting:entry-add': (
+    payload: MeetingEntryAddPayload,
+    ack?: (res: MeetingActionAck) => void
+  ) => void;
+  'meeting:generate': (
+    payload: Record<string, never>,
+    ack?: (res: MeetingActionAck) => void
+  ) => void;
+  'meeting:minutes-update': (
+    payload: MeetingMinutesUpdatePayload,
+    ack?: (res: MeetingActionAck) => void
+  ) => void;
+  'meeting:clear': (
+    payload: Record<string, never>,
+    ack?: (res: MeetingActionAck) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -523,4 +618,6 @@ export interface ServerToClientEvents {
   'tab-audio:stopped': (payload: TabAudioStoppedPayload) => void;
   'tab-audio:peer-joined': (payload: TabAudioPeerJoinedPayload) => void;
   'tab-audio:signal': (payload: VoiceSignalReceivePayload) => void;
+
+  'meeting:updated': (meetingNotes: RoomMeetingNotesState) => void;
 }

@@ -1,4 +1,15 @@
 import type { TypedClientSocket } from '../context/RoomContext.js';
+import {
+  applyMeetingClear,
+  applyMeetingEntryAdd,
+  applyMeetingGenerate,
+  applyMeetingMinutesUpdate,
+  applyMeetingStart,
+  applyMeetingStop,
+  buildMeetingActionAck,
+  cloneRoomMeetingNotes,
+  createDefaultRoomMeetingNotes,
+} from '../../shared/meetingMinutesEngine.js';
 import type {
   ChatMessage,
   ChatReactPayload,
@@ -6,6 +17,10 @@ import type {
   ChatSendPayload,
   ClientToServerEvents,
   DemoTrack,
+  MeetingActionAck,
+  MeetingStartPayload,
+  MeetingStopPayload,
+  MeetingTranscriptEntry,
   Participant,
   ParticipantRole,
   PlaybackEndedAck,
@@ -21,6 +36,7 @@ import type {
   RoomControlMode,
   RoomJoinAck,
   RoomJoinPayload,
+  RoomMeetingNotesState,
   RoomSetControlModeAck,
   RoomSetControlModePayload,
   RoomSetThemeAck,
@@ -466,6 +482,7 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
     },
     messages: snap.messages.map((m) => ({ ...m })),
     activeTabStreamerSocketId: snap.activeTabStreamerSocketId,
+    meetingNotes: cloneRoomMeetingNotes(snap.meetingNotes, snap.name),
   };
 }
 
@@ -1968,6 +1985,7 @@ interface CoordinatorState {
   playback: PlaybackState;
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
+  meetingNotes: RoomMeetingNotesState;
 }
 
 class P2PRoomCoordinator {
@@ -2008,11 +2026,13 @@ class P2PRoomCoordinator {
         },
         messages: seedSnapshot.messages.map((m) => ({ ...m })),
         activeTabStreamerSocketId: seedSnapshot.activeTabStreamerSocketId,
+        meetingNotes: cloneRoomMeetingNotes(seedSnapshot.meetingNotes, seedSnapshot.name),
       };
     } else {
+      const resolvedRoomName = roomName?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`;
       this.state = {
         roomId,
-        name: roomName?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
+        name: resolvedRoomName,
         createdAt: now,
         controlMode: 'open',
         roomTheme: { ...DEFAULT_ROOM_THEME },
@@ -2029,6 +2049,7 @@ class P2PRoomCoordinator {
         },
         messages: [],
         activeTabStreamerSocketId: null,
+        meetingNotes: createDefaultRoomMeetingNotes(resolvedRoomName),
       };
     }
   }
@@ -2048,6 +2069,7 @@ class P2PRoomCoordinator {
       playback: this.clonePlayback(),
       messages: this.state.messages.map((m) => ({ ...m })),
       activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
     };
   }
 
@@ -2669,6 +2691,181 @@ class P2PRoomCoordinator {
       participants: this.getParticipantsList(),
       playback: this.clonePlayback(),
       queue: this.state.queue.map((t) => ({ ...t })),
+    };
+  }
+
+  public startMeeting(
+    socketId: string,
+    payload?: MeetingStartPayload
+  ):
+    | {
+        ok: true;
+        meetingNotes: RoomMeetingNotesState;
+        systemMessage?: ChatMessage;
+      }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingStart(
+      this.state.meetingNotes,
+      { userId: caller.userId, nickname: caller.nickname },
+      payload,
+      this.nowFn()
+    );
+    this.state.meetingNotes = res.meetingNotes;
+
+    let systemMessage: ChatMessage | undefined;
+    if (res.transitioned) {
+      systemMessage = this.appendMessage({
+        senderId: 'system',
+        senderName: 'Hệ thống',
+        text: `🔴 ${caller.nickname} đã bắt đầu ghi biên bản cuộc họp.`,
+        kind: 'system',
+      });
+    }
+
+    return {
+      ok: true,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+      ...(systemMessage ? { systemMessage } : {}),
+    };
+  }
+
+  public stopMeeting(
+    socketId: string,
+    payload?: MeetingStopPayload
+  ):
+    | {
+        ok: true;
+        meetingNotes: RoomMeetingNotesState;
+        systemMessage?: ChatMessage;
+      }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingStop(
+      this.state.meetingNotes,
+      { userId: caller.userId, nickname: caller.nickname },
+      this.getParticipantsList(),
+      payload,
+      this.nowFn()
+    );
+    this.state.meetingNotes = res.meetingNotes;
+
+    let systemMessage: ChatMessage | undefined;
+    if (res.transitioned) {
+      systemMessage = this.appendMessage({
+        senderId: 'system',
+        senderName: 'Hệ thống',
+        text: `📋 ${caller.nickname} đã dừng ghi và lập biên bản cuộc họp.`,
+        kind: 'system',
+      });
+    }
+
+    return {
+      ok: true,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+      ...(systemMessage ? { systemMessage } : {}),
+    };
+  }
+
+  public addMeetingEntry(
+    socketId: string,
+    payload: unknown
+  ):
+    | {
+        ok: true;
+        meetingNotes: RoomMeetingNotesState;
+        entry: MeetingTranscriptEntry;
+        deduplicated: boolean;
+      }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingEntryAdd(
+      this.state.meetingNotes,
+      { userId: caller.userId, nickname: caller.nickname },
+      payload,
+      this.nowFn()
+    );
+    if (!res.ok) return res;
+
+    this.state.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+      entry: { ...res.entry },
+      deduplicated: res.deduplicated,
+    };
+  }
+
+  public generateMeetingMinutes(
+    socketId: string
+  ):
+    | { ok: true; meetingNotes: RoomMeetingNotesState }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingGenerate(
+      this.state.meetingNotes,
+      { nickname: caller.nickname },
+      this.getParticipantsList(),
+      this.nowFn()
+    );
+    if (!res.ok) return res;
+
+    this.state.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+    };
+  }
+
+  public updateMeetingMinutes(
+    socketId: string,
+    patch: unknown
+  ):
+    | { ok: true; meetingNotes: RoomMeetingNotesState }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingMinutesUpdate(
+      this.state.meetingNotes,
+      { nickname: caller.nickname },
+      patch,
+      this.nowFn()
+    );
+    if (!res.ok) return res;
+
+    this.state.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+    };
+  }
+
+  public clearMeetingNotes(
+    socketId: string
+  ):
+    | { ok: true; meetingNotes: RoomMeetingNotesState }
+    | { ok: false; error: string } {
+    const caller = this.state.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingClear(
+      this.state.meetingNotes,
+      { nickname: caller.nickname },
+      this.state.name
+    );
+    this.state.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
     };
   }
 
@@ -3467,6 +3664,74 @@ export function createP2PSocketAdapter(
         return { ok: true };
       }
 
+      case 'meeting:start': {
+        const arg0 = args[0];
+        const payload =
+          arg0 && typeof arg0 === 'object' ? (arg0 as MeetingStartPayload) : undefined;
+        const res = hostCoordinator.startMeeting(senderSocketId, payload);
+        if (!res.ok) {
+          return buildMeetingActionAck(res);
+        }
+        broadcastFromHost('meeting:updated', res.meetingNotes);
+        if (res.systemMessage) {
+          broadcastFromHost('chat:message', res.systemMessage);
+        }
+        return buildMeetingActionAck(res);
+      }
+
+      case 'meeting:stop': {
+        const arg0 = args[0];
+        const payload =
+          arg0 && typeof arg0 === 'object' ? (arg0 as MeetingStopPayload) : undefined;
+        const res = hostCoordinator.stopMeeting(senderSocketId, payload);
+        if (!res.ok) {
+          return buildMeetingActionAck(res);
+        }
+        broadcastFromHost('meeting:updated', res.meetingNotes);
+        if (res.systemMessage) {
+          broadcastFromHost('chat:message', res.systemMessage);
+        }
+        return buildMeetingActionAck(res);
+      }
+
+      case 'meeting:entry-add': {
+        const res = hostCoordinator.addMeetingEntry(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildMeetingActionAck(res);
+        }
+        if (!res.deduplicated) {
+          broadcastFromHost('meeting:updated', res.meetingNotes);
+        }
+        return buildMeetingActionAck(res);
+      }
+
+      case 'meeting:generate': {
+        const res = hostCoordinator.generateMeetingMinutes(senderSocketId);
+        if (!res.ok) {
+          return buildMeetingActionAck(res);
+        }
+        broadcastFromHost('meeting:updated', res.meetingNotes);
+        return buildMeetingActionAck(res);
+      }
+
+      case 'meeting:minutes-update': {
+        const res = hostCoordinator.updateMeetingMinutes(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildMeetingActionAck(res);
+        }
+        broadcastFromHost('meeting:updated', res.meetingNotes);
+        return buildMeetingActionAck(res);
+      }
+
+      case 'meeting:clear': {
+        const res = hostCoordinator.clearMeetingNotes(senderSocketId);
+        if (!res.ok) {
+          return buildMeetingActionAck(res);
+        }
+        broadcastFromHost('meeting:updated', res.meetingNotes);
+        return buildMeetingActionAck(res);
+      }
+
       default:
         return { ok: false };
     }
@@ -3839,6 +4104,7 @@ export function createP2PSocketAdapter(
           },
           messages: [],
           activeTabStreamerSocketId: null,
+          meetingNotes: createDefaultRoomMeetingNotes(`Phòng nghe chung #${sanitizedRoomId}`),
         };
 
     const departedHostId =

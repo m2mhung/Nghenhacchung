@@ -8,8 +8,12 @@ import cors from 'cors';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { Server as SocketIOServer } from 'socket.io';
+import { buildMeetingActionAck } from '../shared/meetingMinutesEngine.js';
 import type {
   ClientToServerEvents,
+  MeetingActionAck,
+  MeetingStartPayload,
+  MeetingStopPayload,
   ServerToClientEvents,
   VoiceSignalReceivePayload,
   VoiceSignalSendPayload,
@@ -915,6 +919,84 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       };
       io.to(targetSocketId).emit('tab-audio:signal', outbound);
       ack?.({ ok: true });
+    });
+
+    socket.on('meeting:start', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<MeetingActionAck>(arg1, arg2);
+      const payload =
+        arg1 && typeof arg1 === 'object' ? (arg1 as MeetingStartPayload) : undefined;
+      const res = roomStore.startMeeting(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildMeetingActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
+      if (res.systemMessage) {
+        io.to(res.roomId).emit('chat:message', res.systemMessage);
+      }
+      ack?.(buildMeetingActionAck(res));
+    });
+
+    socket.on('meeting:stop', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<MeetingActionAck>(arg1, arg2);
+      const payload =
+        arg1 && typeof arg1 === 'object' ? (arg1 as MeetingStopPayload) : undefined;
+      const res = roomStore.stopMeeting(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildMeetingActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
+      if (res.systemMessage) {
+        io.to(res.roomId).emit('chat:message', res.systemMessage);
+      }
+      ack?.(buildMeetingActionAck(res));
+    });
+
+    socket.on('meeting:entry-add', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<MeetingActionAck>(arg1, arg2);
+      const res = roomStore.addMeetingEntry(socket.id, arg1);
+      if (!res.ok) {
+        ack?.(buildMeetingActionAck(res));
+        return;
+      }
+      if (!res.deduplicated) {
+        io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
+      }
+      ack?.(buildMeetingActionAck(res));
+    });
+
+    socket.on('meeting:generate', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<MeetingActionAck>(arg1, arg2);
+      const res = roomStore.generateMeetingMinutes(socket.id);
+      if (!res.ok) {
+        ack?.(buildMeetingActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
+      ack?.(buildMeetingActionAck(res));
+    });
+
+    socket.on('meeting:minutes-update', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<MeetingActionAck>(arg1, arg2);
+      const res = roomStore.updateMeetingMinutes(socket.id, arg1);
+      if (!res.ok) {
+        ack?.(buildMeetingActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
+      ack?.(buildMeetingActionAck(res));
+    });
+
+    socket.on('meeting:clear', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<MeetingActionAck>(arg1, arg2);
+      const res = roomStore.clearMeetingNotes(socket.id);
+      if (!res.ok) {
+        ack?.(buildMeetingActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
+      ack?.(buildMeetingActionAck(res));
     });
 
     socket.on('disconnect', () => {

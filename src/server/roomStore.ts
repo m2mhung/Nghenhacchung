@@ -1,12 +1,26 @@
 import crypto from 'node:crypto';
+import {
+  applyMeetingClear,
+  applyMeetingEntryAdd,
+  applyMeetingGenerate,
+  applyMeetingMinutesUpdate,
+  applyMeetingStart,
+  applyMeetingStop,
+  cloneRoomMeetingNotes,
+  createDefaultRoomMeetingNotes,
+} from '../shared/meetingMinutesEngine.js';
 import type {
   ChatMessage,
+  MeetingStartPayload,
+  MeetingStopPayload,
+  MeetingTranscriptEntry,
   Participant,
   ParticipantRole,
   PlaybackState,
   ReactionEvent,
   ResolvedTrack,
   RoomControlMode,
+  RoomMeetingNotesState,
   RoomSnapshot,
   RoomTheme,
   TrackItem,
@@ -30,6 +44,7 @@ interface InternalRoom {
   playback: PlaybackState;
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
+  meetingNotes: RoomMeetingNotesState;
 }
 
 function formatMmSs(sec: number): string {
@@ -102,9 +117,10 @@ export class RoomStore {
     }
 
     const now = Date.now();
+    const roomName = input.name?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`;
     const room: InternalRoom = {
       roomId,
-      name: input.name?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`,
+      name: roomName,
       createdAt: now,
       controlMode: 'open',
       roomTheme: { ...DEFAULT_ROOM_THEME },
@@ -121,6 +137,7 @@ export class RoomStore {
       },
       messages: [],
       activeTabStreamerSocketId: null,
+      meetingNotes: createDefaultRoomMeetingNotes(roomName),
     };
 
     this.rooms.set(roomId, room);
@@ -922,6 +939,219 @@ export class RoomStore {
     return room.participants.get(fromSocketId) ?? null;
   }
 
+  public startMeeting(
+    socketId: string,
+    payload?: MeetingStartPayload,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        meetingNotes: RoomMeetingNotesState;
+        systemMessage?: ChatMessage;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const caller = room.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingStart(
+      room.meetingNotes,
+      { userId: caller.userId, nickname: caller.nickname },
+      payload,
+      nowMs
+    );
+    room.meetingNotes = res.meetingNotes;
+
+    let systemMessage: ChatMessage | undefined;
+    if (res.transitioned) {
+      systemMessage = this.appendMessage(room, {
+        senderId: 'system',
+        senderName: 'Hệ thống',
+        text: `🔴 ${caller.nickname} đã bắt đầu ghi biên bản cuộc họp.`,
+        kind: 'system',
+      });
+    }
+
+    return {
+      ok: true,
+      roomId: room.roomId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+      ...(systemMessage ? { systemMessage } : {}),
+    };
+  }
+
+  public stopMeeting(
+    socketId: string,
+    payload?: MeetingStopPayload,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        meetingNotes: RoomMeetingNotesState;
+        systemMessage?: ChatMessage;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const caller = room.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingStop(
+      room.meetingNotes,
+      { userId: caller.userId, nickname: caller.nickname },
+      this.getParticipantsList(room),
+      payload,
+      nowMs
+    );
+    room.meetingNotes = res.meetingNotes;
+
+    let systemMessage: ChatMessage | undefined;
+    if (res.transitioned) {
+      systemMessage = this.appendMessage(room, {
+        senderId: 'system',
+        senderName: 'Hệ thống',
+        text: `📋 ${caller.nickname} đã dừng ghi và lập biên bản cuộc họp.`,
+        kind: 'system',
+      });
+    }
+
+    return {
+      ok: true,
+      roomId: room.roomId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+      ...(systemMessage ? { systemMessage } : {}),
+    };
+  }
+
+  public addMeetingEntry(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        meetingNotes: RoomMeetingNotesState;
+        entry: MeetingTranscriptEntry;
+        deduplicated: boolean;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const caller = room.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingEntryAdd(
+      room.meetingNotes,
+      { userId: caller.userId, nickname: caller.nickname },
+      payload,
+      nowMs
+    );
+    if (!res.ok) return res;
+
+    room.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      roomId: room.roomId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+      entry: { ...res.entry },
+      deduplicated: res.deduplicated,
+    };
+  }
+
+  public generateMeetingMinutes(
+    socketId: string,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        meetingNotes: RoomMeetingNotesState;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const caller = room.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingGenerate(
+      room.meetingNotes,
+      { nickname: caller.nickname },
+      this.getParticipantsList(room),
+      nowMs
+    );
+    if (!res.ok) return res;
+
+    room.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      roomId: room.roomId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+    };
+  }
+
+  public updateMeetingMinutes(
+    socketId: string,
+    patch: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        meetingNotes: RoomMeetingNotesState;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const caller = room.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingMinutesUpdate(
+      room.meetingNotes,
+      { nickname: caller.nickname },
+      patch,
+      nowMs
+    );
+    if (!res.ok) return res;
+
+    room.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      roomId: room.roomId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+    };
+  }
+
+  public clearMeetingNotes(
+    socketId: string
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        meetingNotes: RoomMeetingNotesState;
+      }
+    | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const caller = room.participants.get(socketId);
+    if (!caller) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyMeetingClear(
+      room.meetingNotes,
+      { nickname: caller.nickname },
+      room.name
+    );
+    room.meetingNotes = res.meetingNotes;
+    return {
+      ok: true,
+      roomId: room.roomId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+    };
+  }
+
   private advanceToNextInternal(room: InternalRoom, controllerName: string, actionLabel: string): void {
     const now = Date.now();
     if (room.queue.length > 0) {
@@ -1015,6 +1245,7 @@ export class RoomStore {
       playback: livePlayback,
       messages: room.messages.map((m) => ({ ...m })),
       activeTabStreamerSocketId: room.activeTabStreamerSocketId,
+      meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
     };
   }
 }
