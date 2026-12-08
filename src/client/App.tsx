@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRoom } from './context/RoomContext';
-import type { ChatMessage } from '../shared/types';
+import type { ChatMessage, RoomMeetingNotesState } from '../shared/types';
 import { PlayerWorkspace } from './features/player/PlayerWorkspace';
 import { NowPlayingEmblem } from './features/player/NowPlayingEmblem';
 import {
@@ -23,6 +23,7 @@ import {
   resolveEffectiveParticipantRole,
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
+import { OPEN_MEETING_MINUTES_MODAL_EVENT } from './features/meeting-notes';
 import { InstallAppControl } from './features/pwa';
 import { InviteQrButton, buildInviteUrl } from './features/invite';
 import { ThemeFx, ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
@@ -466,6 +467,43 @@ export function App(): React.ReactElement {
     setMobileTab('comms');
   };
 
+  const [liveRecordingOverride, setLiveRecordingOverride] = useState<boolean | null>(null);
+  const lastRoomMeetingRef = useRef<RoomMeetingNotesState | undefined>(room?.meetingNotes);
+  const activeRecordingOverride =
+    room?.meetingNotes === lastRoomMeetingRef.current ? liveRecordingOverride : null;
+  if (room?.meetingNotes !== lastRoomMeetingRef.current) {
+    lastRoomMeetingRef.current = room?.meetingNotes;
+    if (liveRecordingOverride !== null) {
+      setLiveRecordingOverride(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!socket || !room) return;
+    const handleMeetingUpdated = (nextNotes: RoomMeetingNotesState) => {
+      if (nextNotes && typeof nextNotes.isRecording === 'boolean') {
+        setLiveRecordingOverride(nextNotes.isRecording);
+      }
+    };
+    socket.on('meeting:updated', handleMeetingUpdated);
+    return () => {
+      socket.off('meeting:updated', handleMeetingUpdated);
+    };
+  }, [socket, room]);
+
+  const isMeetingRecording = Boolean(
+    activeRecordingOverride ?? room?.meetingNotes?.isRecording
+  );
+
+  const handleOpenMeetingMinutesFromHeader = () => {
+    handleSelectCommsTab();
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MEETING_MINUTES_MODAL_EVENT, {
+        detail: { tab: 'minutes' },
+      })
+    );
+  };
+
   const handleSaveNickname = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = editNameValue.trim();
@@ -735,6 +773,17 @@ export function App(): React.ReactElement {
             </button>
           </div>
 
+          {isMeetingRecording && (
+            <button
+              type="button"
+              data-testid="header-meeting-recording-pill"
+              onClick={handleOpenMeetingMinutesFromHeader}
+              className="inline-flex min-h-[32px] w-full cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm shadow-rose-600/25 transition hover:bg-rose-700 sm:min-h-[34px] sm:w-auto sm:rounded-full sm:px-3"
+            >
+              <span className="animate-pulse truncate">{t('🔴 Đang ghi biên bản')}</span>
+            </button>
+          )}
+
           <div
             id="room-header-controls"
             data-testid="room-header-controls"
@@ -902,6 +951,16 @@ export function App(): React.ReactElement {
             }`}
           >
             <span>{t('💬 Trò chuyện & Voice')}</span>
+            {isMeetingRecording && (
+              <span
+                data-testid="mobile-comms-recording-dot"
+                aria-label={t('Đang ghi biên bản họp')}
+                className="relative inline-flex h-2.5 w-2.5 shrink-0"
+              >
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-85" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950" />
+              </span>
+            )}
             {unreadChatCount > 0 && (
               <span
                 data-testid="mobile-comms-unread-badge"

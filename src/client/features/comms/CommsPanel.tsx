@@ -5,7 +5,24 @@ import {
   getParticipantRoleLabelVi,
   resolveEffectiveParticipantRole,
 } from '../player/syncMath.js';
-import type { ChatMessage, ReactionEvent } from '../../../shared/types.js';
+import { cloneRoomMeetingNotes } from '../../../shared/meetingMinutesEngine.js';
+import type {
+  ChatMessage,
+  MeetingActionAck,
+  MeetingEntryAddPayload,
+  MeetingMinutesUpdatePayload,
+  MeetingSpeechLang,
+  ReactionEvent,
+  RoomMeetingNotesState,
+} from '../../../shared/types.js';
+import {
+  MeetingMinutesModal,
+  type MeetingModalTab,
+  MeetingNotesStrip,
+  OPEN_MEETING_MINUTES_MODAL_EVENT,
+  useVoiceMeetingRecorder,
+} from '../meeting-notes/index.js';
+import { useSleepTimer } from '../sleep-timer/index.js';
 import { ChatBox } from './ChatBox.js';
 import { ReactionOverlay, type FloatingReactionBubble } from './ReactionOverlay.js';
 import { useTabAudioShare } from './useTabAudioShare.js';
@@ -17,13 +34,54 @@ const REACTION_TTL_MS = 2500;
 const MAX_LOCAL_MESSAGE_BUFFER = 100;
 
 export function CommsPanel(): React.ReactElement {
-  const { socket, room, roomId, userId, nickname, setParticipantRole } = useRoom();
+  const {
+    socket,
+    room,
+    roomId,
+    userId,
+    nickname,
+    setParticipantRole,
+    startMeetingRecording,
+    stopMeetingRecording,
+    addMeetingTranscriptEntry,
+    generateMeetingMinutes,
+    updateMeetingMinutes,
+    clearMeetingNotes,
+  } = useRoom();
+  const { isSleeping } = useSleepTimer();
 
   const voice = useVoiceChat();
   const tabShare = useTabAudioShare();
 
   const [liveMessages, setLiveMessages] = useState<ChatMessage[]>([]);
   const [floatingReactions, setFloatingReactions] = useState<FloatingReactionBubble[]>([]);
+  const [socketMeetingNotes, setSocketMeetingNotes] = useState<RoomMeetingNotesState | null>(null);
+  const [meetingModalOpen, setMeetingModalOpen] = useState<boolean>(false);
+  const [meetingModalTab, setMeetingModalTab] = useState<MeetingModalTab>('minutes');
+  const [meetingBusy, setMeetingBusy] = useState<boolean>(false);
+
+  const lastPropMeetingNotesRef = useRef<RoomMeetingNotesState | undefined>(room?.meetingNotes);
+  const activeSocketOverride =
+    room?.meetingNotes === lastPropMeetingNotesRef.current ? socketMeetingNotes : null;
+  if (room?.meetingNotes !== lastPropMeetingNotesRef.current) {
+    lastPropMeetingNotesRef.current = room?.meetingNotes;
+    if (socketMeetingNotes !== null) {
+      setSocketMeetingNotes(null);
+    }
+  }
+
+  const effectiveMeetingNotes = useMemo<RoomMeetingNotesState>(
+    () => cloneRoomMeetingNotes(activeSocketOverride ?? room?.meetingNotes, room?.name),
+    [activeSocketOverride, room?.meetingNotes, room?.name]
+  );
+
+  const [selectedLang, setSelectedLang] = useState<MeetingSpeechLang>(
+    () => effectiveMeetingNotes.lang
+  );
+
+  useEffect(() => {
+    setSelectedLang(effectiveMeetingNotes.lang);
+  }, [effectiveMeetingNotes.lang]);
 
   const reactionTimersRef = useRef<Set<number>>(new Set());
   const seenReactionIdsRef = useRef<Set<string>>(new Set());
@@ -34,9 +92,24 @@ export function CommsPanel(): React.ReactElement {
   useEffect(() => {
     setLiveMessages([]);
     setFloatingReactions([]);
+    setSocketMeetingNotes(null);
+    setMeetingModalOpen(false);
     seenReactionIdsRef.current.clear();
     lastOptimisticSelfReactionRef.current = null;
   }, [roomId]);
+
+  // Listen for header recording pill requests to open MeetingMinutesModal
+  useEffect(() => {
+    const handleOpenEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ tab?: MeetingModalTab }>).detail;
+      setMeetingModalTab(detail?.tab === 'transcript' ? 'transcript' : 'minutes');
+      setMeetingModalOpen(true);
+    };
+    window.addEventListener(OPEN_MEETING_MINUTES_MODAL_EVENT, handleOpenEvent);
+    return () => {
+      window.removeEventListener(OPEN_MEETING_MINUTES_MODAL_EVENT, handleOpenEvent);
+    };
+  }, []);
 
   // Clear pending reaction timers on unmount
   useEffect(() => {
@@ -109,12 +182,20 @@ export function CommsPanel(): React.ReactElement {
       spawnReactionBubble(id, reaction.emoji, reaction.senderName || 'Bạn nghe nhạc');
     };
 
+    const handleMeetingUpdated = (nextNotes: RoomMeetingNotesState) => {
+      if (nextNotes && typeof nextNotes === 'object') {
+        setSocketMeetingNotes(nextNotes);
+      }
+    };
+
     socket.on('chat:message', handleChatMessage);
     socket.on('chat:reaction', handleReaction);
+    socket.on('meeting:updated', handleMeetingUpdated);
 
     return () => {
       socket.off('chat:message', handleChatMessage);
       socket.off('chat:reaction', handleReaction);
+      socket.off('meeting:updated', handleMeetingUpdated);
     };
   }, [socket, spawnReactionBubble, userId]);
 
@@ -180,6 +261,128 @@ export function CommsPanel(): React.ReactElement {
     },
     [setParticipantRole, socket]
   );
+
+  const handleStartMeeting = useCallback(
+    async (langOverride?: MeetingSpeechLang): Promise<MeetingActionAck | void> => {
+      const targetLang = langOverride ?? selectedLang;
+      setMeetingBusy(true);
+      try {
+        if (startMeetingRecording) {
+          return await startMeetingRecording(targetLang);
+        }
+        socket?.emit('meeting:start', { lang: targetLang }, (ack: MeetingActionAck) => {
+          if (ack?.ok && ack.meetingNotes) {
+            setSocketMeetingNotes(ack.meetingNotes);
+          }
+        });
+      } finally {
+        setMeetingBusy(false);
+      }
+    },
+    [selectedLang, socket, startMeetingRecording]
+  );
+
+  const handleStopMeeting = useCallback(
+    async (autoGenerate = true): Promise<MeetingActionAck | void> => {
+      setMeetingBusy(true);
+      try {
+        if (stopMeetingRecording) {
+          return await stopMeetingRecording(autoGenerate);
+        }
+        socket?.emit('meeting:stop', { autoGenerate }, (ack: MeetingActionAck) => {
+          if (ack?.ok && ack.meetingNotes) {
+            setSocketMeetingNotes(ack.meetingNotes);
+          }
+        });
+      } finally {
+        setMeetingBusy(false);
+      }
+    },
+    [socket, stopMeetingRecording]
+  );
+
+  const handleAddMeetingEntry = useCallback(
+    async (payload: MeetingEntryAddPayload): Promise<MeetingActionAck | void> => {
+      if (addMeetingTranscriptEntry) {
+        return addMeetingTranscriptEntry(payload);
+      }
+      socket?.emit('meeting:entry-add', payload, (ack: MeetingActionAck) => {
+        if (ack?.ok && ack.meetingNotes) {
+          setSocketMeetingNotes(ack.meetingNotes);
+        }
+      });
+    },
+    [addMeetingTranscriptEntry, socket]
+  );
+
+  const handleGenerateMeetingMinutes = useCallback(async (): Promise<MeetingActionAck | void> => {
+    if (generateMeetingMinutes) {
+      return generateMeetingMinutes();
+    }
+    socket?.emit('meeting:generate', {}, (ack: MeetingActionAck) => {
+      if (ack?.ok && ack.meetingNotes) {
+        setSocketMeetingNotes(ack.meetingNotes);
+      }
+    });
+  }, [generateMeetingMinutes, socket]);
+
+  const handleUpdateMeetingMinutes = useCallback(
+    async (patch: MeetingMinutesUpdatePayload): Promise<MeetingActionAck | void> => {
+      if (updateMeetingMinutes) {
+        return updateMeetingMinutes(patch);
+      }
+      socket?.emit('meeting:minutes-update', patch, (ack: MeetingActionAck) => {
+        if (ack?.ok && ack.meetingNotes) {
+          setSocketMeetingNotes(ack.meetingNotes);
+        }
+      });
+    },
+    [socket, updateMeetingMinutes]
+  );
+
+  const handleClearMeetingNotes = useCallback(async (): Promise<MeetingActionAck | void> => {
+    if (clearMeetingNotes) {
+      return clearMeetingNotes();
+    }
+    socket?.emit('meeting:clear', {}, (ack: MeetingActionAck) => {
+      if (ack?.ok && ack.meetingNotes) {
+        setSocketMeetingNotes(ack.meetingNotes);
+      }
+    });
+  }, [clearMeetingNotes, socket]);
+
+  const handleChangeSpeechLang = useCallback(
+    (nextLang: MeetingSpeechLang) => {
+      setSelectedLang(nextLang);
+      if (effectiveMeetingNotes.isRecording) {
+        void handleStartMeeting(nextLang);
+      }
+    },
+    [effectiveMeetingNotes.isRecording, handleStartMeeting]
+  );
+
+  const handleFinalSpeechTranscript = useCallback(
+    (finalText: string) => {
+      const cleaned = finalText.trim();
+      if (!cleaned) return;
+      void handleAddMeetingEntry({
+        text: cleaned,
+        source: 'speech',
+      });
+    },
+    [handleAddMeetingEntry]
+  );
+
+  const speechRecorder = useVoiceMeetingRecorder({
+    isRecording: effectiveMeetingNotes.isRecording,
+    lang: effectiveMeetingNotes.isRecording ? effectiveMeetingNotes.lang : selectedLang,
+    inVoice: voice.inVoice,
+    isMuted: voice.isMuted,
+    isSleeping,
+    onFinalTranscript: handleFinalSpeechTranscript,
+  });
+
+  const localDisplayName = nickname?.trim() || selfParticipant?.nickname || 'Bạn';
 
   return (
     <aside
@@ -392,6 +595,51 @@ export function CommsPanel(): React.ReactElement {
         }}
         onStopTabShare={tabShare.stopTabShare}
         remoteTabAudioRef={tabShare.remoteTabAudioRef}
+        meetingNotesSlot={
+          <MeetingNotesStrip
+            meetingNotes={effectiveMeetingNotes}
+            inVoice={voice.inVoice}
+            isMuted={voice.isMuted}
+            isListening={speechRecorder.isListening}
+            interimText={speechRecorder.interimText}
+            degradedNotice={speechRecorder.degradedNotice}
+            localSpeakerName={localDisplayName}
+            isBusy={meetingBusy}
+            onStartRecording={() => {
+              void handleStartMeeting(selectedLang);
+            }}
+            onStopAndOpenMinutes={() => {
+              setMeetingModalTab('minutes');
+              setMeetingModalOpen(true);
+              void handleStopMeeting(true);
+            }}
+            onOpenModal={() => {
+              setMeetingModalTab('minutes');
+              setMeetingModalOpen(true);
+            }}
+          />
+        }
+      />
+
+      <MeetingMinutesModal
+        open={meetingModalOpen}
+        initialTab={meetingModalTab}
+        onClose={() => setMeetingModalOpen(false)}
+        roomId={room?.roomId ?? roomId}
+        roomName={room?.name}
+        participants={participants}
+        meetingNotes={effectiveMeetingNotes}
+        selectedLang={selectedLang}
+        onChangeLang={handleChangeSpeechLang}
+        interimText={speechRecorder.interimText}
+        degradedNotice={speechRecorder.degradedNotice}
+        localSpeakerName={localDisplayName}
+        onStartRecording={handleStartMeeting}
+        onStopRecording={handleStopMeeting}
+        onAddManualNote={handleAddMeetingEntry}
+        onGenerateMinutes={handleGenerateMeetingMinutes}
+        onUpdateMinutes={handleUpdateMeetingMinutes}
+        onClearNotes={handleClearMeetingNotes}
       />
 
       {/* Real-Time Text Chat & Quick Reactions */}

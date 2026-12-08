@@ -58,6 +58,7 @@ export interface VoiceChatBarProps {
   onStopTabShare: () => void;
   remoteTabAudioRef: React.RefObject<HTMLAudioElement | null>;
   platformCapabilities?: PlatformCapabilities;
+  meetingNotesSlot?: React.ReactNode;
 }
 
 export function VoiceChatBar({
@@ -93,6 +94,7 @@ export function VoiceChatBar({
   onStopTabShare,
   remoteTabAudioRef,
   platformCapabilities,
+  meetingNotesSlot,
 }: VoiceChatBarProps): React.ReactElement {
   const capabilities = platformCapabilities ?? detectPlatformCapabilities();
   const showDesktopTabShareButton = capabilities.canCaptureTabAudio || isSharingLocalTab;
@@ -327,6 +329,9 @@ export function VoiceChatBar({
           </button>
         </div>
       )}
+
+      {/* Voice-Chat Meeting Notes & Room-Wide Privacy Strip */}
+      {meetingNotesSlot}
 
       {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
       <div className="flex flex-col gap-2 border-t border-slate-800/80 pt-2.5">

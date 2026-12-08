@@ -627,18 +627,20 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       harness.cacheStore.set('nnc-shell-v0-legacy', new Map());
       harness.cacheStore.set('nnc-shell-v6', new Map());
       harness.cacheStore.set('nnc-shell-v7', new Map());
+      harness.cacheStore.set('nnc-shell-v8', new Map());
       harness.cacheStore.set('old-workbox-cache', new Map());
 
       await harness.triggerInstall();
       expect(harness.skipWaitingSpy).toHaveBeenCalledTimes(1);
-      expect(harness.cacheStore.has('nnc-shell-v8')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v9')).toBe(true);
 
       await harness.triggerActivate();
       expect(harness.cacheStore.has('nnc-shell-v0-legacy')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v6')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v7')).toBe(false);
+      expect(harness.cacheStore.has('nnc-shell-v8')).toBe(false);
       expect(harness.cacheStore.has('old-workbox-cache')).toBe(false);
-      expect(harness.cacheStore.has('nnc-shell-v8')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v9')).toBe(true);
       expect(harness.clientsClaimSpy).toHaveBeenCalledTimes(1);
     });
 
