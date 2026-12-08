@@ -3,6 +3,9 @@ import type React from 'react';
 import { useRoom } from '../../context/RoomContext.js';
 import {
   applyInlineAudioAttributes,
+  cancelVoiceExitAudioRecovery,
+  recoverPlatformAudioAfterVoiceExit,
+  setPlatformAudioSessionType,
   unlockPlatformAudio,
 } from '../../lib/platformAudio.js';
 import { parseConfiguredIceServers } from '../../transport/p2pSocketAdapter.js';
@@ -556,6 +559,15 @@ export function useVoiceChat(
       for (const track of localStreamRef.current.getTracks()) {
         try {
           track.onended = null;
+        } catch {
+          // ignore
+        }
+        try {
+          track.enabled = false;
+        } catch {
+          // ignore read-only synthetic track mocks
+        }
+        try {
           track.stop();
         } catch {
           // ignore
@@ -831,7 +843,7 @@ export function useVoiceChat(
     }, VOICE_VAD_INTERVAL_MS);
   }, [engageDuckingImmediate, sampleActiveSpeakers, scheduleDuckHoldAndFadeIn]);
 
-  const stopVadAndCloseAudioContext = useCallback(() => {
+  const stopVadAndCloseAudioContext = useCallback((): Promise<void> => {
     if (vadTimerRef.current !== null) {
       window.clearInterval(vadTimerRef.current);
       vadTimerRef.current = null;
@@ -841,14 +853,26 @@ export function useVoiceChat(
     }
     analysersRef.current.clear();
 
+    let closePromise: Promise<void> = Promise.resolve();
     if (audioCtxRef.current) {
       const ctx = audioCtxRef.current;
       audioCtxRef.current = null;
       if (ctx.state !== 'closed' && typeof ctx.close === 'function') {
-        void ctx.close().catch(() => {});
+        try {
+          const maybePromise = ctx.close();
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            closePromise = maybePromise.then(
+              () => undefined,
+              () => undefined
+            );
+          }
+        } catch {
+          closePromise = Promise.resolve();
+        }
       }
     }
     setSpeakingSocketIds((prev) => (prev.size === 0 ? prev : new Set()));
+    return closePromise;
   }, [detachAnalyser]);
 
   const disposePeerEntryOnly = useCallback(
@@ -912,44 +936,54 @@ export function useVoiceChat(
     [deletePeerRecoveryState, disposePeerEntryOnly, syncPeerStatusesState, syncRecoveryUiState]
   );
 
-  const cleanupAllVoiceResources = useCallback(() => {
-    inVoiceRef.current = false;
-    isJoiningRef.current = false;
-    hasJoinedVoiceOnServerRef.current = false;
-    sawSelfInVoiceInRoomRef.current = false;
-    micRecoveringRef.current = false;
-    micRecoveryFailedRef.current = false;
-    manualReconnectingRef.current = false;
+  const cleanupAllVoiceResources = useCallback(
+    (cleanupOptions?: { recoverPlaybackAudio?: boolean }) => {
+      inVoiceRef.current = false;
+      isJoiningRef.current = false;
+      hasJoinedVoiceOnServerRef.current = false;
+      sawSelfInVoiceInRoomRef.current = false;
+      micRecoveringRef.current = false;
+      micRecoveryFailedRef.current = false;
+      manualReconnectingRef.current = false;
 
-    clearRejoinVoiceTimer();
-    clearMeshReconcileTimers();
+      clearRejoinVoiceTimer();
+      clearMeshReconcileTimers();
 
-    for (const peerId of Array.from(peersRef.current.keys())) {
-      removePeerConnection(peerId);
-    }
-    for (const peerId of Array.from(peerRecoveryRef.current.keys())) {
-      deletePeerRecoveryState(peerId);
-    }
-    peersRef.current.clear();
-    peerRecoveryRef.current.clear();
-    signalQueueRef.current.clear();
+      for (const peerId of Array.from(peersRef.current.keys())) {
+        removePeerConnection(peerId);
+      }
+      for (const peerId of Array.from(peerRecoveryRef.current.keys())) {
+        deletePeerRecoveryState(peerId);
+      }
+      peersRef.current.clear();
+      peerRecoveryRef.current.clear();
+      signalQueueRef.current.clear();
 
-    stopAndReleaseLocalStream();
-    stopVadAndCloseAudioContext();
-    resetDuckingImmediate();
-    setPeerStatuses({});
-    setReconnectingPeerIds([]);
-    setIsRecoveringVoice(false);
-    setRecoveryFailed(false);
-  }, [
-    clearMeshReconcileTimers,
-    clearRejoinVoiceTimer,
-    deletePeerRecoveryState,
-    removePeerConnection,
-    resetDuckingImmediate,
-    stopAndReleaseLocalStream,
-    stopVadAndCloseAudioContext,
-  ]);
+      stopAndReleaseLocalStream();
+      const vadClosePromise = stopVadAndCloseAudioContext();
+      resetDuckingImmediate();
+      setPeerStatuses({});
+      setReconnectingPeerIds([]);
+      setIsRecoveringVoice(false);
+      setRecoveryFailed(false);
+
+      if (cleanupOptions?.recoverPlaybackAudio) {
+        void recoverPlatformAudioAfterVoiceExit({
+          waitBeforeSettle: vadClosePromise,
+          isStillInVoice: () => inVoiceRef.current || isJoiningRef.current,
+        });
+      }
+    },
+    [
+      clearMeshReconcileTimers,
+      clearRejoinVoiceTimer,
+      deletePeerRecoveryState,
+      removePeerConnection,
+      resetDuckingImmediate,
+      stopAndReleaseLocalStream,
+      stopVadAndCloseAudioContext,
+    ]
+  );
 
   const flushPendingCandidates = useCallback(async (entry: InternalPeerEntry) => {
     if (!entry.hasRemoteDescription || entry.pendingCandidates.length === 0) return;
@@ -1481,6 +1515,7 @@ export function useVoiceChat(
 
           stopAndReleaseLocalStream();
           localStreamRef.current = newStream;
+          setPlatformAudioSessionType('play-and-record');
           attachLocalStreamTrackMonitors(newStream);
           attachStreamToVad('local', newStream);
 
@@ -1601,6 +1636,7 @@ export function useVoiceChat(
   );
 
   const joinVoice = useCallback(async () => {
+    cancelVoiceExitAudioRecovery();
     void unlockPlatformAudio();
     if (inVoiceRef.current || isJoiningRef.current) return;
     if (!socketRef.current) {
@@ -1633,10 +1669,27 @@ export function useVoiceChat(
       return;
     }
 
+    if (!isJoiningRef.current) {
+      for (const t of stream.getTracks()) {
+        try {
+          t.enabled = false;
+        } catch {
+          // ignore
+        }
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
     localStreamRef.current = stream;
     attachLocalStreamTrackMonitors(stream);
     inVoiceRef.current = true;
     isJoiningRef.current = false;
+    setPlatformAudioSessionType('play-and-record');
     setIsJoining(false);
     setInVoice(true);
     syncRecoveryUiState();
@@ -1655,7 +1708,8 @@ export function useVoiceChat(
   ]);
 
   const reconnectVoice = useCallback(async () => {
-    // 1. Synchronously unlock platform audio, AudioContext, and existing <audio> elements on user gesture
+    // 1. Cancel pending post-leave settle timers and synchronously unlock platform audio on user gesture
+    cancelVoiceExitAudioRecovery();
     void unlockPlatformAudio();
     resumeVoiceAudioOutputsSync();
 
@@ -1685,6 +1739,11 @@ export function useVoiceChat(
           if (!inVoiceRef.current) {
             for (const t of freshStream.getTracks()) {
               try {
+                t.enabled = false;
+              } catch {
+                // ignore
+              }
+              try {
                 t.stop();
               } catch {
                 // ignore
@@ -1694,6 +1753,7 @@ export function useVoiceChat(
           }
           stopAndReleaseLocalStream();
           localStreamRef.current = freshStream;
+          setPlatformAudioSessionType('play-and-record');
           attachLocalStreamTrackMonitors(freshStream);
           attachStreamToVad('local', freshStream);
         } catch (err) {
@@ -1702,6 +1762,7 @@ export function useVoiceChat(
           return;
         }
       } else if (localStreamRef.current) {
+        setPlatformAudioSessionType('play-and-record');
         for (const track of localStreamRef.current.getAudioTracks()) {
           track.enabled = !isMutedRef.current;
         }
@@ -1747,7 +1808,7 @@ export function useVoiceChat(
 
   const leaveVoice = useCallback(() => {
     const wasActive = inVoiceRef.current || isJoiningRef.current;
-    cleanupAllVoiceResources();
+    cleanupAllVoiceResources({ recoverPlaybackAudio: wasActive });
     setInVoice(false);
     setIsJoining(false);
     isMutedRef.current = false;

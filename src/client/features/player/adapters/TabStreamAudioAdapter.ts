@@ -77,6 +77,7 @@ export class TabStreamAudioAdapter implements PlayerAdapter {
       }
       applyInlineAudioAttributes(externalEl);
       externalEl.volume = this.volume;
+      externalEl.muted = this.volume <= 0;
       return externalEl;
     }
 
@@ -85,6 +86,7 @@ export class TabStreamAudioAdapter implements PlayerAdapter {
       own.srcObject = stream;
     }
     own.volume = this.volume;
+    own.muted = this.volume <= 0;
     return own;
   }
 
@@ -167,6 +169,41 @@ export class TabStreamAudioAdapter implements PlayerAdapter {
   public setVolume(effectiveVolume: number): void {
     this.volume = clamp01(effectiveVolume, DEFAULT_USER_VOLUME);
     this.syncStreamAttachment();
+  }
+
+  public recoverAudioOutput(options: {
+    phase: 'gesture-sync' | 'post-settle';
+    effectiveVolume: number;
+    targetPositionSec?: number;
+  }): void {
+    if (this.destroyed) return;
+    this.volume = clamp01(options.effectiveVolume, DEFAULT_USER_VOLUME);
+    const activeAudio = this.syncStreamAttachment();
+    if (!activeAudio) return;
+
+    if (this.volume <= 0) {
+      activeAudio.volume = 0;
+      activeAudio.muted = true;
+    } else {
+      activeAudio.muted = false;
+      const preNudge =
+        this.volume > 0.01
+          ? Math.round((this.volume - 0.01) * 1000) / 1000
+          : Math.min(1, Math.round((this.volume + 0.01) * 1000) / 1000);
+      activeAudio.volume = preNudge;
+      activeAudio.volume = this.volume;
+    }
+
+    if (this.wantsPlay && activeAudio.paused) {
+      try {
+        const p = activeAudio.play();
+        if (p && typeof p.catch === 'function') {
+          void p.catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    }
   }
 
   public destroy(): void {

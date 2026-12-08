@@ -5,6 +5,7 @@ import {
   clearMediaSession,
   detectPlatformCapabilities,
   isAudioUnlocked,
+  registerVoiceExitAudioRecovery,
   syncMediaSession,
   unlockPlatformAudio,
 } from '../../lib/platformAudio.js';
@@ -125,6 +126,15 @@ export function useSyncedPlayback({
   const socketRef = useRef<TypedClientSocket | null>(socket);
   socketRef.current = socket;
 
+  const userVolumeRef = useRef<number>(userVolume);
+  userVolumeRef.current = userVolume;
+
+  const isMutedRef = useRef<boolean>(isMuted);
+  isMutedRef.current = isMuted;
+
+  const activeSleepFadeFactorRef = useRef<number>(activeSleepFadeFactor);
+  activeSleepFadeFactorRef.current = activeSleepFadeFactor;
+
   const effectiveVolumeRef = useRef<number>(effectiveVolume);
   effectiveVolumeRef.current = effectiveVolume;
 
@@ -173,6 +183,43 @@ export function useSyncedPlayback({
   useEffect(() => {
     adapterRef.current?.setVolume(effectiveVolume);
   }, [effectiveVolume]);
+
+  // Synchronously restore full non-ducked userVolume & refresh media output route on Voice Chat exit
+  useEffect(() => {
+    return registerVoiceExitAudioRecovery((phase) => {
+      if (sleepTimerRef.current.isSleeping) {
+        return;
+      }
+      const adapter = adapterRef.current;
+      if (!adapter) {
+        return;
+      }
+
+      const restoredBase = computeEffectiveVolume(
+        userVolumeRef.current,
+        1.0,
+        isMutedRef.current
+      );
+      const restoredVolume =
+        Math.round(restoredBase * activeSleepFadeFactorRef.current * 10000) / 10000;
+      effectiveVolumeRef.current = restoredVolume;
+
+      const pb = playbackRef.current;
+      const liveTargetSec = pb?.isPlaying
+        ? computeTargetPositionSec(pb, clockOffsetRef.current, Date.now())
+        : adapter.getCurrentTime();
+
+      if (typeof adapter.recoverAudioOutput === 'function') {
+        adapter.recoverAudioOutput({
+          phase,
+          effectiveVolume: restoredVolume,
+          targetPositionSec: liveTargetSec,
+        });
+      } else {
+        adapter.setVolume(restoredVolume);
+      }
+    });
+  }, []);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -574,9 +621,11 @@ export function useSyncedPlayback({
 
   const setUserVolume = useCallback((nextVolume: number) => {
     const clamped = clamp01(nextVolume, DEFAULT_USER_VOLUME);
+    userVolumeRef.current = clamped;
     setUserVolumeState(clamped);
     writeStorageSafe(VOLUME_STORAGE_KEY, String(clamped));
     if (clamped > 0) {
+      isMutedRef.current = false;
       setIsMutedState(false);
       writeStorageSafe(MUTED_STORAGE_KEY, '0');
     }
@@ -585,6 +634,7 @@ export function useSyncedPlayback({
   const toggleMute = useCallback(() => {
     setIsMutedState((prev) => {
       const next = !prev;
+      isMutedRef.current = next;
       writeStorageSafe(MUTED_STORAGE_KEY, next ? '1' : '0');
       return next;
     });

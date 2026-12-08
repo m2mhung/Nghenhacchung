@@ -21,6 +21,11 @@ export interface PlayerAdapter {
   getCurrentTime(): number;
   getDuration(): number;
   setVolume(effectiveVolume: number): void;
+  recoverAudioOutput?: (options: {
+    phase: 'gesture-sync' | 'post-settle';
+    effectiveVolume: number;
+    targetPositionSec?: number;
+  }) => void;
   setPlaybackRate?(rate: number): void;
   getPlaybackRate?(): number;
   destroy(): void;

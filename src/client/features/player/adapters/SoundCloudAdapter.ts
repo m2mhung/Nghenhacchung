@@ -316,6 +316,48 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.applyVolumeToWidget();
   }
 
+  public recoverAudioOutput(options: {
+    phase: 'gesture-sync' | 'post-settle';
+    effectiveVolume: number;
+    targetPositionSec?: number;
+  }): void {
+    if (this.destroyed) return;
+    this.volume = clamp01(options.effectiveVolume, DEFAULT_USER_VOLUME);
+    if (!this.widget || !this.ready) return;
+
+    const pct = Math.round(this.volume * 100);
+    try {
+      if (pct <= 0) {
+        this.widget.setVolume(0);
+      } else {
+        this.widget.setVolume(pct > 1 ? pct - 1 : 0);
+        this.widget.setVolume(pct);
+      }
+    } catch {
+      // ignore widget postMessage errors
+    }
+
+    if (this.wantsPlay) {
+      try {
+        if (typeof this.widget.isPaused === 'function') {
+          this.widget.isPaused((paused) => {
+            if (!this.destroyed && this.wantsPlay && paused) {
+              try {
+                this.widget?.play();
+              } catch {
+                // ignore
+              }
+            }
+          });
+        } else {
+          this.widget.play();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   private cleanupWidget(): void {
     if (this.pollTimer !== null) {
       window.clearInterval(this.pollTimer);

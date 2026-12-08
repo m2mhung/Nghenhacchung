@@ -63,6 +63,40 @@ function isJsdomEnv(): boolean {
   return false;
 }
 
+function isJsdomUserAgent(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent ?? '');
+}
+
+function safeReloadMediaElement(el: HTMLMediaElement): void {
+  if (typeof el.load !== 'function') return;
+  if (
+    typeof process !== 'undefined' &&
+    Boolean(process.env?.VITEST) &&
+    !('mock' in el.load)
+  ) {
+    return;
+  }
+  try {
+    el.load();
+  } catch {
+    // ignore synthetic mock errors
+  }
+}
+
+function nudgeElementHardwareVolume(el: HTMLMediaElement, targetVol: number): void {
+  if (targetVol <= 0) {
+    el.volume = 0;
+    el.muted = true;
+    return;
+  }
+  el.muted = false;
+  el.volume =
+    targetVol > 0.01
+      ? Math.round((targetVol - 0.01) * 1000) / 1000
+      : Math.min(1, Math.round((targetVol + 0.01) * 1000) / 1000);
+  el.volume = targetVol;
+}
+
 function shouldUseSingletonByDefault(): boolean {
   if (!isJsdomEnv()) {
     return true;
@@ -609,6 +643,16 @@ export class YouTubeAdapter implements PlayerAdapter {
   private volume = DEFAULT_USER_VOLUME;
   private playbackRate = 1;
   private currentVideoId: string | null = null;
+  private isRebindingAudioRoute = false;
+  private rebindClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearAudioRebindGuard(): void {
+    this.isRebindingAudioRoute = false;
+    if (this.rebindClearTimer !== null) {
+      clearTimeout(this.rebindClearTimer);
+      this.rebindClearTimer = null;
+    }
+  }
 
   constructor(
     container: HTMLElement | null,
@@ -756,6 +800,7 @@ export class YouTubeAdapter implements PlayerAdapter {
   }
 
   private detachDirectAudio(): void {
+    this.clearAudioRebindGuard();
     if (this.directAudioAbortController) {
       this.directAudioAbortController.abort();
       this.directAudioAbortController = null;
@@ -1117,6 +1162,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
     const onTimeUpdate = () => {
       if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') return;
+      this.clearAudioRebindGuard();
       const cur = audioEl.currentTime;
       if (Number.isFinite(cur) && cur >= 0) {
         this.lastKnownPositionSec = cur;
@@ -1134,6 +1180,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
     const onLoadedMetadata = () => {
       if (this.destroyed || opSeq !== this.loadSeq) return;
+      this.clearAudioRebindGuard();
       if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
         try {
           audioEl.currentTime = this.pendingSeekSec;
@@ -1162,6 +1209,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
     const onError = () => {
       if (this.destroyed || opSeq !== this.loadSeq) return;
+      if (this.isRebindingAudioRoute) return;
       if (!initialLoadSettled && resolveInitialLoad) {
         initialLoadSettled = true;
         resolveInitialLoad(false);
@@ -1778,6 +1826,123 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
     this.applyVolumeToPlayer();
+  }
+
+  public recoverAudioOutput(options: {
+    phase: 'gesture-sync' | 'post-settle';
+    effectiveVolume: number;
+    targetPositionSec?: number;
+  }): void {
+    if (this.destroyed) return;
+    this.volume = clamp01(options.effectiveVolume, DEFAULT_USER_VOLUME);
+
+    if (this.activeLayer === 'audio' && this.audioEl) {
+      const audioEl = this.audioEl;
+      if (options.phase === 'gesture-sync' && this.wantsPlay) {
+        const streamUrl =
+          audioEl.getAttribute('src') ||
+          (this.currentVideoId
+            ? `/api/youtube-audio?videoId=${encodeURIComponent(this.currentVideoId)}`
+            : '');
+        const resumeSec =
+          typeof options.targetPositionSec === 'number' &&
+          Number.isFinite(options.targetPositionSec) &&
+          options.targetPositionSec > 0
+            ? options.targetPositionSec
+            : this.getCurrentTime();
+
+        if (
+          streamUrl &&
+          !isJsdomUserAgent() &&
+          (detectPlatformCapabilities().isMobile || isStandaloneDisplayMode())
+        ) {
+          this.clearAudioRebindGuard();
+          this.isRebindingAudioRoute = true;
+          this.pendingSeekSec = resumeSec > 0 ? resumeSec : null;
+          this.lastKnownPositionSec = resumeSec;
+
+          try {
+            audioEl.pause();
+          } catch {
+            // ignore
+          }
+          audioEl.src = streamUrl;
+          safeReloadMediaElement(audioEl);
+          this.applyAudioElementSettings(audioEl);
+          nudgeElementHardwareVolume(audioEl, this.volume);
+          if (resumeSec > 0) {
+            try {
+              audioEl.currentTime = resumeSec;
+            } catch {
+              // pendingSeekSec will apply on loadedmetadata
+            }
+          }
+
+          const scheduleClearRebind = () => {
+            if (this.destroyed) return;
+            if (this.rebindClearTimer !== null) {
+              clearTimeout(this.rebindClearTimer);
+            }
+            this.rebindClearTimer = setTimeout(() => {
+              this.rebindClearTimer = null;
+              this.isRebindingAudioRoute = false;
+            }, 80);
+          };
+
+          try {
+            const playPromise = audioEl.play();
+            if (playPromise && typeof playPromise.then === 'function') {
+              void playPromise.then(scheduleClearRebind, scheduleClearRebind);
+            } else {
+              scheduleClearRebind();
+            }
+          } catch {
+            scheduleClearRebind();
+          }
+          return;
+        }
+      }
+
+      nudgeElementHardwareVolume(audioEl, this.volume);
+      if (this.wantsPlay && audioEl.paused) {
+        try {
+          const playPromise = audioEl.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            void playPromise.catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    if (this.activeLayer === 'iframe' && this.player && this.ready) {
+      const pct = Math.round(this.volume * 100);
+      try {
+        if (pct <= 0) {
+          this.player.setVolume(0);
+          this.player.mute?.();
+        } else {
+          this.player.unMute?.();
+          this.player.setVolume(pct > 1 ? pct - 1 : 0);
+          this.player.setVolume(pct);
+        }
+      } catch {
+        // ignore postMessage errors
+      }
+
+      if (this.wantsPlay) {
+        const state = this.safeGetPlayerState();
+        if (state === 2 || state === 5 || state === -1) {
+          try {
+            this.player.playVideo();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
   }
 
   public setPlaybackRate(rate: number): void {

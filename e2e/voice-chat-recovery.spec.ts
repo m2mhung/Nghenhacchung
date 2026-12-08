@@ -9,6 +9,7 @@ import { createAppServer, type AppServerInstance } from '../src/server/index.js'
 interface VoiceAndMusicDomSnapshot {
   musicExists: boolean;
   musicPaused: boolean;
+  musicMuted: boolean;
   musicCurrentTime: number;
   musicVolume: number;
   voiceAudioCount: number;
@@ -25,6 +26,7 @@ declare global {
     __nncE2ESetIceBlackout?: (enabled: boolean) => void;
     __nncE2EForceActiveVoiceDropout?: () => number;
     __nncE2ESimulateMicHardwareDisconnect?: () => boolean;
+    __nncE2EMusicPauseEvents?: number;
   }
 }
 
@@ -168,6 +170,7 @@ async function inspectVoiceAndMusicState(page: Page): Promise<VoiceAndMusicDomSn
     return {
       musicExists: Boolean(musicEl),
       musicPaused: musicEl ? musicEl.paused : true,
+      musicMuted: musicEl ? musicEl.muted : false,
       musicCurrentTime:
         musicEl && Number.isFinite(musicEl.currentTime) ? musicEl.currentTime : 0,
       musicVolume: musicEl && Number.isFinite(musicEl.volume) ? musicEl.volume : 1,
@@ -219,9 +222,13 @@ function isClientDistFresh(rootDir: string, clientDistDir: string): boolean {
   const distMtime = fs.statSync(indexHtml).mtimeMs;
   const watchFiles = [
     path.join(rootDir, 'public', 'sw.js'),
+    path.join(rootDir, 'src', 'client', 'lib', 'platformAudio.ts'),
     path.join(rootDir, 'src', 'client', 'features', 'comms', 'useVoiceChat.ts'),
     path.join(rootDir, 'src', 'client', 'features', 'comms', 'VoiceChatBar.tsx'),
     path.join(rootDir, 'src', 'client', 'features', 'comms', 'CommsPanel.tsx'),
+    path.join(rootDir, 'src', 'client', 'features', 'player', 'useSyncedPlayback.ts'),
+    path.join(rootDir, 'src', 'client', 'features', 'player', 'adapters', 'Html5AudioAdapter.ts'),
+    path.join(rootDir, 'src', 'client', 'features', 'player', 'adapters', 'YouTubeAdapter.ts'),
     path.join(rootDir, 'src', 'client', 'transport', 'p2pSocketAdapter.ts'),
   ];
   return watchFiles.every((f) => !fs.existsSync(f) || fs.statSync(f).mtimeMs <= distMtime);
@@ -531,6 +538,114 @@ test('T-18 Real 2-Client WebRTC Voice Chat — auto-recovers mid-call voice drop
       fullPage: false,
     });
 
+    // 6. T-26 Verification: Leaving Voice Chat ("Rời Voice") keeps music playing uninterrupted at full 100% volume (audio.volume === 1, muted === false, paused === false) with zero playback:pause emitted
+    const freshTrackUrl = `${targetBaseUrl}/demo-tracks/song-bien-hoang-hon.wav`;
+    await hostPage.getByTestId('music-url-input').fill(freshTrackUrl);
+    await hostPage.getByTestId('play-now-btn').click();
+    await expect(hostPage.getByTestId('now-playing-title')).toHaveText('Sóng Biển Hoàng Hôn');
+    await expect(guestPage.getByTestId('now-playing-title')).toHaveText('Sóng Biển Hoàng Hôn');
+
+    // Set host local music volume slider to 100%
+    await hostPage.getByTestId('music-volume-slider').fill('100');
+    await expect(hostPage.getByTestId('music-volume-percent')).toHaveText('100%');
+
+    await expect
+      .poll(async () => {
+        const [a, b] = await Promise.all([
+          inspectVoiceAndMusicState(hostPage),
+          inspectVoiceAndMusicState(guestPage),
+        ]);
+        return (
+          !a.musicPaused &&
+          !b.musicPaused &&
+          a.musicCurrentTime > 0.25 &&
+          b.musicCurrentTime > 0.25 &&
+          a.voiceAudioPlaying &&
+          b.voiceAudioPlaying
+        );
+      })
+      .toBe(true);
+
+    // Attach pause event counters onto the active music <audio> on both clients before clicking "Rời Voice"
+    for (const pg of [hostPage, guestPage]) {
+      await pg.evaluate(() => {
+        window.__nncE2EMusicPauseEvents = 0;
+        const musicEl = document.querySelector<HTMLAudioElement>(
+          'audio[data-testid="html5-audio-element"]'
+        );
+        musicEl?.addEventListener('pause', () => {
+          window.__nncE2EMusicPauseEvents = (window.__nncE2EMusicPauseEvents ?? 0) + 1;
+        });
+      });
+    }
+
+    const [beforeLeaveHost, beforeLeaveGuest] = await Promise.all([
+      inspectVoiceAndMusicState(hostPage),
+      inspectVoiceAndMusicState(guestPage),
+    ]);
+
+    // Click "Rời Voice" during active 2-peer Voice Chat + active music playback
+    await hostPage.getByTestId('voice-leave-btn').click();
+
+    await expect(hostPage.getByTestId('voice-join-btn')).toBeVisible();
+    await expect(hostPage.getByTestId('voice-leave-btn')).toHaveCount(0);
+    await expect(hostPage.getByTestId('music-volume-percent')).toHaveText('100%');
+    await expect(hostPage.getByTestId('ducking-active-badge')).toHaveCount(0);
+    await expect(guestPage.getByTestId('voice-status-bar')).toHaveAttribute(
+      'data-voice-connected-peers',
+      '0',
+      { timeout: 5000 }
+    );
+
+    const immediatePostLeaveHost = await inspectVoiceAndMusicState(hostPage);
+    expect(immediatePostLeaveHost.musicVolume).toBe(1);
+    expect(immediatePostLeaveHost.musicMuted).toBe(false);
+    expect(immediatePostLeaveHost.musicPaused).toBe(false);
+    expect(immediatePostLeaveHost.voiceAudioCount).toBe(0);
+
+    // Wait past 90ms and 260ms post-settle ticks and confirm uninterrupted playback at 100% volume
+    await hostPage.waitForTimeout(450);
+
+    const [afterLeaveHost, afterLeaveGuest, hostPauseEvents, guestPauseEvents, hostMicTracksReleased] =
+      await Promise.all([
+        inspectVoiceAndMusicState(hostPage),
+        inspectVoiceAndMusicState(guestPage),
+        hostPage.evaluate(() => window.__nncE2EMusicPauseEvents ?? 0),
+        guestPage.evaluate(() => window.__nncE2EMusicPauseEvents ?? 0),
+        hostPage.evaluate(() => {
+          const streams = window.__nncE2ELocalStreams ?? [];
+          const latest = streams[streams.length - 1];
+          if (!latest) return false;
+          const tracks = latest.getAudioTracks();
+          return (
+            tracks.length > 0 &&
+            tracks.every((t) => t.readyState === 'ended' && t.enabled === false)
+          );
+        }),
+      ]);
+
+    expect(afterLeaveHost.musicVolume).toBe(1);
+    expect(afterLeaveHost.musicMuted).toBe(false);
+    expect(afterLeaveHost.musicPaused).toBe(false);
+    expect(afterLeaveHost.musicCurrentTime).toBeGreaterThan(
+      beforeLeaveHost.musicCurrentTime + 0.25
+    );
+    expect(afterLeaveGuest.musicPaused).toBe(false);
+    expect(afterLeaveGuest.musicCurrentTime).toBeGreaterThan(
+      beforeLeaveGuest.musicCurrentTime + 0.25
+    );
+    expect(hostPauseEvents).toBe(0);
+    expect(guestPauseEvents).toBe(0);
+    expect(hostMicTracksReleased).toBe(true);
+    await expect(hostPage.getByTestId('play-pause-btn')).toHaveAttribute('aria-label', 'Tạm dừng');
+    await expect(guestPage.getByTestId('play-pause-btn')).toHaveAttribute('aria-label', 'Tạm dừng');
+
+    await hostPage.evaluate(() => window.scrollTo(0, 0));
+    await hostPage.screenshot({
+      path: path.join(shotDir, '04-voice-leave-full-music-volume.png'),
+      fullPage: false,
+    });
+
     // Save structured E2E timing summary for evidence audit
     fs.writeFileSync(
       path.join(shotDir, 'voice-recovery-e2e-summary.json'),
@@ -541,6 +656,16 @@ test('T-18 Real 2-Client WebRTC Voice Chat — auto-recovers mid-call voice drop
           oneTapElapsedMs,
           pcsAtExhaustion,
           pcsAfterIdleWait,
+          voiceLeaveVolumeRecovery: {
+            postLeaveVolume: afterLeaveHost.musicVolume,
+            postLeaveMuted: afterLeaveHost.musicMuted,
+            postLeavePaused: afterLeaveHost.musicPaused,
+            timeBeforeLeaveSec: Number(beforeLeaveHost.musicCurrentTime.toFixed(3)),
+            timeAfterLeaveSec: Number(afterLeaveHost.musicCurrentTime.toFixed(3)),
+            hostMusicPauseEvents: hostPauseEvents,
+            guestMusicPauseEvents: guestPauseEvents,
+            hostMicTracksReleased,
+          },
           consoleErrorsCount: consoleErrors.length,
           pageErrorsCount: pageErrors.length,
         },

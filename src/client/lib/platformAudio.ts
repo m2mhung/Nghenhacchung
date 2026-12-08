@@ -24,6 +24,9 @@ export interface NavigatorLike {
 export type AudioUnlockListener = (unlocked: boolean) => void;
 export type SyncGestureUnlockCallback = () => void;
 export type PlatformSleepCleanupCallback = () => void;
+export type PlatformAudioSessionType = 'playback' | 'play-and-record' | 'auto';
+export type VoiceExitRecoveryPhase = 'gesture-sync' | 'post-settle';
+export type VoiceExitAudioRecoveryCallback = (phase: VoiceExitRecoveryPhase) => void;
 
 export interface MediaSessionRoomSocket {
   emit(event: 'playback:play'): unknown;
@@ -63,6 +66,62 @@ const syncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
 const persistentSyncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
 const sleepCleanupCallbacks = new Set<PlatformSleepCleanupCallback>();
 const persistentSleepCleanupCallbacks = new Set<PlatformSleepCleanupCallback>();
+let voiceExitRecoverySeq = 0;
+const voiceExitRecoveryCallbacks = new Set<VoiceExitAudioRecoveryCallback>();
+const voiceExitSettleTimers = new Set<ReturnType<typeof setTimeout>>();
+const voiceExitWaitResolvers = new Set<() => void>();
+
+function clearPendingVoiceExitTimers(): void {
+  for (const timerId of Array.from(voiceExitSettleTimers)) {
+    clearTimeout(timerId);
+  }
+  voiceExitSettleTimers.clear();
+  for (const resolveWait of Array.from(voiceExitWaitResolvers)) {
+    try {
+      resolveWait();
+    } catch {
+      // Ignore wait resolver cleanup errors
+    }
+  }
+  voiceExitWaitResolvers.clear();
+}
+
+function invokeVoiceExitRecoveryCallbacks(phase: VoiceExitRecoveryPhase): void {
+  for (const cb of Array.from(voiceExitRecoveryCallbacks)) {
+    try {
+      cb(phase);
+    } catch {
+      // Ignore recovery callback errors
+    }
+  }
+}
+
+function playSilentBufferOnContext(ctx: AudioContext): void {
+  try {
+    if (
+      typeof ctx.createBuffer === 'function' &&
+      typeof ctx.createBufferSource === 'function'
+    ) {
+      const sampleRate =
+        typeof ctx.sampleRate === 'number' &&
+        Number.isFinite(ctx.sampleRate) &&
+        ctx.sampleRate > 0
+          ? ctx.sampleRate
+          : 22050;
+      const silentBuffer = ctx.createBuffer(1, 1, sampleRate);
+      const source = ctx.createBufferSource();
+      source.buffer = silentBuffer;
+      if (ctx.destination && typeof source.connect === 'function') {
+        source.connect(ctx.destination);
+      }
+      if (typeof source.start === 'function') {
+        source.start(0);
+      }
+    }
+  } catch {
+    // Ignore partial AudioContext mocks or transient buffer errors
+  }
+}
 
 function invokeSyncGestureUnlockCallbacks(): void {
   const seen = new Set<SyncGestureUnlockCallback>();
@@ -143,6 +202,197 @@ export function registerPlatformSleepCleanup(
   return () => {
     sleepCleanupCallbacks.delete(cb);
   };
+}
+
+/**
+ * Configures the W3C `navigator.audioSession.type` where supported (e.g. iOS Safari 17+ / PWA WebKit).
+ * When `target === 'playback'` with `forceCycle: true`, cycles `'auto'` -> `'playback'` to force
+ * iOS `AVAudioSession` out of `AVAudioSessionCategoryPlayAndRecord` earpiece (`Receiver`) routing
+ * back into full-volume stereo `AVAudioSessionCategoryPlayback`.
+ */
+export function setPlatformAudioSessionType(
+  target: PlatformAudioSessionType,
+  options?: { forceCycle?: boolean }
+): void {
+  if (typeof navigator === 'undefined') return;
+  try {
+    const audioSession = (
+      navigator as Navigator & {
+        audioSession?: { type?: string };
+      }
+    ).audioSession;
+    if (!audioSession || typeof audioSession !== 'object') {
+      return;
+    }
+
+    if (target === 'play-and-record') {
+      audioSession.type = 'play-and-record';
+      return;
+    }
+
+    if (target === 'playback' && options?.forceCycle) {
+      try {
+        audioSession.type = 'auto';
+      } catch {
+        // Ignore if browser rejects 'auto' before 'playback'
+      }
+      audioSession.type = 'playback';
+      return;
+    }
+
+    audioSession.type = target;
+  } catch {
+    // Ignore unsupported or restricted navigator.audioSession implementations
+  }
+}
+
+/**
+ * Cycles `sharedAudioContext` (`suspend()` -> `resume()`) and plays a 1-sample silent buffer
+ * on `ctx.destination` to force WebKit's `CoreAudio`/`RemoteIO` graph to release its `VPIO`
+ * voice-processing unit and restore normal media loudspeaker gain after Voice Chat exit.
+ */
+export async function cycleSharedAudioContextForRouteReset(): Promise<void> {
+  const AudioCtx = getAudioContextConstructor();
+  let ctx: AudioContext | null = sharedAudioContext;
+
+  if (AudioCtx) {
+    try {
+      if (!ctx || ctx.state === 'closed' || sharedAudioContextCtor !== AudioCtx) {
+        ctx = new AudioCtx();
+        sharedAudioContext = ctx;
+        sharedAudioContextCtor = AudioCtx;
+      }
+    } catch {
+      ctx = null;
+    }
+  } else {
+    ctx = null;
+  }
+
+  if (!ctx) {
+    return;
+  }
+
+  const stateStr = String(ctx.state ?? '');
+  if (stateStr === 'running' && typeof ctx.suspend === 'function') {
+    try {
+      await ctx.suspend();
+    } catch {
+      // Ignore partial mock or browser suspend errors
+    }
+    if (String(ctx.state ?? '') !== 'closed' && typeof ctx.resume === 'function') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Ignore resume errors
+      }
+    }
+  } else if (
+    (stateStr === 'suspended' || stateStr === 'interrupted') &&
+    typeof ctx.resume === 'function'
+  ) {
+    try {
+      await ctx.resume();
+    } catch {
+      // Ignore resume errors
+    }
+  }
+
+  playSilentBufferOnContext(ctx);
+}
+
+/**
+ * Registers a listener invoked during post-Voice-Chat audio recovery (`'gesture-sync'` synchronously
+ * inside the `"Rời Voice"` tap gesture, followed by `'post-settle'` ticks after mic & VAD teardown).
+ */
+export function registerVoiceExitAudioRecovery(cb: VoiceExitAudioRecoveryCallback): () => void {
+  voiceExitRecoveryCallbacks.add(cb);
+  return () => {
+    voiceExitRecoveryCallbacks.delete(cb);
+  };
+}
+
+/**
+ * Cancels any pending asynchronous post-Voice-Exit `'playback'` settle timers (e.g. when the user
+ * immediately re-joins Voice Chat or when Sleep Timer tears down all audio).
+ */
+export function cancelVoiceExitAudioRecovery(): void {
+  voiceExitRecoverySeq += 1;
+  clearPendingVoiceExitTimers();
+}
+
+/**
+ * Coordinates 2-stage audio route & gain recovery when leaving Voice Chat:
+ * - Stage 1 (`'gesture-sync'`): runs 100% synchronously inside the `"Rời Voice"` user gesture
+ *   BEFORE any `await` (cycles `navigator.audioSession.type` `'auto'` -> `'playback'`, invokes
+ *   `'gesture-sync'` player recovery callbacks, and primes `unlockPlatformAudio()`).
+ * - Stage 2 (`'post-settle'`): awaits hardware mic & VAD `AudioContext.close()` (bounded by 250ms),
+ *   re-cycles `navigator.audioSession.type`, cycles `sharedAudioContext` (`suspend()` -> `resume()`),
+ *   invokes `'post-settle'` callbacks, and fires follow-up settle ticks at `90ms` and `260ms`.
+ */
+export function recoverPlatformAudioAfterVoiceExit(options?: {
+  waitBeforeSettle?: Promise<unknown> | null;
+  isStillInVoice?: () => boolean;
+}): Promise<void> {
+  if (options?.isStillInVoice?.()) {
+    return Promise.resolve();
+  }
+
+  clearPendingVoiceExitTimers();
+  const mySeq = ++voiceExitRecoverySeq;
+
+  // Stage 1: 100% synchronous inside the user's "Rời Voice" click/tap call stack BEFORE any await
+  setPlatformAudioSessionType('playback', { forceCycle: true });
+  invokeVoiceExitRecoveryCallbacks('gesture-sync');
+  void unlockPlatformAudio();
+
+  // Stage 2: Asynchronous post-close settle recovery
+  return (async () => {
+    if (options?.waitBeforeSettle) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallbackTimer);
+          voiceExitSettleTimers.delete(fallbackTimer);
+          voiceExitWaitResolvers.delete(finish);
+          resolve();
+        };
+
+        const fallbackTimer = setTimeout(finish, 250);
+        voiceExitSettleTimers.add(fallbackTimer);
+        voiceExitWaitResolvers.add(finish);
+
+        Promise.resolve(options.waitBeforeSettle).then(finish, finish);
+      });
+    }
+
+    if (mySeq !== voiceExitRecoverySeq || options?.isStillInVoice?.()) {
+      return;
+    }
+
+    setPlatformAudioSessionType('playback', { forceCycle: true });
+    await cycleSharedAudioContextForRouteReset();
+
+    if (mySeq !== voiceExitRecoverySeq || options?.isStillInVoice?.()) {
+      return;
+    }
+
+    invokeVoiceExitRecoveryCallbacks('post-settle');
+
+    for (const delayMs of [90, 260]) {
+      const timerId = setTimeout(() => {
+        voiceExitSettleTimers.delete(timerId);
+        if (mySeq !== voiceExitRecoverySeq || options?.isStillInVoice?.()) {
+          return;
+        }
+        setPlatformAudioSessionType('playback', { forceCycle: true });
+        invokeVoiceExitRecoveryCallbacks('post-settle');
+      }, delayMs);
+      voiceExitSettleTimers.add(timerId);
+    }
+  })();
 }
 
 /**
@@ -271,6 +521,7 @@ export function subscribeAudioUnlock(listener: AudioUnlockListener): () => void 
  * - Invokes registered sleep cleanup callbacks (e.g. pausing `singletonPlayer` & hiding `#nnc-yt-singleton-host`).
  */
 export function teardownPlatformAudioForSleep(): void {
+  cancelVoiceExitAudioRecovery();
   if (sharedUnlockedAudioEl) {
     try {
       sharedUnlockedAudioEl.pause();
@@ -322,6 +573,7 @@ export function teardownPlatformAudioForSleep(): void {
  * Resets internal singleton state for unit tests.
  */
 export function resetPlatformAudioForTests(): void {
+  cancelVoiceExitAudioRecovery();
   if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
     try {
       if (typeof sharedAudioContext.close === 'function') {
@@ -349,6 +601,7 @@ export function resetPlatformAudioForTests(): void {
   unlockListeners.clear();
   syncGestureUnlockCallbacks.clear();
   sleepCleanupCallbacks.clear();
+  voiceExitRecoveryCallbacks.clear();
 }
 
 function primeSharedAudioSynchronously(): void {

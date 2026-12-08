@@ -1,6 +1,8 @@
 import type { TrackItem } from '../../../../shared/types.js';
 import {
   applyInlineAudioAttributes,
+  detectPlatformCapabilities,
+  isStandaloneDisplayMode,
   resolvePlatformAudioUrl,
 } from '../../../lib/platformAudio.js';
 import {
@@ -11,6 +13,40 @@ import {
   isAutoplayBlockedError,
 } from '../syncMath.js';
 import type { PlayerAdapter, PlayerAdapterCallbacks } from './types.js';
+
+function isJsdomEnv(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent ?? '');
+}
+
+function safeReloadMediaElement(el: HTMLMediaElement): void {
+  if (typeof el.load !== 'function') return;
+  if (
+    typeof process !== 'undefined' &&
+    Boolean(process.env?.VITEST) &&
+    !('mock' in el.load)
+  ) {
+    return;
+  }
+  try {
+    el.load();
+  } catch {
+    // ignore synthetic mock errors
+  }
+}
+
+function nudgeElementHardwareVolume(el: HTMLMediaElement, targetVol: number): void {
+  if (targetVol <= 0) {
+    el.volume = 0;
+    el.muted = true;
+    return;
+  }
+  el.muted = false;
+  el.volume =
+    targetVol > 0.01
+      ? Math.round((targetVol - 0.01) * 1000) / 1000
+      : Math.min(1, Math.round((targetVol + 0.01) * 1000) / 1000);
+  el.volume = targetVol;
+}
 
 export class Html5AudioAdapter implements PlayerAdapter {
   public readonly kind = 'html5' as const;
@@ -25,7 +61,17 @@ export class Html5AudioAdapter implements PlayerAdapter {
   private wantsPlay = false;
   private volume = DEFAULT_USER_VOLUME;
   private playbackRate = 1;
+  private isRebindingAudioRoute = false;
+  private rebindClearTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
+
+  private clearRebindGuard(): void {
+    this.isRebindingAudioRoute = false;
+    if (this.rebindClearTimer !== null) {
+      clearTimeout(this.rebindClearTimer);
+      this.rebindClearTimer = null;
+    }
+  }
 
   private applyPitchPreservation(): void {
     const media = this.audio as HTMLAudioElement & {
@@ -44,6 +90,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
 
   private readonly handleLoadedMetadata = () => {
     if (this.destroyed) return;
+    this.clearRebindGuard();
     this.applyPitchPreservation();
     if (Math.abs(this.audio.playbackRate - this.playbackRate) > 0.0005) {
       try {
@@ -78,6 +125,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
 
   private readonly handleTimeUpdate = () => {
     if (this.destroyed) return;
+    this.clearRebindGuard();
     this.callbacks.onTimeUpdate?.(this.getCurrentTime());
   };
 
@@ -88,7 +136,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
   };
 
   private readonly handleError = () => {
-    if (this.destroyed || !this.originalUrl) return;
+    if (this.destroyed || !this.originalUrl || this.isRebindingAudioRoute) return;
 
     if (!this.retriedWithProxy) {
       const proxiedUrl = buildAudioProxyUrl(this.originalUrl);
@@ -144,6 +192,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
 
   public async load(track: TrackItem, startPositionSec = 0): Promise<void> {
     if (this.destroyed) return;
+    this.clearRebindGuard();
 
     this.originalUrl = track.url;
     const resolvedUrl = resolvePlatformAudioUrl(track.url);
@@ -188,6 +237,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
     if (this.destroyed) return;
     this.wantsPlay = true;
     this.audio.volume = this.volume;
+    this.audio.muted = this.volume <= 0;
 
     if (!this.retriedWithProxy && this.originalUrl) {
       const latestResolved = resolvePlatformAudioUrl(this.originalUrl);
@@ -284,6 +334,88 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.volume = clamp01(effectiveVolume, DEFAULT_USER_VOLUME);
     if (!this.destroyed) {
       this.audio.volume = this.volume;
+      this.audio.muted = this.volume <= 0;
+    }
+  }
+
+  public recoverAudioOutput(options: {
+    phase: 'gesture-sync' | 'post-settle';
+    effectiveVolume: number;
+    targetPositionSec?: number;
+  }): void {
+    if (this.destroyed) return;
+    this.volume = clamp01(options.effectiveVolume, DEFAULT_USER_VOLUME);
+
+    if (
+      options.phase === 'gesture-sync' &&
+      this.wantsPlay &&
+      this.resolvedUrl &&
+      !isJsdomEnv() &&
+      (detectPlatformCapabilities().isMobile || isStandaloneDisplayMode())
+    ) {
+      const resumeSec =
+        typeof options.targetPositionSec === 'number' &&
+        Number.isFinite(options.targetPositionSec) &&
+        options.targetPositionSec > 0
+          ? options.targetPositionSec
+          : this.getCurrentTime();
+      this.pendingSeekSec = resumeSec > 0 ? resumeSec : null;
+      this.clearRebindGuard();
+      this.isRebindingAudioRoute = true;
+
+      try {
+        this.audio.pause();
+      } catch {
+        // ignore
+      }
+      this.audio.src = this.resolvedUrl;
+      safeReloadMediaElement(this.audio);
+      applyInlineAudioAttributes(this.audio);
+      this.applyPitchPreservation();
+      nudgeElementHardwareVolume(this.audio, this.volume);
+      try {
+        this.audio.playbackRate = this.playbackRate;
+        if (resumeSec > 0) {
+          this.audio.currentTime = resumeSec;
+        }
+      } catch {
+        // pendingSeekSec will apply on loadedmetadata
+      }
+
+      const scheduleClearRebind = () => {
+        if (this.destroyed) return;
+        if (this.rebindClearTimer !== null) {
+          clearTimeout(this.rebindClearTimer);
+        }
+        this.rebindClearTimer = setTimeout(() => {
+          this.rebindClearTimer = null;
+          this.isRebindingAudioRoute = false;
+        }, 80);
+      };
+
+      try {
+        const playPromise = this.audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          void playPromise.then(scheduleClearRebind, scheduleClearRebind);
+        } else {
+          scheduleClearRebind();
+        }
+      } catch {
+        scheduleClearRebind();
+      }
+      return;
+    }
+
+    nudgeElementHardwareVolume(this.audio, this.volume);
+    if (this.wantsPlay && this.audio.paused) {
+      try {
+        const playPromise = this.audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          void playPromise.catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -308,6 +440,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
     if (this.destroyed) return;
     this.destroyed = true;
     this.wantsPlay = false;
+    this.clearRebindGuard();
 
     this.audio.removeEventListener('loadedmetadata', this.handleLoadedMetadata);
     this.audio.removeEventListener('durationchange', this.handleDurationChange);
