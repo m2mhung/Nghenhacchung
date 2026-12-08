@@ -226,14 +226,27 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
 
     const { ctx, emitSpy } = makeRoomContextValue({}, { queue: queuedItems });
 
-    render(
+    const { container } = render(
       <RoomContext.Provider value={ctx}>
         <PlayerWorkspace />
       </RoomContext.Provider>
     );
 
-    expect(screen.getByTestId('sync-status-badge')).toHaveTextContent(
-      'Đồng bộ trực tiếp · RTT 14ms'
+    // T-24: Header & status strip completely removed; PlayerWorkspace opens directly at add-music-bar
+    expect(screen.queryByTestId('player-header-strip')).toBeNull();
+    expect(screen.queryByTestId('player-status-chips')).toBeNull();
+    expect(screen.queryByText(/Trình phát nhạc đồng bộ/i)).toBeNull();
+    expect(
+      screen.queryByText(/Hỗ trợ YouTube, SoundCloud, MP3\/WAV trực tiếp & tải tệp lên/i)
+    ).toBeNull();
+    expect(screen.queryByTestId('toggle-room-lock-btn')).toBeNull();
+    expect(screen.queryByTestId('room-control-mode-badge')).toBeNull();
+    expect(screen.queryByTestId('smooth-rate-badge')).toBeNull();
+    expect(screen.queryByTestId('resync-indicator')).toBeNull();
+    expect(screen.queryByTestId('sync-status-badge')).toBeNull();
+    expect(screen.queryByTestId('sleep-timer-btn')).toBeNull();
+    expect(container.querySelector('section')?.firstElementChild).toBe(
+      screen.getByTestId('add-music-bar')
     );
 
     // Sample track quick-pick row ("Thử nhanh nhạc mẫu") must be absent and /api/demo-tracks not fetched
@@ -433,6 +446,7 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     });
     expect(createdAdapter!.seekSpy).not.toHaveBeenCalled();
     expect(createdAdapter!.setPlaybackRateSpy).toHaveBeenLastCalledWith(1.03);
+    expect(screen.queryByTestId('smooth-rate-badge')).toBeNull();
 
     // Advance another 1000ms -> server target is 22.0s. Set local adapter to 20.8s (1.20s drift > 0.60s, Tier 3) -> resets rate to 1.0x and MUST seek to 22.0s!
     await act(async () => {
@@ -441,7 +455,7 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     });
     expect(createdAdapter!.setPlaybackRateSpy).toHaveBeenLastCalledWith(1);
     expect(createdAdapter!.seekSpy).toHaveBeenCalledWith(22);
-    expect(screen.getByTestId('resync-indicator')).toHaveTextContent('Đã đồng bộ lại');
+    expect(screen.queryByTestId('resync-indicator')).toBeNull();
 
     // Interactive seek bar emits playback:seek
     const seekSlider = screen.getByTestId('seek-slider');
@@ -689,15 +703,9 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     fireEvent.click(screen.getByTestId('lib-tab-stats'));
     expect(screen.getAllByTestId('history-track-item')[0]).toHaveTextContent('Chọn bởi: Minh');
 
-    // 2. Host has 1-click lock toggle button
-    const lockBtn = screen.getByTestId('toggle-room-lock-btn');
-    expect(lockBtn).toHaveTextContent('Mọi thành viên được chọn bài');
-    fireEvent.click(lockBtn);
-    expect(emitSpy).toHaveBeenCalledWith(
-      'room:set-control-mode',
-      { controlMode: 'host-dj-only' },
-      expect.any(Function)
-    );
+    // 2. Header lock toggle chip is removed from PlayerWorkspace (T-24)
+    expect(screen.queryByTestId('toggle-room-lock-btn')).toBeNull();
+    expect(screen.queryByTestId('room-control-mode-badge')).toBeNull();
 
     // 3. Paste multi-line links directly into main music-url-input
     const urlBar = screen.getByTestId('music-url-input');
@@ -715,7 +723,7 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
       expect(queueAdds.length).toBeGreaterThanOrEqual(2);
     });
 
-    // 4. Re-render as Member 'Hùng' while room is locked ('host-dj-only') -> controls disabled & badge shown
+    // 4. Re-render as Member 'Hùng' while room is locked ('host-dj-only') -> controls disabled & locked-room-notice shown (without header strip badges)
     const memberSocket = {
       id: 'sock-3',
       connected: true,
@@ -742,10 +750,9 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     );
 
     expect(screen.queryByTestId('toggle-room-lock-btn')).toBeNull();
-    expect(screen.getByTestId('room-control-mode-badge')).toHaveTextContent(
-      'Chỉ Chủ phòng & DJ điều khiển'
-    );
+    expect(screen.queryByTestId('room-control-mode-badge')).toBeNull();
     expect(screen.getByTestId('locked-room-notice')).toBeInTheDocument();
+    expect(screen.getByTestId('music-url-input')).toBeDisabled();
     expect(screen.getByTestId('play-now-btn')).toBeDisabled();
     expect(screen.getByTestId('play-pause-btn')).toBeDisabled();
     expect(screen.getByTestId('skip-next-btn')).toBeDisabled();
@@ -772,20 +779,19 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
 
     const sectionEl = container.querySelector('section');
     expect(sectionEl).toHaveClass('p-3.5', 'sm:p-6', 'gap-3.5', 'sm:gap-5');
+    expect(sectionEl?.firstElementChild).toBe(screen.getByTestId('add-music-bar'));
 
-    const subtitleEl = screen.getByText(
-      'Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên'
-    );
-    expect(subtitleEl).toHaveClass('hidden', 'sm:block');
-
-    const lockChip = screen.getByTestId('toggle-room-lock-btn');
-    const sleepChip = screen.getByTestId('sleep-timer-btn');
-    const syncChip = screen.getByTestId('sync-status-badge');
-    expect(lockChip).toHaveClass('px-2.5', 'py-1', 'text-[11px]');
-    expect(lockChip).toHaveAttribute('data-control-mode', 'open');
-    expect(sleepChip).toHaveClass('px-2.5', 'py-1', 'text-[11px]');
-    expect(syncChip).toHaveClass('px-2.5', 'py-1', 'text-[11px]');
-    expect(syncChip).toHaveAttribute('data-playback-rate', '1');
+    // T-24: Header & status strip elements remain completely absent
+    expect(screen.queryByTestId('player-header-strip')).toBeNull();
+    expect(screen.queryByTestId('player-status-chips')).toBeNull();
+    expect(screen.queryByText(/Trình phát nhạc đồng bộ/i)).toBeNull();
+    expect(
+      screen.queryByText('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')
+    ).toBeNull();
+    expect(screen.queryByTestId('toggle-room-lock-btn')).toBeNull();
+    expect(screen.queryByTestId('room-control-mode-badge')).toBeNull();
+    expect(screen.queryByTestId('sleep-timer-btn')).toBeNull();
+    expect(screen.queryByTestId('sync-status-badge')).toBeNull();
 
     const urlInput = screen.getByTestId('music-url-input');
     const placeholderVi = urlInput.getAttribute('placeholder') ?? '';

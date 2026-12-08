@@ -139,7 +139,7 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
     await page.getByTestId('create-room-btn').click();
     await expect(page.getByTestId('active-room-id')).toBeVisible();
 
-    // Phase 1: Verify empty-state copy, compact status strip & 1-line URL placeholder across all 5 viewports
+    // Phase 1: Verify PlayerWorkspace header/status strip removal, Sleep Timer relocation to top '...' menu with body-portalled viewport-safe dialog, empty-state copy & 1-line URL placeholder across all 5 viewports
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.waitForTimeout(100);
@@ -150,44 +150,142 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
       const emptyText = (await emptyState.textContent()) ?? '';
       expect(emptyText).not.toMatch(/nhạc mẫu/i);
 
-      // Verbose subtitle hidden on mobile (< 640px), visible on >= 640px
-      const subtitle = page.getByText(
-        'Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên'
-      );
+      // T-24: Entire PlayerWorkspace header & status strip must be completely absent (count === 0)
+      await expect(page.getByTestId('player-header-strip')).toHaveCount(0);
+      await expect(page.getByTestId('player-status-chips')).toHaveCount(0);
+      await expect(page.getByTestId('toggle-room-lock-btn')).toHaveCount(0);
+      await expect(page.getByTestId('room-control-mode-badge')).toHaveCount(0);
+      await expect(page.getByTestId('smooth-rate-badge')).toHaveCount(0);
+      await expect(page.getByTestId('resync-indicator')).toHaveCount(0);
+      await expect(page.getByTestId('sync-status-badge')).toHaveCount(0);
+      await expect(page.getByText('Trình phát nhạc đồng bộ')).toHaveCount(0);
+      await expect(
+        page.getByText('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')
+      ).toHaveCount(0);
+
+      // PlayerWorkspace <section> opens directly at add-music-bar, and sleep-timer-btn is solely inside #room-header-controls
+      const domPlacement = await page.evaluate(() => {
+        const playerPane = document.querySelector('[data-testid="player-workspace-pane"]');
+        const section = playerPane?.querySelector('section');
+        const firstChildTestId = section?.firstElementChild?.getAttribute('data-testid') ?? null;
+        const sleepInPlayerCount =
+          playerPane?.querySelectorAll('[data-testid="sleep-timer-btn"]').length ?? -1;
+        const sleepInHeaderCount =
+          document
+            .querySelector('#room-header-controls')
+            ?.querySelectorAll('[data-testid="sleep-timer-btn"]').length ?? 0;
+        const totalSleepCount = document.querySelectorAll('[data-testid="sleep-timer-btn"]').length;
+        return { firstChildTestId, sleepInPlayerCount, sleepInHeaderCount, totalSleepCount };
+      });
+      expect(domPlacement.firstChildTestId).toBe('add-music-bar');
+      expect(domPlacement.sleepInPlayerCount).toBe(0);
+      expect(domPlacement.sleepInHeaderCount).toBe(1);
+      expect(domPlacement.totalSleepCount).toBe(1);
+
+      // Verify Sleep Timer accessibility & body-portalled viewport-clamped dialog across mobile (<640px) and desktop (>=640px)
       if (vp.width < 640) {
-        await expect(subtitle).toBeHidden();
+        // Collapsed mobile top bar must sit strictly on 1 single horizontal row
+        const [emblemBox, onlineMobileBox, qrCompactBox, menuBtnBox] = await Promise.all([
+          page.getByTestId('now-playing-emblem').boundingBox(),
+          page.getByTestId('online-count-mobile').boundingBox(),
+          page.getByTestId('invite-qr-btn-compact').boundingBox(),
+          page.getByTestId('header-menu-btn').boundingBox(),
+        ]);
+        expect(emblemBox).not.toBeNull();
+        expect(onlineMobileBox).not.toBeNull();
+        expect(qrCompactBox).not.toBeNull();
+        expect(menuBtnBox).not.toBeNull();
+        const emblemCenterY = emblemBox!.y + emblemBox!.height / 2;
+        expect(
+          Math.abs(emblemCenterY - (onlineMobileBox!.y + onlineMobileBox!.height / 2)),
+          `mobile header single row (online count) @ ${vp.width}px`
+        ).toBeLessThanOrEqual(4);
+        expect(
+          Math.abs(emblemCenterY - (qrCompactBox!.y + qrCompactBox!.height / 2)),
+          `mobile header single row (QR) @ ${vp.width}px`
+        ).toBeLessThanOrEqual(4);
+        expect(
+          Math.abs(emblemCenterY - (menuBtnBox!.y + menuBtnBox!.height / 2)),
+          `mobile header single row ('...' menu btn) @ ${vp.width}px`
+        ).toBeLessThanOrEqual(4);
+
+        if (process.env.T24_SCREENSHOT_DIR && vp.width === 375) {
+          fs.mkdirSync(process.env.T24_SCREENSHOT_DIR, { recursive: true });
+          await page.screenshot({
+            path: path.join(process.env.T24_SCREENSHOT_DIR, 't24-375px-clean-player-workspace.png'),
+            fullPage: false,
+          });
+        }
+
+        // Open '...' menu -> tap sleep-timer-btn -> verify body-portalled sleep-timer-popover bounds
+        await page.getByTestId('header-menu-btn').click();
+        await expect(page.getByTestId('room-header-controls')).toHaveAttribute('data-open', 'true');
+        await expect(page.getByTestId('sleep-timer-btn')).toBeVisible();
+        if (process.env.T24_SCREENSHOT_DIR && vp.width === 375) {
+          await page.screenshot({
+            path: path.join(process.env.T24_SCREENSHOT_DIR, 't24-375px-header-menu-sleep-btn.png'),
+            fullPage: false,
+          });
+        }
+        await page.getByTestId('sleep-timer-btn').click();
       } else {
-        await expect(subtitle).toBeVisible();
+        await expect(page.getByTestId('sleep-timer-btn')).toBeVisible();
+        await page.getByTestId('sleep-timer-btn').click();
       }
 
-      // Status chips compact & non-overlapping
-      const lockChip = page.getByTestId('toggle-room-lock-btn');
-      const sleepChip = page.getByTestId('sleep-timer-btn');
-      const syncChip = page.getByTestId('sync-status-badge');
-      const headerStrip = page.getByTestId('player-header-strip');
+      const popover = page.getByTestId('sleep-timer-popover');
+      await expect(popover).toBeVisible();
+      if (process.env.T24_SCREENSHOT_DIR && (vp.width === 375 || vp.width === 1280)) {
+        fs.mkdirSync(process.env.T24_SCREENSHOT_DIR, { recursive: true });
+        await page.screenshot({
+          path: path.join(
+            process.env.T24_SCREENSHOT_DIR,
+            `t24-${vp.width}px-sleep-timer-popover.png`
+          ),
+          fullPage: false,
+        });
+      }
+      const portalMeta = await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>('[data-testid="sleep-timer-popover"]');
+        if (!el) return null;
+        return {
+          isBodyChild: el.parentElement === document.body,
+          role: el.getAttribute('role'),
+          ariaModal: el.getAttribute('aria-modal'),
+        };
+      });
+      expect(portalMeta).toEqual({
+        isBodyChild: true,
+        role: 'dialog',
+        ariaModal: 'true',
+      });
 
-      const [lockBox, sleepBox, syncBox, headerBox] = await Promise.all([
-        lockChip.boundingBox(),
-        sleepChip.boundingBox(),
-        syncChip.boundingBox(),
-        headerStrip.boundingBox(),
-      ]);
-      expect(lockBox).not.toBeNull();
-      expect(sleepBox).not.toBeNull();
-      expect(syncBox).not.toBeNull();
-      expect(headerBox).not.toBeNull();
+      const popBox = await popover.boundingBox();
+      expect(popBox).not.toBeNull();
+      expect(
+        popBox!.x,
+        `sleep-timer-popover left >= 8 @ ${vp.width}px`
+      ).toBeGreaterThanOrEqual(8);
+      expect(
+        popBox!.x + popBox!.width,
+        `sleep-timer-popover right <= vp.width - 8 @ ${vp.width}px`
+      ).toBeLessThanOrEqual(vp.width - 8);
+      expect(popBox!.y, `sleep-timer-popover top >= 0 @ ${vp.width}px`).toBeGreaterThanOrEqual(0);
+      expect(
+        popBox!.y + popBox!.height,
+        `sleep-timer-popover bottom <= vp.height @ ${vp.width}px`
+      ).toBeLessThanOrEqual(vp.height);
 
-      expect(lockBox!.height, `lock chip compact @ ${vp.width}px`).toBeLessThanOrEqual(30);
-      expect(sleepBox!.height, `sleep chip compact @ ${vp.width}px`).toBeLessThanOrEqual(30);
-      expect(syncBox!.height, `sync chip compact @ ${vp.width}px`).toBeLessThanOrEqual(30);
-      expect(boxesOverlap(lockBox!, sleepBox!), `lock/sleep no overlap @ ${vp.width}px`).toBe(
-        false
-      );
-      expect(boxesOverlap(lockBox!, syncBox!), `lock/sync no overlap @ ${vp.width}px`).toBe(false);
-      expect(boxesOverlap(sleepBox!, syncBox!), `sleep/sync no overlap @ ${vp.width}px`).toBe(
-        false
-      );
-      expect(headerBox!.height, `header strip compact @ ${vp.width}px`).toBeLessThanOrEqual(112);
+      // Close sleep-timer-popover and collapse mobile '...' menu cleanly
+      await page.keyboard.press('Escape');
+      await expect(popover).toHaveCount(0);
+      if (vp.width < 640) {
+        await page.getByTestId('header-menu-btn').click();
+        await expect(page.getByTestId('room-header-controls')).toHaveAttribute(
+          'data-open',
+          'false'
+        );
+      }
 
       // Verify placeholder fits on 1 single line inside music-url-input
       const placeholderFit = await page.evaluate(() => {

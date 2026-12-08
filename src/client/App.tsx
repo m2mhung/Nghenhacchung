@@ -30,6 +30,7 @@ import { unlockPlatformAudio } from './lib/platformAudio';
 
 import { LanguageSwitch, t, useLang } from './i18n/index.js';
 import { AccountButton, useAccount } from './features/account/index.js';
+import { SleepTimerControl, useSleepTimer } from './features/sleep-timer/index.js';
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
 
 const RESERVED_PATH_SEGMENTS = new Set([
@@ -203,6 +204,7 @@ export function App(): React.ReactElement {
 
   const activeRoomId = room?.roomId ?? roomId;
   const isInsideRoom = Boolean(room && activeRoomId);
+  const sleepTimer = useSleepTimer();
 
   const myRole = useMemo(() => {
     if (!room) return 'member' as const;
@@ -714,13 +716,22 @@ export function App(): React.ReactElement {
               aria-controls="room-header-controls"
               aria-label={headerMenuOpen ? t('Thu gọn') : t('Thêm tuỳ chọn')}
               onClick={() => setHeaderMenuOpen((v) => !v)}
-              className={`inline-flex h-10 w-10 cursor-pointer touch-manipulation items-center justify-center rounded-xl border transition ${
+              className={`relative inline-flex h-10 w-10 cursor-pointer touch-manipulation items-center justify-center rounded-xl border transition ${
                 headerMenuOpen
                   ? 'border-indigo-500/60 bg-indigo-500/15 text-white'
-                  : 'border-slate-800 bg-slate-900/90 text-slate-300'
+                  : sleepTimer.isActive
+                    ? 'border-indigo-400/50 bg-slate-900/90 text-indigo-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-300'
               }`}
             >
               {headerMenuOpen ? <X className="h-4 w-4" /> : <MoreHorizontal className="h-4 w-4" />}
+              {sleepTimer.isActive && !headerMenuOpen && (
+                <span
+                  aria-hidden="true"
+                  data-testid="header-menu-sleep-dot"
+                  className="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-indigo-400 ring-2 ring-slate-950"
+                />
+              )}
             </button>
           </div>
 
@@ -815,6 +826,8 @@ export function App(): React.ReactElement {
               onToggleRoomTheme={setRoomThemeEnabled}
               onToggleAllowMembers={setRoomThemeAllowMembers}
             />
+
+            <SleepTimerControl currentTrack={room.playback?.currentTrack ?? null} />
 
             <InstallAppControl />
 

@@ -124,6 +124,14 @@ describe('T-21 Mobile Shell UX — Header Subtitle Removal, Mobile Footer/Safe-A
     expect(within(header).getByTestId('invite-qr-btn-compact')).toBeInTheDocument();
     expect(within(header).getByTestId('header-menu-btn')).toBeInTheDocument();
 
+    // T-24: Sleep Timer relocated solely into #room-header-controls (0 inside player-workspace-pane) & player-header-strip removed
+    const headerControls = within(header).getByTestId('room-header-controls');
+    expect(within(headerControls).getByTestId('sleep-timer-btn')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('player-workspace-pane')).queryByTestId('sleep-timer-btn')
+    ).toBeNull();
+    expect(screen.queryByTestId('player-header-strip')).toBeNull();
+
     // Brand title + room badge container must NOT flex-wrap onto a second line on 375/390/430px phones
     const brandRow = within(header).getByText('Nghe Nhạc Chung').parentElement as HTMLElement;
     expect(brandRow.className).toContain('flex');
