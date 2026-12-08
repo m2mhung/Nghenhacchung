@@ -35,6 +35,14 @@ import { sanitizeP2PRoomId } from '../transport/p2pSocketAdapter.js';
 
 export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
+declare global {
+  interface Window {
+    __nncSetRoomControlMode?: (
+      controlMode: RoomControlMode
+    ) => Promise<{ ok: boolean; controlMode?: RoomControlMode; error?: string }>;
+  }
+}
+
 export interface RoomContextValue {
   socket: TypedClientSocket | null;
   connected: boolean;
@@ -501,6 +509,15 @@ export function RoomProvider({
     },
     [socket]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.__nncSetRoomControlMode = (controlMode: RoomControlMode) =>
+      setRoomControlMode(controlMode);
+    return () => {
+      delete window.__nncSetRoomControlMode;
+    };
+  }, [setRoomControlMode]);
 
   const contextValue = useMemo<RoomContextValue>(
     () => ({

@@ -1266,9 +1266,9 @@ test('Scenario 3 — Full M5 N-User (Host Minh, DJ Lan, Mobile Member Hùng): 3-
     const legacyInviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
 
     await expect(minhPage.getByTestId('my-role-badge')).toHaveText('Chủ phòng');
-    await expect(minhPage.getByTestId('toggle-room-lock-btn')).toContainText(
-      'Mọi thành viên được chọn bài'
-    );
+    await expect(minhPage.getByTestId('player-header-strip')).toHaveCount(0);
+    await expect(minhPage.getByTestId('toggle-room-lock-btn')).toHaveCount(0);
+    await expect(minhPage.getByTestId('room-control-mode-badge')).toHaveCount(0);
 
     // Lan joins room via short /r-xxx URL
     await lanPage.goto(shortInviteUrl, { waitUntil: 'domcontentloaded' });
@@ -1294,14 +1294,23 @@ test('Scenario 3 — Full M5 N-User (Host Minh, DJ Lan, Mobile Member Hùng): 3-
     await expect(lanPage.getByTestId('online-count')).toHaveText('3');
     await expect(hungPage.getByTestId('online-count')).toHaveText('3');
 
-    // 3. Host Minh toggles room lock -> 'Chỉ Chủ phòng & DJ điều khiển' & promotes Lan to DJ
-    await minhPage.getByTestId('toggle-room-lock-btn').click();
-    await expect(minhPage.getByTestId('toggle-room-lock-btn')).toContainText(
-      'Chỉ Chủ phòng & DJ điều khiển'
-    );
-    await expect(hungPage.getByTestId('room-control-mode-badge')).toContainText(
-      'Chỉ Chủ phòng & DJ điều khiển'
-    );
+    // 3. Host Minh sets room control mode -> 'host-dj-only' ('Chỉ Chủ phòng & DJ điều khiển') & promotes Lan to DJ
+    const lockAck = await minhPage.evaluate(async () => {
+      const fn = (
+        window as Window & {
+          __nncSetRoomControlMode?: (
+            mode: 'open' | 'host-dj-only'
+          ) => Promise<{ ok: boolean; controlMode?: string; error?: string }>;
+        }
+      ).__nncSetRoomControlMode;
+      if (!fn) {
+        throw new Error('window.__nncSetRoomControlMode is not registered');
+      }
+      return fn('host-dj-only');
+    });
+    expect(lockAck).toEqual({ ok: true, controlMode: 'host-dj-only' });
+    await expect(minhPage.getByTestId('toggle-room-lock-btn')).toHaveCount(0);
+    await expect(hungPage.getByTestId('room-control-mode-badge')).toHaveCount(0);
     await expect(hungPage.getByTestId('locked-room-notice')).toBeVisible();
     await expect(hungPage.getByTestId('play-now-btn')).toBeDisabled();
 

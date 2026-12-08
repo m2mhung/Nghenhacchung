@@ -10,11 +10,8 @@ import {
   Pause,
   Play,
   Plus,
-  Radio,
-  RefreshCw,
   SkipForward,
   Trash2,
-  Unlock,
   Upload,
   Volume2,
   VolumeX,
@@ -24,7 +21,6 @@ import { unlockPlatformAudio } from '../../lib/platformAudio.js';
 import type {
   QueueAddAck,
   ResolvedTrack,
-  RoomControlMode,
   TrackItem,
   UploadAudioResponse,
 } from '../../../shared/types.js';
@@ -42,11 +38,10 @@ import {
   canUserControlRoom,
   formatChosenByBadge,
   formatDurationMmSs,
-  getControlModeLabelVi,
   getSourceBadgeLabel,
   resolveEffectiveParticipantRole,
 } from './syncMath.js';
-import { SleepTimerControl, useSleepTimer } from '../sleep-timer/index.js';
+import { useSleepTimer } from '../sleep-timer/index.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
 
 import { t } from '../../i18n/index.js';
@@ -66,10 +61,8 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     roomId,
     userId,
     nickname,
-    rttMs,
     clockOffsetMs,
     audioDuckingFactor,
-    setRoomControlMode,
   } = useRoom();
 
   const library = useMusicLibrary();
@@ -91,7 +84,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const isTabStream = currentTrack?.sourceType === 'tab-stream';
   const isYouTube = currentTrack?.sourceType === 'youtube';
 
-  const controlMode: RoomControlMode = room?.controlMode ?? 'open';
   const selfParticipant = useMemo(
     () =>
       room?.participants.find(
@@ -114,9 +106,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     durationSec,
     userVolume,
     isMuted,
-    effectivePlaybackRate,
     autoplayBlocked,
-    resyncFlash,
     adapterError,
     setUserVolume,
     toggleMute,
@@ -325,28 +315,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     },
     [currentTrack, socket]
   );
-
-  const handleToggleRoomLock = useCallback(async () => {
-    if (!isHost || !socket) return;
-    const nextMode: RoomControlMode =
-      controlMode === 'open' ? 'host-dj-only' : 'open';
-    if (setRoomControlMode) {
-      const res = await setRoomControlMode(nextMode);
-      if (!res.ok) {
-        showNotice('error', res.error ?? 'Không thể thay đổi chế độ phân quyền phòng.');
-      } else {
-        showNotice('info', `Đã chuyển sang: ${getControlModeLabelVi(nextMode)}`);
-      }
-      return;
-    }
-    socket.emit('room:set-control-mode', { controlMode: nextMode }, (ack) => {
-      if (!ack.ok) {
-        showNotice('error', ack.error ?? 'Không thể thay đổi chế độ phân quyền phòng.');
-      } else {
-        showNotice('info', `Đã chuyển sang: ${getControlModeLabelVi(nextMode)}`);
-      }
-    });
-  }, [controlMode, isHost, setRoomControlMode, showNotice, socket]);
 
   const submitMusicUrl = useCallback(
     (
@@ -624,91 +592,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       aria-label={t('Không gian phát nhạc đồng bộ')}
       className="flex flex-col gap-3.5 rounded-2xl border border-slate-800/80 bg-slate-900/75 p-3.5 shadow-xl backdrop-blur sm:gap-5 sm:p-6"
     >
-      {/* Header & Compact Live Status Strip */}
-      <div
-        data-testid="player-header-strip"
-        className="flex flex-col gap-2 border-b border-slate-800/90 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-4"
-      >
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-500/30 sm:h-10 sm:w-10">
-            <Disc3 className={`h-4 w-4 sm:h-5 sm:w-5 ${isPlaying ? 'animate-spin-vinyl' : ''}`} />
-          </div>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-slate-100 sm:text-base">{t('Trình phát nhạc đồng bộ')}</h2>
-            <p className="hidden text-xs text-slate-400 sm:block">{t('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')}</p>
-          </div>
-        </div>
-
-        <div
-          data-testid="player-status-chips"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {isHost ? (
-            <button
-              type="button"
-              data-testid="toggle-room-lock-btn"
-              data-control-mode={controlMode}
-              onClick={() => void handleToggleRoomLock()}
-              title={t('Chủ phòng: Chuyển đổi quyền chọn bài & điều khiển nhạc trong phòng')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] leading-tight font-semibold transition ${
-                controlMode === 'host-dj-only'
-                  ? 'border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                  : 'border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
-              }`}
-            >
-              {controlMode === 'host-dj-only' ? (
-                <Lock className="h-3 w-3 shrink-0 text-amber-300" />
-              ) : (
-                <Unlock className="h-3 w-3 shrink-0 text-indigo-300" />
-              )}
-              <span>{t(getControlModeLabelVi(controlMode))}</span>
-            </button>
-          ) : (
-            <span
-              data-testid="room-control-mode-badge"
-              data-control-mode={controlMode}
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] leading-tight font-medium ${
-                controlMode === 'host-dj-only'
-                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
-                  : 'border-slate-700/80 bg-slate-900/80 text-slate-300'
-              }`}
-            >
-              {controlMode === 'host-dj-only' ? (
-                <Lock className="h-3 w-3 shrink-0 text-amber-300" />
-              ) : (
-                <Unlock className="h-3 w-3 shrink-0 text-slate-400" />
-              )}
-              <span>{t(getControlModeLabelVi(controlMode))}</span>
-            </span>
-          )}
-
-          {Math.abs(effectivePlaybackRate - 1) > 0.002 && (
-            <span
-              data-testid="smooth-rate-badge"
-              className="inline-flex items-center rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] leading-tight font-semibold text-violet-200"
-            >
-              {effectivePlaybackRate.toFixed(2)}x
-            </span>
-          )}
-
-          {resyncFlash && (
-            <span
-              data-testid="resync-indicator"
-              className="inline-flex items-center gap-1 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] leading-tight font-medium text-indigo-200"
-            >
-              <RefreshCw className="h-3 w-3 shrink-0 animate-spin" />{t('Đã đồng bộ lại')}</span>
-          )}
-          <SleepTimerControl currentTrack={currentTrack} compact />
-          <span
-            data-testid="sync-status-badge"
-            data-playback-rate={effectivePlaybackRate}
-            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] leading-tight font-medium text-emerald-300"
-          >
-            <Radio className="h-3 w-3 shrink-0" />{t('Đồng bộ trực tiếp · RTT')}{' '}{rttMs}ms
-          </span>
-        </div>
-      </div>
-
       {/* Browser Autoplay Blocked Unlock Banner */}
       {autoplayBlocked && (
         <div

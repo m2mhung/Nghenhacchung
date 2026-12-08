@@ -208,9 +208,22 @@ test('Sleep Timer (🌙 Hẹn giờ tắt) — User A fades out & shuts down loc
     expect(initialAudioB.paused).toBe(false);
     expect(initialAudioB.currentTime).toBeGreaterThan(0.3);
 
-    // 4. User A opens Sleep Timer popover and starts a 0.05-minute (3-second) custom timer
+    // 4. User A opens Sleep Timer popover (mounted in #room-header-controls, 0 in player-workspace-pane, player-header-strip removed) and starts a 0.05-minute (3-second) custom timer
+    await expect(userAPage.getByTestId('player-header-strip')).toHaveCount(0);
+    await expect(
+      userAPage.getByTestId('player-workspace-pane').getByTestId('sleep-timer-btn')
+    ).toHaveCount(0);
+    await expect(
+      userAPage.getByTestId('room-header-controls').getByTestId('sleep-timer-btn')
+    ).toHaveCount(1);
     await userAPage.getByTestId('sleep-timer-btn').click();
     await expect(userAPage.getByTestId('sleep-timer-popover')).toBeVisible();
+    const isPortalledToBody = await userAPage.evaluate(
+      () =>
+        document.querySelector('[data-testid="sleep-timer-popover"]')?.parentElement ===
+        document.body
+    );
+    expect(isPortalledToBody).toBe(true);
 
     await userAPage.getByTestId('sleep-custom-minutes-input').fill('0.05');
     await userAPage.getByTestId('sleep-custom-start-btn').click();

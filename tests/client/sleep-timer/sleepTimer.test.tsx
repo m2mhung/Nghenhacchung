@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import {
   RoomContext,
@@ -23,6 +23,7 @@ import { PlayerWorkspace } from '../../../src/client/features/player/PlayerWorks
 import {
   computeSleepFadeFactor,
   formatSleepCountdownMmSs,
+  SleepTimerControl,
   SleepTimerProvider,
 } from '../../../src/client/features/sleep-timer/index.js';
 import {
@@ -256,6 +257,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     render(
       <SleepTimerProvider>
         <RoomContext.Provider value={ctx}>
+          <SleepTimerControl currentTrack={ctx.room?.playback.currentTrack ?? null} />
           <PlayerWorkspace adapterFactory={adapterFactory} />
         </RoomContext.Provider>
       </SleepTimerProvider>
@@ -339,6 +341,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     render(
       <SleepTimerProvider>
         <RoomContext.Provider value={ctx}>
+          <SleepTimerControl currentTrack={ctx.room?.playback.currentTrack ?? null} />
           <PlayerWorkspace adapterFactory={adapterFactory} />
         </RoomContext.Provider>
       </SleepTimerProvider>
@@ -418,6 +421,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     render(
       <SleepTimerProvider>
         <RoomContext.Provider value={ctx}>
+          <SleepTimerControl currentTrack={ctx.room?.playback.currentTrack ?? null} />
           <PlayerWorkspace adapterFactory={adapterFactory} />
         </RoomContext.Provider>
       </SleepTimerProvider>
@@ -562,6 +566,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     const { rerender } = render(
       <SleepTimerProvider>
         <RoomContext.Provider value={ctx}>
+          <SleepTimerControl currentTrack={ctx.room?.playback.currentTrack ?? null} />
           <PlayerWorkspace adapterFactory={adapterFactory} />
         </RoomContext.Provider>
       </SleepTimerProvider>
@@ -596,6 +601,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     rerender(
       <SleepTimerProvider>
         <RoomContext.Provider value={updatedCtx}>
+          <SleepTimerControl currentTrack={updatedCtx.room?.playback.currentTrack ?? null} />
           <PlayerWorkspace adapterFactory={adapterFactory} />
         </RoomContext.Provider>
       </SleepTimerProvider>
@@ -613,6 +619,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     render(
       <SleepTimerProvider>
         <RoomContext.Provider value={ctx}>
+          <SleepTimerControl currentTrack={ctx.room?.playback.currentTrack ?? null} />
           <PlayerWorkspace />
         </RoomContext.Provider>
       </SleepTimerProvider>
@@ -732,6 +739,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
       render(
         <SleepTimerProvider>
           <RoomContext.Provider value={ctx}>
+            <SleepTimerControl currentTrack={ctx.room?.playback.currentTrack ?? null} />
             <PlayerWorkspace />
           </RoomContext.Provider>
         </SleepTimerProvider>
@@ -811,5 +819,117 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
         writable: true,
       });
     }
+  });
+
+  it('T-24: mounts SleepTimerControl solely inside #room-header-controls ("..." menu in App.tsx, 0 on landing, 0 in player-workspace-pane) and portals sleep-timer-popover to document.body with portal-safe interactions', async () => {
+    const emitSpy = vi.fn();
+    const socketFactory = vi.fn(
+      () =>
+        ({
+          id: 'sock-t24-1',
+          connected: true,
+          emit: emitSpy,
+          on: vi.fn(),
+          off: vi.fn(),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        }) as unknown as TypedClientSocket
+    );
+
+    window.history.replaceState({}, '', '/');
+
+    const { container } = render(
+      <SleepTimerProvider>
+        <RoomProvider socketFactory={socketFactory}>
+          <App />
+        </RoomProvider>
+      </SleepTimerProvider>
+    );
+
+    // 1. Landing screen outside a room: 0 sleep-timer-btn in DOM
+    expect(screen.queryByTestId('sleep-timer-btn')).toBeNull();
+
+    // Join room
+    emitSpy.mockImplementation((event: string, _payload: unknown, ack?: (res: unknown) => void) => {
+      if (event === 'room:join' && typeof ack === 'function') {
+        ack({
+          ok: true,
+          room: {
+            roomId: 'r-7k2',
+            name: 'Phòng T-24',
+            createdAt: Date.now(),
+            participants: [
+              {
+                socketId: 'sock-t24-1',
+                userId: 'u-t24',
+                nickname: 'Minh',
+                role: 'host',
+                joinedAt: Date.now(),
+                inVoice: false,
+                isMuted: false,
+                isDeafened: false,
+                isSharingTabAudio: false,
+              },
+            ],
+            queue: [],
+            playback: {
+              currentTrack: SAMPLE_TRACK,
+              isPlaying: true,
+              positionSec: 0,
+              updatedAtServerMs: Date.now(),
+              playbackRate: 1,
+            },
+            messages: [],
+            activeTabStreamerSocketId: null,
+          },
+        });
+      }
+    });
+
+    fireEvent.change(screen.getByTestId('room-code-input'), { target: { value: 'r-7k2' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('join-room-submit'));
+      await Promise.resolve();
+    });
+
+    // 2. Inside active room: exactly 1 sleep-timer-btn in DOM, solely inside #room-header-controls (0 in player-workspace-pane)
+    expect(screen.getAllByTestId('sleep-timer-btn')).toHaveLength(1);
+    const headerControls = screen.getByTestId('room-header-controls');
+    const playerPane = screen.getByTestId('player-workspace-pane');
+    expect(within(headerControls).getByTestId('sleep-timer-btn')).toBeInTheDocument();
+    expect(within(playerPane).queryByTestId('sleep-timer-btn')).toBeNull();
+    expect(screen.queryByTestId('player-header-strip')).toBeNull();
+
+    // 3. Mobile '...' menu toggle (header-menu-btn) reveals #room-header-controls
+    const headerMenuBtn = screen.getByTestId('header-menu-btn');
+    expect(headerControls).toHaveAttribute('data-open', 'false');
+    fireEvent.click(headerMenuBtn);
+    expect(headerControls).toHaveAttribute('data-open', 'true');
+
+    // 4. Opening sleep-timer-btn portals sleep-timer-popover directly to document.body (role="dialog", aria-modal="true")
+    fireEvent.click(screen.getByTestId('sleep-timer-btn'));
+    const popover = screen.getByTestId('sleep-timer-popover');
+    expect(popover).toHaveAttribute('role', 'dialog');
+    expect(popover).toHaveAttribute('aria-modal', 'true');
+    expect(popover.parentElement).toBe(document.body);
+    expect(container.querySelector('header')?.contains(popover)).toBe(false);
+    expect(container.querySelector('header')?.querySelector('p')).toBeNull();
+
+    // 5. Portal-safe outside-click guard: mousedown + click inside portalled dialog does NOT close it prematurely
+    const preset30 = within(popover).getByTestId('sleep-preset-30');
+    fireEvent.mouseDown(preset30);
+    fireEvent.click(preset30);
+    expect(screen.getByTestId('sleep-timer-popover')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-timer-countdown')).toHaveTextContent('🌙 30:00');
+
+    // Collapsing mobile '...' menu while timer is active shows subtle active dot on header-menu-btn without duplicating sleep-timer-btn
+    fireEvent.click(headerMenuBtn);
+    expect(headerControls).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('header-menu-sleep-dot')).toBeInTheDocument();
+    expect(screen.getAllByTestId('sleep-timer-btn')).toHaveLength(1);
+
+    // Clicking outside both container and portalled popover closes sleep-timer-popover cleanly
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('sleep-timer-popover')).toBeNull();
   });
 });
