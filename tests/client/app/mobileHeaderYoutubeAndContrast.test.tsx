@@ -124,13 +124,22 @@ describe('T-21 Mobile Shell UX — Header Subtitle Removal, Mobile Footer/Safe-A
     expect(within(header).getByTestId('invite-qr-btn-compact')).toBeInTheDocument();
     expect(within(header).getByTestId('header-menu-btn')).toBeInTheDocument();
 
-    // T-24: Sleep Timer relocated solely into #room-header-controls (0 inside player-workspace-pane) & player-header-strip removed
+    // T-24 + T-25: Sleep Timer relocated solely into #room-header-controls (0 inside player-workspace-pane), player-header-strip & vinyl-artwork removed, and player-pinned-main precedes player-scrollable-lower inside viewport-locked room shell
     const headerControls = within(header).getByTestId('room-header-controls');
     expect(within(headerControls).getByTestId('sleep-timer-btn')).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('player-workspace-pane')).queryByTestId('sleep-timer-btn')
-    ).toBeNull();
+    const playerPane = screen.getByTestId('player-workspace-pane');
+    expect(within(playerPane).queryByTestId('sleep-timer-btn')).toBeNull();
     expect(screen.queryByTestId('player-header-strip')).toBeNull();
+    expect(screen.queryByTestId('vinyl-artwork')).toBeNull();
+    expect(within(playerPane).getByTestId('player-pinned-main')).toContainElement(
+      within(playerPane).getByTestId('now-playing-card')
+    );
+    expect(within(playerPane).getByTestId('player-scrollable-lower')).toContainElement(
+      within(playerPane).getByTestId('add-music-bar')
+    );
+    const roomRoot = container.firstElementChild as HTMLElement;
+    expect(roomRoot.className).toContain('[@media(min-height:560px)]:h-[100dvh]');
+    expect(roomRoot.className).toContain('[@media(min-height:560px)]:overflow-hidden');
 
     // Brand title + room badge container must NOT flex-wrap onto a second line on 375/390/430px phones
     const brandRow = within(header).getByText('Nghe Nhạc Chung').parentElement as HTMLElement;

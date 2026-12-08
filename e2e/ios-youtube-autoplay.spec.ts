@@ -1026,10 +1026,10 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
       .toBe(true);
 
     // 3. Verify 375px, 390px, and 430px phone viewports:
-    //    - 1-row header alignment without 'Phòng nghe chung #...' subtitle
-    //    - hidden mobile footer & main bottom safe-area clearance >= 24px
-    //    - #nnc-yt-singleton-host visible with clip-path: none when scrolled right below sticky header,
-    //      and clips strictly below sticky header & mobile tabs on partial scroll
+    //    - 1-row header alignment without 'Phòng nghe chung #...' subtitle, vinyl-artwork removed inside now-playing-card
+    //    - hidden mobile footer & effective bottom safe-area clearance >= 24px (on <main> or player-scrollable-lower)
+    //    - #nnc-yt-singleton-host sits unclipped right below sticky header (opacity: '1', clip-path: 'none', hostRect.top >= stickyHeaderBottom)
+    //      BOTH before and after scrolling player-scrollable-lower (scrollTop = 220), staying 100% stationary (|ΔhostTop| <= 1px)
     const mobileViewports = [
       { width: 375, height: 812, tag: '375px' },
       { width: 390, height: 844, tag: '390px' },
@@ -1038,7 +1038,13 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
 
     for (const vp of mobileViewports) {
       await iphonePage.setViewportSize({ width: vp.width, height: vp.height });
-      await iphonePage.evaluate(() => window.scrollTo(0, 0));
+      await iphonePage.evaluate(() => {
+        window.scrollTo(0, 0);
+        const lower = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        );
+        if (lower) lower.scrollTop = 0;
+      });
       await iphonePage.waitForTimeout(120);
 
       const headerAudit = await iphonePage.evaluate((expectedWidth) => {
@@ -1053,6 +1059,9 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
         const menuBtn = header.querySelector<HTMLElement>('[data-testid="header-menu-btn"]')!;
         const footer = document.querySelector<HTMLElement>('[data-testid="active-room-footer"]')!;
         const main = document.querySelector<HTMLElement>('main')!;
+        const lower = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        )!;
 
         const items = [emblem, title, roomBadge, onlinePill, qrBtn, menuBtn];
         const centersY = items.map((el) => {
@@ -1062,6 +1071,9 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
         const minCenterY = Math.min(...centersY);
         const maxCenterY = Math.max(...centersY);
 
+        const mainPb = parseFloat(window.getComputedStyle(main).paddingBottom || '0');
+        const lowerPb = parseFloat(window.getComputedStyle(lower).paddingBottom || '0');
+
         return {
           headerText: header.innerText,
           hasParagraphSubtitle: Boolean(header.querySelector('p')),
@@ -1070,7 +1082,9 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
           scrollWidth: document.documentElement.scrollWidth,
           expectedWidth,
           footerDisplay: window.getComputedStyle(footer).display,
-          mainPaddingBottomPx: parseFloat(window.getComputedStyle(main).paddingBottom),
+          effectiveBottomClearancePx: Math.max(mainPb, lowerPb),
+          vinylArtworkCount: document.querySelectorAll('[data-testid="vinyl-artwork"]').length,
+          lowerHeightPx: lower.getBoundingClientRect().height,
         };
       }, vp.width);
 
@@ -1083,60 +1097,73 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
         vp.width
       );
       expect(headerAudit.footerDisplay, `${vp.tag} mobile footer hidden`).toBe('none');
-      expect(headerAudit.mainPaddingBottomPx, `${vp.tag} main bottom clearance`).toBeGreaterThanOrEqual(
-        24
-      );
+      expect(
+        headerAudit.effectiveBottomClearancePx,
+        `${vp.tag} bottom safe-area clearance >= 24px`
+      ).toBeGreaterThanOrEqual(24);
+      expect(headerAudit.vinylArtworkCount, `${vp.tag} vinyl-artwork removed`).toBe(0);
+      expect(
+        headerAudit.lowerHeightPx,
+        `${vp.tag} visible lower scroll viewport >= 220px`
+      ).toBeGreaterThanOrEqual(220);
 
-      // Position YouTube stage cleanly 16px below sticky header ("before scroll overlap")
-      const belowHeaderSnap = await iphonePage.evaluate(async () => {
+      // Before scrolling lower pane: #nnc-yt-singleton-host sits unclipped right below sticky header
+      const beforeScrollSnap = await iphonePage.evaluate(async () => {
         const header = document.querySelector<HTMLElement>('header.sticky')!;
-        const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
-        const stage = frame.parentElement as HTMLElement;
-        const headerRect = header.getBoundingClientRect();
-        const stageRect = stage.getBoundingClientRect();
-        const targetScrollY = Math.max(
-          0,
-          Math.round(window.scrollY + (stageRect.top - (headerRect.bottom + 16)))
-        );
-        window.scrollTo(0, targetScrollY);
+        const lower = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        )!;
+        const bar = document.querySelector<HTMLElement>('[data-testid="add-music-bar"]')!;
+        lower.scrollTop = 0;
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
         const host = document.getElementById('nnc-yt-singleton-host')!;
+        const headerRect = header.getBoundingClientRect();
+        const hostRect = host.getBoundingClientRect();
+        const lowerRect = lower.getBoundingClientRect();
         return {
           opacity: host.style.opacity,
           pointerEvents: host.style.pointerEvents,
           clipPath: host.style.getPropertyValue('clip-path') || host.style.clipPath,
+          hostTopPx: hostRect.top,
+          hostBottomPx: hostRect.bottom,
+          stickyHeaderBottomPx: headerRect.bottom,
+          lowerTopPx: lowerRect.top,
+          barTopPx: bar.getBoundingClientRect().top,
         };
       });
 
-      expect(belowHeaderSnap.opacity, `${vp.tag} below-header opacity`).toBe('1');
-      expect(belowHeaderSnap.pointerEvents, `${vp.tag} below-header pointerEvents`).toBe('auto');
-      expect(belowHeaderSnap.clipPath, `${vp.tag} below-header unclipped`).toBe('none');
+      expect(beforeScrollSnap.opacity, `${vp.tag} before-scroll opacity`).toBe('1');
+      expect(beforeScrollSnap.pointerEvents, `${vp.tag} before-scroll pointerEvents`).toBe('auto');
+      expect(beforeScrollSnap.clipPath, `${vp.tag} before-scroll unclipped`).toBe('none');
+      expect(
+        beforeScrollSnap.hostTopPx,
+        `${vp.tag} before-scroll host sits below sticky header`
+      ).toBeGreaterThanOrEqual(Math.floor(beforeScrollSnap.stickyHeaderBottomPx));
+      expect(
+        beforeScrollSnap.lowerTopPx,
+        `${vp.tag} scrollable lower pane starts strictly below YouTube host`
+      ).toBeGreaterThanOrEqual(beforeScrollSnap.hostBottomPx - 1);
 
       await iphonePage.screenshot({
         path: path.join(evidenceDir, `mobile-${vp.tag}-before-scroll-overlap.png`),
       });
 
-      // Scroll down so YouTube stage is ~55% tucked under sticky header + mobile tab bar ("after scroll overlap")
-      const partialSnap = await iphonePage.evaluate(async () => {
+      // Scroll player-scrollable-lower (scrollTop = 220) -> lower items move upward while #nnc-yt-singleton-host remains 100% stationary & unclipped below header
+      const afterLowerScrollSnap = await iphonePage.evaluate(async () => {
         const header = document.querySelector<HTMLElement>('header.sticky')!;
-        const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
-        const stage = frame.parentElement as HTMLElement;
-        const headerRect = header.getBoundingClientRect();
-        const stageRect = stage.getBoundingClientRect();
-        const targetScrollY = Math.max(
-          20,
-          Math.round(window.scrollY + (stageRect.top - headerRect.bottom) + stageRect.height * 0.55)
-        );
-        window.scrollTo(0, targetScrollY);
+        const lower = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        )!;
+        const bar = document.querySelector<HTMLElement>('[data-testid="add-music-bar"]')!;
+        lower.scrollTop = 220;
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
         const host = document.getElementById('nnc-yt-singleton-host')!;
         const nextHeaderRect = header.getBoundingClientRect();
         const hostRect = host.getBoundingClientRect();
+        const lowerRect = lower.getBoundingClientRect();
         const clipPath = host.style.getPropertyValue('clip-path') || host.style.clipPath;
-        const insetMatch = /^inset\((\d+)px\s+0px\s+0px(?:\s+0px)?\)$/.exec(clipPath.trim());
-        const topClipPx = insetMatch ? Number(insetMatch[1]) : -1;
 
         const commsTab = document.querySelector<HTMLElement>('[data-testid="mobile-tab-comms"]')!;
         const tabRect = commsTab.getBoundingClientRect();
@@ -1146,33 +1173,59 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
         );
 
         return {
+          lowerScrollTop: lower.scrollTop,
+          barTopPx: bar.getBoundingClientRect().top,
           clipPath,
-          topClipPx,
           opacity: host.style.opacity,
-          visibleTopEdgePx: hostRect.top + Math.max(0, topClipPx),
+          pointerEvents: host.style.pointerEvents,
+          hostTopPx: hostRect.top,
+          hostBottomPx: hostRect.bottom,
+          lowerTopPx: lowerRect.top,
           stickyHeaderBottomPx: nextHeaderRect.bottom,
           hitInsideHeader: Boolean(hitAtCommsTab && header.contains(hitAtCommsTab)),
           hitInsideYtHost: Boolean(hitAtCommsTab && host.contains(hitAtCommsTab)),
         };
       });
 
-      expect(partialSnap.opacity, `${vp.tag} partial scroll opacity`).toBe('1');
-      expect(partialSnap.topClipPx, `${vp.tag} partial scroll topClipPx`).toBeGreaterThan(0);
       expect(
-        partialSnap.visibleTopEdgePx,
-        `${vp.tag} clipped top edge strictly >= stickyHeaderBottom`
-      ).toBeGreaterThanOrEqual(Math.floor(partialSnap.stickyHeaderBottomPx));
-      expect(partialSnap.hitInsideHeader, `${vp.tag} mobile tab remains clickable`).toBe(true);
-      expect(partialSnap.hitInsideYtHost, `${vp.tag} YT host never intercepts header taps`).toBe(
-        false
+        afterLowerScrollSnap.lowerScrollTop,
+        `${vp.tag} lower pane scrolled > 100px`
+      ).toBeGreaterThan(100);
+      expect(
+        afterLowerScrollSnap.barTopPx - beforeScrollSnap.barTopPx,
+        `${vp.tag} add-music-bar moved upward inside lower scroll container`
+      ).toBeLessThan(-100);
+      expect(afterLowerScrollSnap.opacity, `${vp.tag} after-scroll opacity`).toBe('1');
+      expect(afterLowerScrollSnap.pointerEvents, `${vp.tag} after-scroll pointerEvents`).toBe(
+        'auto'
       );
+      expect(afterLowerScrollSnap.clipPath, `${vp.tag} after-scroll unclipped`).toBe('none');
+      expect(
+        Math.abs(afterLowerScrollSnap.hostTopPx - beforeScrollSnap.hostTopPx),
+        `${vp.tag} #nnc-yt-singleton-host stayed 100% stationary (|ΔhostTop| <= 1px)`
+      ).toBeLessThanOrEqual(1);
+      expect(
+        afterLowerScrollSnap.hostTopPx,
+        `${vp.tag} after-scroll host top >= stickyHeaderBottom`
+      ).toBeGreaterThanOrEqual(Math.floor(afterLowerScrollSnap.stickyHeaderBottomPx));
+      expect(
+        afterLowerScrollSnap.lowerTopPx,
+        `${vp.tag} lower pane stays strictly below YouTube host`
+      ).toBeGreaterThanOrEqual(afterLowerScrollSnap.hostBottomPx - 1);
+      expect(afterLowerScrollSnap.hitInsideHeader, `${vp.tag} mobile tab remains clickable`).toBe(
+        true
+      );
+      expect(
+        afterLowerScrollSnap.hitInsideYtHost,
+        `${vp.tag} YT host never intercepts header taps`
+      ).toBe(false);
 
       await iphonePage.screenshot({
         path: path.join(evidenceDir, `mobile-${vp.tag}-scrolled-clipped.png`),
       });
     }
 
-    // 4. On 390x844 while partially scrolled: open QR modal ([role="dialog"][aria-modal="true"]) ->
+    // 4. On 390x844 while lower pane is scrolled: open QR modal ([role="dialog"][aria-modal="true"]) ->
     //    verify #nnc-yt-singleton-host hides behind modal without reparenting or stopping audio
     await iphonePage.setViewportSize({ width: 390, height: 844 });
     await iphonePage.waitForTimeout(80);
@@ -1216,7 +1269,43 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
     await iphonePage.keyboard.press('Escape');
     await expect(iphonePage.locator('[role="dialog"][aria-modal="true"]')).toHaveCount(0);
 
-    // 5. Scroll completely past the YouTube stage -> hides cleanly while audio keeps advancing
+    // 5. On short-height virtual-keyboard / landscape fallback (<560px height, e.g. 390x480 where document scroll relaxes):
+    //    verify partial sticky-header clipping & full scroll-past hiding while audio keeps advancing
+    await iphonePage.setViewportSize({ width: 390, height: 480 });
+    await iphonePage.waitForTimeout(80);
+
+    const shortPartialSnap = await iphonePage.evaluate(async () => {
+      const header = document.querySelector<HTMLElement>('header.sticky')!;
+      const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
+      const stage = frame.parentElement as HTMLElement;
+      const headerRect = header.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
+      const targetScrollY = Math.max(
+        20,
+        Math.round(window.scrollY + (stageRect.top - headerRect.bottom) + stageRect.height * 0.55)
+      );
+      window.scrollTo(0, targetScrollY);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const host = document.getElementById('nnc-yt-singleton-host')!;
+      const nextHeaderRect = header.getBoundingClientRect();
+      const hostRect = host.getBoundingClientRect();
+      const clipPath = host.style.getPropertyValue('clip-path') || host.style.clipPath;
+      const insetMatch = /^inset\((\d+)px\s+0px\s+0px(?:\s+0px)?\)$/.exec(clipPath.trim());
+      const topClipPx = insetMatch ? Number(insetMatch[1]) : -1;
+      return {
+        opacity: host.style.opacity,
+        topClipPx,
+        visibleTopEdgePx: hostRect.top + Math.max(0, topClipPx),
+        stickyHeaderBottomPx: nextHeaderRect.bottom,
+      };
+    });
+    expect(shortPartialSnap.opacity).toBe('1');
+    expect(shortPartialSnap.topClipPx).toBeGreaterThan(0);
+    expect(shortPartialSnap.visibleTopEdgePx).toBeGreaterThanOrEqual(
+      Math.floor(shortPartialSnap.stickyHeaderBottomPx)
+    );
+
     const fullyScrolledState = await iphonePage.evaluate(async () => {
       const header = document.querySelector<HTMLElement>('header.sticky')!;
       const frame = document.querySelector<HTMLElement>('[data-testid="youtube-player-frame"]')!;
@@ -1249,9 +1338,14 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
     expect(fullyScrolledState.activeState).toBe(1);
     expect(fullyScrolledState.currentTime).toBeGreaterThan(timeBeforeModal + 0.1);
 
-    // 6. Scroll to bottom to capture safe-area clearance & hidden mobile footer, then switch to 'ocean' theme at top for WCAG AA button contrast proof
+    // 6. Restore 390x844, scroll lower pane to bottom to capture safe-area clearance & hidden mobile footer, then switch to 'ocean' theme at top for WCAG AA button contrast proof
+    await iphonePage.setViewportSize({ width: 390, height: 844 });
     await iphonePage.evaluate(async () => {
-      window.scrollTo(0, document.documentElement.scrollHeight);
+      window.scrollTo(0, 0);
+      const lower = document.querySelector<HTMLElement>(
+        '[data-testid="player-scrollable-lower"]'
+      );
+      if (lower) lower.scrollTop = lower.scrollHeight;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
     await iphonePage.screenshot({
@@ -1260,6 +1354,10 @@ test('T-21 Mobile Shell UX (375px / 390px / 430px) — single-row header without
 
     await iphonePage.evaluate(() => {
       window.scrollTo(0, 0);
+      const lower = document.querySelector<HTMLElement>(
+        '[data-testid="player-scrollable-lower"]'
+      );
+      if (lower) lower.scrollTop = 0;
       document.documentElement.dataset.theme = 'ocean';
     });
     await iphonePage.waitForTimeout(80);

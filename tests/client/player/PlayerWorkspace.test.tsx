@@ -232,7 +232,7 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
       </RoomContext.Provider>
     );
 
-    // T-24: Header & status strip completely removed; PlayerWorkspace opens directly at add-music-bar
+    // T-24 + T-25: Header & status strip completely removed; PlayerWorkspace splits into player-pinned-main (now-playing-card at top) followed by player-scrollable-lower (add-music-bar, track-queue-list, library-panel)
     expect(screen.queryByTestId('player-header-strip')).toBeNull();
     expect(screen.queryByTestId('player-status-chips')).toBeNull();
     expect(screen.queryByText(/Trình phát nhạc đồng bộ/i)).toBeNull();
@@ -245,9 +245,17 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     expect(screen.queryByTestId('resync-indicator')).toBeNull();
     expect(screen.queryByTestId('sync-status-badge')).toBeNull();
     expect(screen.queryByTestId('sleep-timer-btn')).toBeNull();
-    expect(container.querySelector('section')?.firstElementChild).toBe(
-      screen.getByTestId('add-music-bar')
-    );
+    expect(screen.queryByTestId('vinyl-artwork')).toBeNull();
+
+    const sectionRoot = container.querySelector('section');
+    const pinnedMain = screen.getByTestId('player-pinned-main');
+    const scrollableLower = screen.getByTestId('player-scrollable-lower');
+    expect(sectionRoot?.children[0]).toBe(pinnedMain);
+    expect(sectionRoot?.children[1]).toBe(scrollableLower);
+    expect(pinnedMain).toContainElement(screen.getByTestId('now-playing-card'));
+    expect(scrollableLower).toContainElement(screen.getByTestId('add-music-bar'));
+    expect(scrollableLower).toContainElement(screen.getByTestId('track-queue-list'));
+    expect(scrollableLower).toContainElement(screen.getByTestId('library-panel'));
 
     // Sample track quick-pick row ("Thử nhanh nhạc mẫu") must be absent and /api/demo-tracks not fetched
     expect(screen.queryByText(/Thử nhanh nhạc mẫu/i)).not.toBeInTheDocument();
@@ -778,8 +786,19 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     );
 
     const sectionEl = container.querySelector('section');
-    expect(sectionEl).toHaveClass('p-3.5', 'sm:p-6', 'gap-3.5', 'sm:gap-5');
-    expect(sectionEl?.firstElementChild).toBe(screen.getByTestId('add-music-bar'));
+    expect(sectionEl).toHaveClass('flex', 'flex-col', 'min-h-0');
+    const pinnedMain = screen.getByTestId('player-pinned-main');
+    const scrollableLower = screen.getByTestId('player-scrollable-lower');
+    expect(sectionEl?.firstElementChild).toBe(pinnedMain);
+    expect(sectionEl?.children[1]).toBe(scrollableLower);
+    expect(pinnedMain).toHaveClass('shrink-0');
+    expect(pinnedMain).toContainElement(screen.getByTestId('now-playing-card'));
+    expect(scrollableLower.className).toContain('[@media(min-height:560px)]:overflow-y-auto');
+    expect(scrollableLower.className).toContain('[scrollbar-width:thin]');
+    expect(scrollableLower).toContainElement(screen.getByTestId('add-music-bar'));
+    expect(scrollableLower).toContainElement(screen.getByTestId('track-queue-list'));
+    expect(scrollableLower).toContainElement(screen.getByTestId('library-panel'));
+    expect(screen.queryByTestId('vinyl-artwork')).toBeNull();
 
     // T-24: Header & status strip elements remain completely absent
     expect(screen.queryByTestId('player-header-strip')).toBeNull();
@@ -846,10 +865,10 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     expect(titleEls[0]).not.toHaveClass('truncate');
 
     const metadataBox = screen.getByTestId('now-playing-metadata');
-    expect(metadataBox).toHaveClass('w-full', 'max-w-full', 'min-w-0', 'flex-1');
+    expect(metadataBox).toHaveClass('w-full', 'max-w-full', 'min-w-0');
 
-    const vinylOuter = screen.getByTestId('vinyl-artwork').parentElement;
-    expect(vinylOuter).toHaveClass('h-20', 'w-20', 'sm:h-28', 'sm:w-28');
+    // T-25: Circular spinning vinyl artwork inside now-playing-card is completely removed
+    expect(screen.queryByTestId('vinyl-artwork')).toBeNull();
 
     const transportRow = screen.getByTestId('player-transport-row');
     expect(transportRow).toContainElement(screen.getByTestId('play-pause-btn'));

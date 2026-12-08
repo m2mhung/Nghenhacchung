@@ -104,7 +104,7 @@ const VIEWPORTS = [
   { width: 1280, height: 800 },
 ] as const;
 
-test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compact status strip, balanced transport/volume row & 1-line placeholder across 375/390/430/768/1280px', async ({
+test('T-22 / T-24 / T-25 Mobile & Desktop PlayerWorkspace UX — vinyl-artwork removed, pinned top now-playing-card above scrollable lower pane (>=220px YouTube / >=400px audio), 2-line title, balanced transport/volume & 1-line placeholder across 375/390/430/768/1280px', async ({
   browser,
 }) => {
   const consoleErrors: string[] = [];
@@ -130,6 +130,87 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
       status: 200,
       contentType: 'audio/wav',
       body: demoWavBuffer,
+    });
+  });
+
+  await page.route('**/api/youtube-audio*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'audio/wav',
+      body: demoWavBuffer,
+    });
+  });
+
+  await page.route('https://i.ytimg.com/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64'
+      ),
+    });
+  });
+
+  await page.route('https://www.youtube.com/iframe_api*', async (route) => {
+    const stubJs = `
+      (function () {
+        class MockYtPlayer {
+          constructor(slotEl, opts) {
+            this._opts = opts || {};
+            this._pos = 0;
+            this._state = -1;
+            if (slotEl && slotEl.appendChild) {
+              const iframe = document.createElement('iframe');
+              iframe.src = 'about:blank';
+              iframe.style.width = '100%';
+              iframe.style.height = '100%';
+              slotEl.appendChild(iframe);
+            }
+            setTimeout(() => {
+              if (this._opts.events && this._opts.events.onReady) {
+                this._opts.events.onReady({ target: this });
+              }
+            }, 10);
+          }
+          loadVideoById(arg) {
+            this._pos = (arg && typeof arg === 'object' ? Number(arg.startSeconds) : 0) || 0;
+            this.playVideo();
+          }
+          cueVideoById() {}
+          playVideo() {
+            this._state = 1;
+            if (this._opts.events && this._opts.events.onStateChange) {
+              this._opts.events.onStateChange({ data: 1, target: this });
+            }
+          }
+          pauseVideo() {
+            this._state = 2;
+            if (this._opts.events && this._opts.events.onStateChange) {
+              this._opts.events.onStateChange({ data: 2, target: this });
+            }
+          }
+          seekTo(s) { this._pos = Number(s) || 0; }
+          getCurrentTime() { return this._pos; }
+          getDuration() { return 180; }
+          getPlayerState() { return this._state; }
+          setVolume() {}
+          mute() {}
+          unMute() {}
+          setPlaybackRate() {}
+          getPlaybackRate() { return 1; }
+          destroy() {}
+        }
+        window.YT = { Player: MockYtPlayer, PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 } };
+        if (typeof window.onYouTubeIframeAPIReady === 'function') {
+          window.onYouTubeIframeAPIReady();
+        }
+      })();
+    `;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: stubJs,
     });
   });
 
@@ -163,11 +244,30 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
         page.getByText('Hỗ trợ YouTube, SoundCloud, MP3/WAV trực tiếp & tải tệp lên')
       ).toHaveCount(0);
 
-      // PlayerWorkspace <section> opens directly at add-music-bar, and sleep-timer-btn is solely inside #room-header-controls
+      // T-25: Circular spinning vinyl artwork inside now-playing-card must be completely absent (count === 0), while top header NowPlayingEmblem stays visible
+      await expect(page.getByTestId('vinyl-artwork')).toHaveCount(0);
+      await expect(page.getByTestId('now-playing-emblem')).toBeVisible();
+
+      // PlayerWorkspace <section> splits into player-pinned-main (first child, containing now-playing-card) and player-scrollable-lower (second child, containing add-music-bar, track-queue-list, library-panel), and sleep-timer-btn is solely inside #room-header-controls
       const domPlacement = await page.evaluate(() => {
         const playerPane = document.querySelector('[data-testid="player-workspace-pane"]');
         const section = playerPane?.querySelector('section');
-        const firstChildTestId = section?.firstElementChild?.getAttribute('data-testid') ?? null;
+        const firstChildTestId = section?.children[0]?.getAttribute('data-testid') ?? null;
+        const secondChildTestId = section?.children[1]?.getAttribute('data-testid') ?? null;
+        const pinnedMain = section?.querySelector('[data-testid="player-pinned-main"]');
+        const scrollableLower = section?.querySelector('[data-testid="player-scrollable-lower"]');
+        const cardInPinned = Boolean(
+          pinnedMain?.querySelector('[data-testid="now-playing-card"]')
+        );
+        const barInLower = Boolean(
+          scrollableLower?.querySelector('[data-testid="add-music-bar"]')
+        );
+        const queueInLower = Boolean(
+          scrollableLower?.querySelector('[data-testid="track-queue-list"]')
+        );
+        const libraryInLower = Boolean(
+          scrollableLower?.querySelector('[data-testid="library-panel"]')
+        );
         const sleepInPlayerCount =
           playerPane?.querySelectorAll('[data-testid="sleep-timer-btn"]').length ?? -1;
         const sleepInHeaderCount =
@@ -175,9 +275,24 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
             .querySelector('#room-header-controls')
             ?.querySelectorAll('[data-testid="sleep-timer-btn"]').length ?? 0;
         const totalSleepCount = document.querySelectorAll('[data-testid="sleep-timer-btn"]').length;
-        return { firstChildTestId, sleepInPlayerCount, sleepInHeaderCount, totalSleepCount };
+        return {
+          firstChildTestId,
+          secondChildTestId,
+          cardInPinned,
+          barInLower,
+          queueInLower,
+          libraryInLower,
+          sleepInPlayerCount,
+          sleepInHeaderCount,
+          totalSleepCount,
+        };
       });
-      expect(domPlacement.firstChildTestId).toBe('add-music-bar');
+      expect(domPlacement.firstChildTestId).toBe('player-pinned-main');
+      expect(domPlacement.secondChildTestId).toBe('player-scrollable-lower');
+      expect(domPlacement.cardInPinned).toBe(true);
+      expect(domPlacement.barInLower).toBe(true);
+      expect(domPlacement.queueInLower).toBe(true);
+      expect(domPlacement.libraryInLower).toBe(true);
       expect(domPlacement.sleepInPlayerCount).toBe(0);
       expect(domPlacement.sleepInHeaderCount).toBe(1);
       expect(domPlacement.totalSleepCount).toBe(1);
@@ -328,7 +443,7 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
       }
     }
 
-    // Phase 2: Play a track with a long Vietnamese title (>100 chars) and verify 2-line title + balanced transport/volume across 375/390/430/768/1280px
+    // Phase 2: Play a track with a long Vietnamese title (>100 chars), enqueue 6 upcoming tracks so the lower scrollable pane has rich Queue + Library travel across all 5 viewports, and verify vinyl removal, pinned scroll invariance, 2-line title & balanced transport/volume across 375/390/430/768/1280px
     const rawLongTitle =
       'Tình Yêu Màu Hồng (Version Nữ Hot TikTok) | Trên một chiếc xe tay ga cùng người thương dạo phố chiều mưa';
     const encodedLongPath = `/uploads/${encodeURIComponent(`${rawLongTitle}.wav`)}`;
@@ -337,46 +452,93 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
     await page.getByTestId('play-now-btn').click();
     await expect(page.getByTestId('now-playing-title')).toHaveText(rawLongTitle);
 
-    if (process.env.T22_SCREENSHOT_DIR) {
+    for (let idx = 1; idx <= 6; idx++) {
+      const queuedPath = `/uploads/${encodeURIComponent(`Acoustic Đêm Mưa Sài Gòn Tập ${idx}.wav`)}`;
+      await page.getByTestId('music-url-input').fill(queuedPath);
+      await page.getByTestId('add-queue-btn').click();
+    }
+    await expect(
+      page.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]')
+    ).toHaveCount(6);
+
+    // Pause audio so playback time & screenshots are crisp and deterministic
+    await page.getByTestId('play-pause-btn').click();
+
+    if (process.env.T22_SCREENSHOT_DIR || process.env.T25_SCREENSHOT_DIR) {
       // Wait for transient 4s info toast to auto-dismiss so clean full workspace layout is captured
       await page.waitForTimeout(4150);
     }
 
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate(() => {
+        const lower = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        );
+        if (lower) lower.scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
       await page.waitForTimeout(120);
 
       await expect(page.getByTestId('now-playing-title')).toHaveCount(1);
+      await expect(page.getByTestId('vinyl-artwork')).toHaveCount(0);
+      await expect(page.getByTestId('now-playing-emblem')).toBeVisible();
 
+      const header = page.locator('header.sticky');
       const card = page.getByTestId('now-playing-card');
+      const lowerPane = page.getByTestId('player-scrollable-lower');
       const title = page.getByTestId('now-playing-title');
-      const vinyl = page.getByTestId('vinyl-artwork');
       const playPauseBtn = page.getByTestId('play-pause-btn');
       const skipNextBtn = page.getByTestId('skip-next-btn');
       const muteBtn = page.getByTestId('music-mute-btn');
       const volSlider = page.getByTestId('music-volume-slider');
       const volPct = page.getByTestId('music-volume-percent');
 
-      const [cardBox, titleBox, vinylBox, playBox, skipBox, muteBox, sliderBox, pctBox] =
-        await Promise.all([
-          card.boundingBox(),
-          title.boundingBox(),
-          vinyl.boundingBox(),
-          playPauseBtn.boundingBox(),
-          skipNextBtn.boundingBox(),
-          muteBtn.boundingBox(),
-          volSlider.boundingBox(),
-          volPct.boundingBox(),
-        ]);
+      const [
+        headerBox,
+        cardBox,
+        lowerBox,
+        titleBox,
+        playBox,
+        skipBox,
+        muteBox,
+        sliderBox,
+        pctBox,
+      ] = await Promise.all([
+        header.boundingBox(),
+        card.boundingBox(),
+        lowerPane.boundingBox(),
+        title.boundingBox(),
+        playPauseBtn.boundingBox(),
+        skipNextBtn.boundingBox(),
+        muteBtn.boundingBox(),
+        volSlider.boundingBox(),
+        volPct.boundingBox(),
+      ]);
 
+      expect(headerBox).not.toBeNull();
       expect(cardBox).not.toBeNull();
+      expect(lowerBox).not.toBeNull();
       expect(titleBox).not.toBeNull();
-      expect(vinylBox).not.toBeNull();
       expect(playBox).not.toBeNull();
       expect(skipBox).not.toBeNull();
       expect(muteBox).not.toBeNull();
       expect(sliderBox).not.toBeNull();
       expect(pctBox).not.toBeNull();
+
+      // 0. Pinned vertical hierarchy: header -> now-playing-card -> player-scrollable-lower (with >= 400px lower height on audio track)
+      expect(
+        cardBox!.y,
+        `now-playing-card sits right below sticky header @ ${vp.width}px`
+      ).toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height - 1);
+      expect(
+        cardBox!.y + cardBox!.height,
+        `now-playing-card sits strictly above player-scrollable-lower @ ${vp.width}px`
+      ).toBeLessThanOrEqual(lowerBox!.y + 1);
+      expect(
+        lowerBox!.height,
+        `player-scrollable-lower visible height >= 400px on audio track @ ${vp.width}px`
+      ).toBeGreaterThanOrEqual(400);
 
       // 1. now-playing-title never clips on left or right side and clamps cleanly up to 2 lines
       expect(
@@ -392,15 +554,13 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
         const doc = document.documentElement;
         const h3 = document.querySelector<HTMLElement>('[data-testid="now-playing-title"]')!;
         const pct = document.querySelector<HTMLElement>('[data-testid="music-volume-percent"]')!;
-        const vinylOuter = document.querySelector<HTMLElement>('[data-testid="vinyl-artwork"]')!
-          .parentElement as HTMLElement;
         const cs = window.getComputedStyle(h3);
         const lineHeight = parseFloat(cs.lineHeight || '22');
         return {
           webkitLineClamp: cs.webkitLineClamp,
           lineHeight,
           titleHeight: h3.getBoundingClientRect().height,
-          vinylOuterWidth: vinylOuter.offsetWidth,
+          vinylCount: document.querySelectorAll('[data-testid="vinyl-artwork"]').length,
           pctScrollWidth: pct.scrollWidth,
           pctClientWidth: pct.clientWidth,
           docScrollWidth: doc.scrollWidth,
@@ -408,6 +568,7 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
         };
       });
 
+      expect(titleLayout.vinylCount, `vinyl-artwork removed @ ${vp.width}px`).toBe(0);
       expect(titleLayout.webkitLineClamp, `line-clamp-2 active @ ${vp.width}px`).toBe('2');
       // Must wrap onto 2 lines on narrow phones and never exceed 2 lines at any viewport
       if (vp.width <= 430) {
@@ -420,19 +581,6 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
         titleLayout.titleHeight,
         `title height <= 2 lines @ ${vp.width}px`
       ).toBeLessThanOrEqual(titleLayout.lineHeight * 2 + 4);
-
-      // Compact vinyl on mobile (< 640px: h-20 w-20 = 80px outer), standard on >= 640px (h-28 w-28 = 112px outer)
-      if (vp.width < 640) {
-        expect(
-          titleLayout.vinylOuterWidth,
-          `compact mobile vinyl @ ${vp.width}px`
-        ).toBe(80);
-      } else {
-        expect(
-          titleLayout.vinylOuterWidth,
-          `desktop vinyl @ ${vp.width}px`
-        ).toBe(112);
-      }
 
       // 2. Transport buttons aligned on 1 row without overlapping; evenly balanced on mobile (< 640px)
       expect(
@@ -500,6 +648,70 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
         `doc.scrollWidth <= doc.clientWidth @ ${vp.width}px`
       ).toBeLessThanOrEqual(titleLayout.docClientWidth);
 
+      if (process.env.T25_SCREENSHOT_DIR && (vp.width === 375 || vp.width === 1280)) {
+        fs.mkdirSync(process.env.T25_SCREENSHOT_DIR, { recursive: true });
+        await page.screenshot({
+          path: path.join(
+            process.env.T25_SCREENSHOT_DIR,
+            vp.width === 375 ? 't25-375px-before-scroll.png' : 't25-1280px-pinned-layout.png'
+          ),
+          fullPage: false,
+        });
+      }
+
+      // 5. Pinned scroll invariance: scroll player-scrollable-lower by 220px -> lower items move upward while now-playing-card stays 100% stationary (|Δtop| <= 1px)
+      const scrollCheck = await page.evaluate(async () => {
+        const cardEl = document.querySelector<HTMLElement>('[data-testid="now-playing-card"]')!;
+        const lowerEl = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        )!;
+        const barEl = document.querySelector<HTMLElement>('[data-testid="add-music-bar"]')!;
+        const libEl = document.querySelector<HTMLElement>('[data-testid="library-panel"]')!;
+
+        lowerEl.scrollTop = 0;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const beforeCardTop = cardEl.getBoundingClientRect().top;
+        const beforeBarTop = barEl.getBoundingClientRect().top;
+        const beforeLibTop = libEl.getBoundingClientRect().top;
+
+        lowerEl.scrollTop = 220;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const afterCardTop = cardEl.getBoundingClientRect().top;
+        const afterBarTop = barEl.getBoundingClientRect().top;
+        const afterLibTop = libEl.getBoundingClientRect().top;
+
+        return {
+          scrollTop: lowerEl.scrollTop,
+          deltaCardTop: afterCardTop - beforeCardTop,
+          deltaBarTop: afterBarTop - beforeBarTop,
+          deltaLibTop: afterLibTop - beforeLibTop,
+        };
+      });
+
+      expect(
+        scrollCheck.scrollTop,
+        `player-scrollable-lower scrolled > 100px @ ${vp.width}px`
+      ).toBeGreaterThan(100);
+      expect(
+        scrollCheck.deltaBarTop,
+        `add-music-bar scrolled upward @ ${vp.width}px`
+      ).toBeLessThan(-100);
+      expect(
+        scrollCheck.deltaLibTop,
+        `library-panel scrolled upward @ ${vp.width}px`
+      ).toBeLessThan(-100);
+      expect(
+        Math.abs(scrollCheck.deltaCardTop),
+        `now-playing-card remained 100% stationary during scroll @ ${vp.width}px`
+      ).toBeLessThanOrEqual(1);
+
+      if (process.env.T25_SCREENSHOT_DIR && vp.width === 375) {
+        await page.screenshot({
+          path: path.join(process.env.T25_SCREENSHOT_DIR, 't25-375px-after-scroll-lower-pane.png'),
+          fullPage: false,
+        });
+      }
+
       if (process.env.T22_SCREENSHOT_DIR) {
         fs.mkdirSync(process.env.T22_SCREENSHOT_DIR, { recursive: true });
         await page.screenshot({
@@ -508,6 +720,79 @@ test('T-22 Mobile PlayerWorkspace UX relayout — 2-line unclipped title, compac
         });
       }
     }
+
+    // Phase 3: Play a YouTube track (16:9 video stage visible) and verify player-scrollable-lower keeps >= 220px visible scroll height & stationary now-playing-card across all 5 viewports, plus <560px virtual-keyboard document-scroll fallback
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.evaluate(() => {
+      const lower = document.querySelector<HTMLElement>(
+        '[data-testid="player-scrollable-lower"]'
+      );
+      if (lower) lower.scrollTop = 0;
+    });
+    await page.getByTestId('music-url-input').fill('https://youtu.be/jfKfPfyJRdk');
+    await page.getByTestId('play-now-btn').click();
+    await expect(page.getByTestId('source-badge')).toHaveText('YouTube');
+    await expect(page.getByTestId('toggle-youtube-video-btn')).toContainText('Ẩn video');
+
+    for (const vp of VIEWPORTS) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.waitForTimeout(100);
+
+      const ytLayout = await page.evaluate(async () => {
+        const cardEl = document.querySelector<HTMLElement>('[data-testid="now-playing-card"]')!;
+        const stageEl = document.querySelector<HTMLElement>(
+          '[data-testid="player-adapter-stage"]'
+        )!;
+        const lowerEl = document.querySelector<HTMLElement>(
+          '[data-testid="player-scrollable-lower"]'
+        )!;
+
+        lowerEl.scrollTop = 0;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const beforeCardTop = cardEl.getBoundingClientRect().top;
+
+        lowerEl.scrollTop = 220;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const afterCardTop = cardEl.getBoundingClientRect().top;
+
+        return {
+          stageHeight: stageEl.getBoundingClientRect().height,
+          lowerHeight: lowerEl.getBoundingClientRect().height,
+          scrollTop: lowerEl.scrollTop,
+          deltaCardTop: afterCardTop - beforeCardTop,
+          docScrollWidth: document.documentElement.scrollWidth,
+          docClientWidth: document.documentElement.clientWidth,
+        };
+      });
+
+      expect(
+        ytLayout.stageHeight,
+        `YouTube 16:9 stage visible @ ${vp.width}px`
+      ).toBeGreaterThan(80);
+      expect(
+        ytLayout.lowerHeight,
+        `player-scrollable-lower height >= 220px with YouTube video open @ ${vp.width}px`
+      ).toBeGreaterThanOrEqual(220);
+      expect(ytLayout.scrollTop).toBeGreaterThan(100);
+      expect(Math.abs(ytLayout.deltaCardTop)).toBeLessThanOrEqual(1);
+      expect(ytLayout.docScrollWidth).toBeLessThanOrEqual(ytLayout.docClientWidth);
+    }
+
+    // Virtual-keyboard / ultra-short viewport fallback (< 560px height): relaxes viewport lock to normal document scroll
+    await page.setViewportSize({ width: 375, height: 480 });
+    await page.waitForTimeout(80);
+    const shortViewportFallback = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>('.studio-lounge-bg')!;
+      const lower = document.querySelector<HTMLElement>(
+        '[data-testid="player-scrollable-lower"]'
+      )!;
+      return {
+        shellOverflowY: window.getComputedStyle(shell).overflowY,
+        lowerOverflowY: window.getComputedStyle(lower).overflowY,
+      };
+    });
+    expect(shortViewportFallback.shellOverflowY).not.toBe('hidden');
+    expect(shortViewportFallback.lowerOverflowY).toBe('visible');
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

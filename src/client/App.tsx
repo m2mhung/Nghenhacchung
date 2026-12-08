@@ -648,14 +648,14 @@ export function App(): React.ReactElement {
 
   // Active Studio Vinyl Lounge Shell
   return (
-    <div className="studio-lounge-bg flex min-h-screen min-h-[100dvh] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100">
+    <div className="studio-lounge-bg flex min-h-screen min-h-[100dvh] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100 [@media(min-height:560px)]:h-[100dvh] [@media(min-height:560px)]:max-h-[100dvh] [@media(min-height:560px)]:overflow-hidden">
       <ThemeFx />
       {/* Subtle Amber Reconnection Banner (never unmounts workspace) */}
       {reconnecting && (
         <div
           role="status"
           data-testid="reconnecting-banner"
-          className="flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-medium text-amber-200 backdrop-blur"
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
           <span>{t('Mất kết nối tạm thời — đang tự động kết nối lại phòng nghe và đồng bộ vị trí nhạc...')}</span>
@@ -676,8 +676,8 @@ export function App(): React.ReactElement {
       )}
 
       {/* Active Room Studio Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
+      <header className="sticky top-0 z-40 shrink-0 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:gap-3 sm:px-6 sm:py-3 lg:gap-2 lg:px-4 lg:py-2">
           {/* Brand Logo & Room Code Badge */}
           <div className="flex min-w-0 flex-1 basis-0 items-center gap-1.5 sm:flex-none sm:basis-auto sm:gap-3">
             <NowPlayingEmblem
@@ -741,7 +741,7 @@ export function App(): React.ReactElement {
             data-open={headerMenuOpen ? 'true' : 'false'}
             className={`${
               headerMenuOpen ? 'flex' : 'hidden'
-            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 sm:flex sm:w-auto sm:gap-2.5 sm:border-0 sm:pt-0`}
+            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 sm:flex sm:w-auto sm:gap-2.5 sm:border-0 sm:pt-0 lg:gap-1.5`}
           >
             <div
               title={t('Số người đang trực tuyến trong phòng')}
@@ -752,7 +752,7 @@ export function App(): React.ReactElement {
               <span data-testid="online-count" className="font-semibold text-white">
                 {room.participants.length}
               </span>
-              <span className="text-slate-400">{t('người đang nghe')}</span>
+              <span className="hidden text-slate-400 2xl:inline">{t('người đang nghe')}</span>
             </div>
 
             {editingName ? (
@@ -797,7 +797,7 @@ export function App(): React.ReactElement {
                 title={t('Nhấn để đổi biệt danh của bạn')}
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white sm:min-h-[36px]"
               >
-                <span className="hidden sm:inline text-slate-400">{t('Bạn:')}</span>
+                <span className="hidden text-slate-400 2xl:inline">{t('Bạn:')}</span>
                 <strong className="max-w-[7.5rem] truncate font-semibold text-white">
                   {nickname}
                 </strong>
@@ -918,16 +918,24 @@ export function App(): React.ReactElement {
 
       {/* Responsive 2-Column Studio Vinyl Lounge (~62% PlayerWorkspace / ~38% CommsPanel on >=1024px).
           CRITICAL: Uses CSS hidden/block so PlayerWorkspace and CommsPanel NEVER unmount! */}
-      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6">
+      <main className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6 [@media(min-height:560px)]:grid-rows-[minmax(0,1fr)] [@media(min-height:560px)]:items-stretch [@media(min-height:560px)]:overflow-hidden [@media(min-height:560px)]:pt-2 [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:py-2 lg:[@media(min-height:560px)]:py-1.5">
         <div
           data-testid="player-workspace-pane"
-          className={mobileTab === 'player' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}
+          className={
+            mobileTab === 'player'
+              ? 'block min-h-0 min-w-0 [@media(min-height:560px)]:h-full'
+              : 'hidden min-h-0 min-w-0 lg:block [@media(min-height:560px)]:h-full'
+          }
         >
           <PlayerWorkspace />
         </div>
         <div
           data-testid="comms-panel-pane"
-          className={mobileTab === 'comms' ? 'block min-w-0 h-full' : 'hidden min-w-0 h-full lg:block'}
+          className={
+            mobileTab === 'comms'
+              ? 'block h-full min-h-0 min-w-0 overscroll-contain [scrollbar-width:thin] [@media(min-height:560px)]:h-full [@media(min-height:560px)]:overflow-y-auto'
+              : 'hidden h-full min-h-0 min-w-0 overscroll-contain [scrollbar-width:thin] lg:block [@media(min-height:560px)]:h-full [@media(min-height:560px)]:overflow-y-auto'
+          }
         >
           <CommsPanel />
         </div>
@@ -936,7 +944,7 @@ export function App(): React.ReactElement {
       {/* Subtle Studio Status Footer — hidden on mobile (<640px) to avoid truncation above bottom bar */}
       <footer
         data-testid="active-room-footer"
-        className="hidden border-t border-slate-900/90 bg-slate-950/60 px-4 py-2.5 text-center text-[11px] text-slate-500 sm:block"
+        className="hidden shrink-0 border-t border-slate-900/90 bg-slate-950/60 px-4 py-1.5 text-center text-[11px] text-slate-500 sm:block"
       >
         <span className="inline-flex items-center gap-1.5">
           <Radio className="h-3 w-3 text-indigo-400" />{t('Nghe Nhạc Chung · Đồng bộ thời gian thực & P2P Voice Lounge')}</span>

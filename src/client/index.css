@@ -236,6 +236,13 @@ body {
 }
 
 /* Subtle studio scrollbar styling */
+@media (min-height: 560px) {
+  [data-testid='comms-panel-pane'] > aside {
+    height: 100%;
+    min-height: min-content;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
