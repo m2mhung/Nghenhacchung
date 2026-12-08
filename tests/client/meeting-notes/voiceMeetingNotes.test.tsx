@@ -605,9 +605,9 @@ describe('T-28 — Voice-Chat Web Speech Recorder, Privacy Banner, Editable Meet
         fireEvent.click(screen.getByTestId('voice-join-btn'));
         await waitFor(() => {
           expect(screen.getByTestId('voice-leave-btn')).toBeInTheDocument();
+          expect(MockSpeechRecognition.instances.length).toBeGreaterThanOrEqual(1);
         });
         expect(currentSessionType).toBe('play-and-record');
-        expect(MockSpeechRecognition.instances.length).toBeGreaterThanOrEqual(1);
         const activeSpeechRec =
           MockSpeechRecognition.instances[MockSpeechRecognition.instances.length - 1];
 
