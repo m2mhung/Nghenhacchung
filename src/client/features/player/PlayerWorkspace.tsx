@@ -135,7 +135,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     feedbackTimerRef.current = window.setTimeout(() => {
       setFeedback(null);
       feedbackTimerRef.current = null;
-    }, feedback.kind === 'error' ? 7000 : 4000);
+    }, kind === 'error' ? 7000 : 4000);
   }, []);
 
   useEffect(() => {
