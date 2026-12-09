@@ -1,0 +1,144 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { createAppServer, type AppServerInstance } from '../src/server/index.js';
+import { createVercelStatelessServer, type StatelessVercelServerInstance } from './vercelStatelessServer.js';
+
+const personalizedUrl = 'https://soundcloud.com/discover/sets/personalized-tracks::th-nh-h-ng-837478390:2417701245';
+const trackUrl = 'https://soundcloud.com/forss/flickermood';
+const setUrl = 'https://soundcloud.com/forss/sets/soulhack';
+const runtimeFixture = 'https://soundcloud.com/forss/widget-error-fixture';
+let socketServer: AppServerInstance;
+let p2pServer: StatelessVercelServerInstance;
+let socketUrl: string;
+let p2pUrl: string;
+
+test.beforeAll(async () => {
+  const clientDistDir = resolve('dist/client');
+  if (!existsSync(resolve(clientDistDir, 'index.html'))) {
+    if (process.platform === 'win32') execFileSync('cmd.exe', ['/d', '/s', '/c', 'npm run build'], { stdio: 'inherit' });
+    else execFileSync('npm', ['run', 'build'], { stdio: 'inherit' });
+  }
+  socketServer = createAppServer({
+    clientDistDir,
+    uploadsDir: resolve('test-results/soundcloud-server/uploads'),
+    demoTracksDir: resolve('test-results/soundcloud-server/demo-tracks'),
+    linkResolverOptions: {
+      fetchFn: async (input, init) => {
+        if (new URL(String(input)).searchParams.get('url') === runtimeFixture) {
+          return Response.json({ title: 'Widget error fixture by Forss', author_name: 'Forss' });
+        }
+        return fetch(input, init);
+      },
+    },
+  });
+  p2pServer = createVercelStatelessServer({ clientDistDir });
+  socketUrl = (await socketServer.start(0, '127.0.0.1')).url;
+  p2pUrl = (await p2pServer.start(0, '127.0.0.1')).url;
+});
+
+test.afterAll(async () => {
+  await socketServer?.close();
+  await p2pServer?.close();
+});
+
+async function enterRoom(page: Page, mode: 'socketio' | 'p2p'): Promise<void> {
+  if (mode === 'p2p') {
+    const response = await page.request.post(`${p2pUrl}/api/rooms`, { data: { nickname: 'Minh' } });
+    expect(response.status()).toBe(201);
+    const { roomId } = await response.json();
+    await page.goto(`${p2pUrl}/${roomId}?transport=p2p-local`);
+  } else {
+    await page.goto(socketUrl);
+  }
+  await page.getByTestId('nickname-input').fill('Minh');
+  await page.getByTestId(mode === 'p2p' ? 'join-room-submit' : 'create-room-btn').click();
+  await expect(page.getByTestId('active-room-id')).toBeVisible();
+}
+
+async function playLink(page: Page, url: string): Promise<void> {
+  await page.getByTestId('music-url-input').fill(url);
+  await page.getByTestId('play-now-btn').click();
+}
+
+for (const mode of ['socketio', 'p2p'] as const) {
+  test(`rejects personalized discovery links in ${mode}`, async ({ page }, info) => {
+    await enterRoom(page, mode);
+    await playLink(page, personalizedUrl);
+    const error = page.getByTestId('add-music-feedback');
+    await expect(error).toHaveAttribute('role', 'alert');
+    await expect(error).toContainText('danh sách cá nhân hoá');
+    await expect(page.getByTestId('player-empty-state')).toBeVisible();
+    await expect(page.locator('[data-testid^="queue-item-"]')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`personalized-${mode}.png`) });
+  });
+}
+
+test('shows immediate widget errors and stops the playback clock', async ({ page }, info) => {
+  await page.route('https://w.soundcloud.com/player/**', async (route) => route.fulfill({ body: '' }));
+  await page.addInitScript(() => {
+    window.SC = {
+      Widget: Object.assign(() => ({
+        bind: (event: string, callback: () => void) => {
+          if (event === 'error') queueMicrotask(callback);
+        },
+        unbind() {},
+        load() {},
+        play() {},
+        pause() {},
+        seekTo() {},
+        setVolume() {},
+        getPosition() {},
+        getDuration() {},
+        isPaused() {},
+      }), { Events: {
+        READY: 'ready', PLAY: 'play', PAUSE: 'pause', SEEK: 'seek',
+        FINISH: 'finish', PLAY_PROGRESS: 'progress', ERROR: 'error',
+      } }),
+    };
+  });
+  await enterRoom(page, 'socketio');
+  await playLink(page, runtimeFixture);
+  const card = page.getByTestId('now-playing-card');
+  const banner = card.getByTestId('player-error-banner');
+  await expect(banner).toHaveAttribute('role', 'alert');
+  await expect(page.getByTestId('add-music-feedback')).toHaveAttribute('role', 'status');
+  await expect(card.getByTestId('play-pause-btn')).toHaveText('Thử phát lại');
+  await expect(card.getByTestId('playback-time')).toHaveText('00:00 / 00:00');
+  const end = Date.now() + 3500;
+  do {
+    await expect(card.getByTestId('playback-time')).toHaveText('00:00 / 00:00', { timeout: 250 });
+    await page.waitForTimeout(125);
+  } while (Date.now() < end);
+  await page.screenshot({ path: info.outputPath('runtime-error.png') });
+});
+
+for (const sample of [
+  { url: trackUrl, title: 'Flickermood', duration: /03:3[34]/, label: 'track' },
+  { url: setUrl, title: 'City Ports', duration: /02:22/, label: 'set' },
+]) {
+  test(`plays the live SoundCloud ${sample.label}`, async ({ page }, info) => {
+    await enterRoom(page, 'socketio');
+    await playLink(page, sample.url);
+    const card = page.getByTestId('now-playing-card');
+    await expect(card).toContainText(sample.title, { timeout: 30_000 });
+    await expect(card).toContainText('Forss');
+    const clock = card.getByTestId('playback-time');
+    await expect(clock).toHaveText(sample.duration, { timeout: 20_000 });
+    await expect.poll(async () => {
+      const [minutes, seconds] = (await clock.innerText()).split(' / ')[0].split(':').map(Number);
+      return minutes * 60 + seconds;
+    }, { timeout: 20_000 }).toBeGreaterThan(1);
+    await expect(card.getByTestId('player-error-banner')).toHaveCount(0);
+    if (sample.label === 'set') {
+      await expect(page.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]').nth(1))
+        .toBeVisible({ timeout: 30_000 });
+    }
+    // The widget is cross-origin. Read its media element through Playwright to verify actual playback.
+    const widgetAudio = page.frameLocator('[data-testid="soundcloud-player-iframe"]').locator('audio').first();
+    await expect.poll(() => widgetAudio.evaluate((audio: HTMLAudioElement) =>
+      !audio.paused && !audio.muted && audio.currentTime > 1), { timeout: 15_000 }).toBe(true);
+    await page.screenshot({ path: info.outputPath(`live-${sample.label}.png`) });
+  });
+}
