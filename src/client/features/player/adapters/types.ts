@@ -85,6 +85,7 @@ export interface SoundCloudWidgetInstance {
   setVolume(volumePercent: number): void;
   getPosition(callback: (positionMs: number) => void): void;
   getDuration(callback: (durationMs: number) => void): void;
+  getSounds?(callback: (sounds: unknown) => void): void;
   isPaused(callback: (paused: boolean) => void): void;
 }
 

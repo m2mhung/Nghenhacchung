@@ -1,3 +1,4 @@
+import { canonicalSoundCloudUrl, isReservedSoundCloudPath, SOUNDCLOUD_HOSTS, SOUNDCLOUD_ROUTE_ERROR } from '../../../shared/soundCloudLinks.js';
 import type { ResolvedTrack } from '../../../shared/types.js';
 import { extractYouTubeIdFromUrlClient } from './libraryStorage.js';
 import type { BatchImportResult } from './types.js';
@@ -76,7 +77,7 @@ export function isPlaylistOrMultiLinkInput(rawInput: string): boolean {
     ) {
       return true;
     }
-    if (host.endsWith('soundcloud.com')) {
+    if (SOUNDCLOUD_HOSTS.has(host)) {
       const segments = parsed.pathname.split('/').filter(Boolean);
       if (segments.length >= 3 && segments[1].toLowerCase() === 'sets') {
         return true;
@@ -140,12 +141,13 @@ export function resolveSingleLinkClientFallback(rawUrl: string): ResolvedTrack |
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (host.endsWith('soundcloud.com')) {
+  if (SOUNDCLOUD_HOSTS.has(host)) {
+    if (isReservedSoundCloudPath(parsed)) return null;
     const segments = parsed.pathname.split('/').filter(Boolean);
     if (segments.length >= 2) {
-      const cleanScUrl = `${parsed.origin}${parsed.pathname}`;
+      const cleanScUrl = canonicalSoundCloudUrl(parsed);
       const isSet = segments.length >= 3 && segments[1].toLowerCase() === 'sets';
-      const slug = isSet ? segments[2] : segments[segments.length - 1];
+      const slug = isSet ? segments[2] : segments[1];
       return {
         url: cleanScUrl,
         title: isSet ? `${humanizeFilenameOrSlug(slug)} (Set)` : humanizeFilenameOrSlug(slug),
@@ -221,19 +223,13 @@ export async function importBatchLinksClient(
             ...(data.skippedCount ? { skippedCount: data.skippedCount } : {}),
           };
         }
-      } else if (res && (res.status === 400 || res.status === 422)) {
-        try {
-          const errData = (await res.json()) as { error?: string };
+      } else if (res && res.status >= 400 && res.status < 500) {
+        const errData = await res.json().catch(() => null) as { error?: unknown } | null;
+        if (typeof errData?.error === 'string' || [400, 403, 404, 422].includes(res.status)) {
           return {
             ok: false,
             tracks: [],
-            error: errData.error ?? 'Đường dẫn nhạc hoặc playlist không hợp lệ.',
-          };
-        } catch {
-          return {
-            ok: false,
-            tracks: [],
-            error: 'Đường dẫn nhạc hoặc playlist không hợp lệ.',
+            error: typeof errData?.error === 'string' ? errData.error : 'Đường dẫn nhạc hoặc playlist không hợp lệ.',
           };
         }
       }
@@ -242,6 +238,14 @@ export async function importBatchLinksClient(
     }
   }
 
+  const hasReservedSoundCloudLink = candidates.some((candidate) => {
+    try {
+      const url = new URL(candidate);
+      return SOUNDCLOUD_HOSTS.has(url.hostname) && isReservedSoundCloudPath(url);
+    } catch {
+      return false;
+    }
+  });
   const fallbackTracks: ResolvedTrack[] = [];
   const seenKeys = new Set<string>();
   let skippedCount = 0;
@@ -264,7 +268,7 @@ export async function importBatchLinksClient(
     return {
       ok: false,
       tracks: [],
-      error: 'Không tìm thấy bài nhạc hợp lệ nào trong danh sách đã nhập.',
+      error: hasReservedSoundCloudLink ? SOUNDCLOUD_ROUTE_ERROR : 'Không tìm thấy bài nhạc hợp lệ nào trong danh sách đã nhập.',
     };
   }
 

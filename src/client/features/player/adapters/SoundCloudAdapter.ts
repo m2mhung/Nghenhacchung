@@ -94,6 +94,12 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private widget: SoundCloudWidgetInstance | null = null;
   private pollTimer: number | null = null;
   private ready = false;
+  private failed = false;
+  private hasPlayedOnce = false;
+  private postPlaySeekSec: number | null = null;
+  private autoplayTimer: number | null = null;
+  private settleLoad: (() => void) | null = null;
+  private loadId = 0;
   private destroyed = false;
   private wantsPlay = false;
   private currentPositionSec = 0;
@@ -109,8 +115,14 @@ export class SoundCloudAdapter implements PlayerAdapter {
   public async load(track: TrackItem, startPositionSec = 0): Promise<void> {
     if (this.destroyed) return;
 
+    this.cleanupWidget();
+    const loadId = ++this.loadId;
+    const isCurrent = () => !this.destroyed && loadId === this.loadId;
+    this.failed = false;
+    this.hasPlayedOnce = false;
+    this.postPlaySeekSec = null;
     const safeStart = Number.isFinite(startPositionSec) ? Math.max(0, startPositionSec) : 0;
-    this.currentPositionSec = safeStart;
+    this.currentPositionSec = 0;
     this.pendingSeekSec = safeStart > 0 ? safeStart : null;
     this.wantsPlay = false;
     this.durationSec =
@@ -122,21 +134,19 @@ export class SoundCloudAdapter implements PlayerAdapter {
     try {
       sc = await loadSoundCloudWidgetApi();
     } catch (err: unknown) {
-      if (!this.destroyed) {
-        this.callbacks.onError?.(
+      if (isCurrent()) {
+        this.fail(
           err instanceof Error ? err.message : 'Không thể khởi tạo trình phát SoundCloud.'
         );
       }
       return;
     }
 
-    if (this.destroyed) return;
-
-    this.cleanupWidget();
+    if (!isCurrent()) return;
 
     const iframe = document.createElement('iframe');
     iframe.setAttribute('data-testid', 'soundcloud-player-iframe');
-    iframe.setAttribute('allow', 'autoplay');
+    iframe.setAttribute('allow', 'autoplay; encrypted-media');
     iframe.title = `SoundCloud: ${track.title}`;
     iframe.width = '100%';
     iframe.height = '120';
@@ -154,79 +164,121 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.iframe = iframe;
 
     await new Promise<void>((resolve) => {
-      let resolved = false;
       const done = () => {
-        if (!resolved) {
-          resolved = true;
-          resolve();
-        }
+        window.clearTimeout(readyFallbackTimer);
+        this.settleLoad = null;
+        resolve();
       };
-
-      const readyFallbackTimer = window.setTimeout(done, 4000);
+      const readyFallbackTimer = window.setTimeout(() => {
+        if (isCurrent() && !this.ready) {
+          this.fail('Không thể tải trình phát SoundCloud cho liên kết này. Vui lòng kiểm tra lại link công khai.');
+        }
+      }, 6000);
+      this.settleLoad = done;
 
       try {
         const widget = sc.Widget(iframe);
         this.widget = widget;
         const events = sc.Widget.Events;
-
-        widget.bind(events.READY, () => {
-          window.clearTimeout(readyFallbackTimer);
-          if (this.destroyed) {
-            done();
+        const isActive = () => isCurrent() && !this.failed;
+        const onStarted = () => {
+          this.clearAutoplayTimer();
+          if (this.hasPlayedOnce) return;
+          this.hasPlayedOnce = true;
+          this.callbacks.onAutoplayResumed?.();
+          const target = this.postPlaySeekSec;
+          this.postPlaySeekSec = null;
+          if (target !== null) {
+            widget.getPosition((ms) => {
+              if (isActive() && Math.abs(ms / 1000 - target) > 1) this.seekTo(target);
+            });
+          }
+        };
+        const onReady = (sounds?: unknown) => {
+          if (!isActive() || this.ready) return;
+          if (Array.isArray(sounds) && sounds.length === 0) {
+            this.fail('Danh sách hoặc bài nhạc SoundCloud này không có luồng âm thanh công khai để phát.');
             return;
           }
           this.ready = true;
           this.applyVolumeToWidget();
-
           widget.getDuration((durationMs) => {
-            if (!this.destroyed && Number.isFinite(durationMs) && durationMs > 0) {
+            if (isActive() && Number.isFinite(durationMs) && durationMs > 0) {
               this.durationSec = durationMs / 1000;
               this.callbacks.onDurationChange?.(this.durationSec);
             }
           });
-
-          if (this.pendingSeekSec !== null && this.pendingSeekSec > 0) {
-            const targetMs = Math.round(this.pendingSeekSec * 1000);
-            this.pendingSeekSec = null;
-            widget.seekTo(targetMs);
-          }
-
-          if (this.wantsPlay) {
-            widget.play();
-          }
-
+          if (this.pendingSeekSec !== null) this.seekTo(this.pendingSeekSec);
+          if (this.wantsPlay) void this.play();
+          if (!isActive()) return;
           this.startPositionPolling();
           this.callbacks.onReady?.();
           done();
+        };
+        widget.bind(events.READY, () => {
+          if (!isActive()) return;
+          if (typeof widget.getSounds === 'function') widget.getSounds(onReady);
+          else onReady();
         });
-
+        if (typeof events.PLAY === 'string') {
+          widget.bind(events.PLAY, () => { if (isActive()) onStarted(); });
+        }
         widget.bind(events.PLAY_PROGRESS, (e) => {
-          if (this.destroyed) return;
-          if (e && typeof e.currentPosition === 'number' && Number.isFinite(e.currentPosition)) {
+          if (!isActive()) return;
+          this.clearAutoplayTimer();
+          if (typeof e?.currentPosition === 'number' && Number.isFinite(e.currentPosition)) {
             this.currentPositionSec = e.currentPosition / 1000;
+            if (e.currentPosition > 0) onStarted();
             this.callbacks.onTimeUpdate?.(this.currentPositionSec);
           }
         });
-
         widget.bind(events.FINISH, () => {
-          if (this.destroyed) return;
+          if (!isActive()) return;
           this.wantsPlay = false;
+          this.clearAutoplayTimer();
           this.callbacks.onEnded?.();
         });
-
         widget.bind(events.ERROR, () => {
-          window.clearTimeout(readyFallbackTimer);
-          if (!this.destroyed) {
-            this.callbacks.onError?.('Không thể phát bài nhạc SoundCloud này.');
+          if (isActive()) {
+            this.fail('Không thể phát nguồn nhạc SoundCloud này (liên kết riêng tư, bị giới hạn hoặc không cho phép nhúng).');
           }
-          done();
         });
       } catch {
-        window.clearTimeout(readyFallbackTimer);
-        this.callbacks.onError?.('Lỗi kết nối khung phát SoundCloud.');
-        done();
+        this.fail('Lỗi kết nối khung phát SoundCloud.');
       }
     });
+  }
+
+  private fail(message: string): void {
+    this.failed = true;
+    this.ready = false;
+    this.wantsPlay = false;
+    this.currentPositionSec = 0;
+    this.pendingSeekSec = null;
+    this.postPlaySeekSec = null;
+    this.cleanupWidget();
+    this.callbacks.onError?.(message);
+  }
+
+  private clearAutoplayTimer(): void {
+    if (this.autoplayTimer !== null) window.clearTimeout(this.autoplayTimer);
+    this.autoplayTimer = null;
+  }
+
+  private watchAutoplay(widget: SoundCloudWidgetInstance): void {
+    if (this.hasPlayedOnce || typeof widget.isPaused !== 'function' || this.autoplayTimer !== null) return;
+    const stillWaiting = () => this.widget === widget && this.ready && this.wantsPlay && !this.hasPlayedOnce;
+    this.autoplayTimer = window.setTimeout(() => {
+      this.autoplayTimer = null;
+      if (!stillWaiting()) return;
+      try {
+        widget.isPaused((paused) => {
+          if (paused && stillWaiting()) this.callbacks.onAutoplayBlocked?.();
+        });
+      } catch {
+        this.fail('Lỗi kết nối khung phát SoundCloud.');
+      }
+    }, 1600);
   }
 
   private startPositionPolling(): void {
@@ -236,8 +288,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.pollTimer = window.setInterval(() => {
       if (this.destroyed || !this.widget || !this.ready) return;
       try {
-        this.widget.getPosition((ms) => {
-          if (!this.destroyed && Number.isFinite(ms) && ms >= 0) {
+        const widget = this.widget;
+        widget.getPosition((ms) => {
+          if (this.widget === widget && this.ready && Number.isFinite(ms) && ms >= 0) {
             this.currentPositionSec = ms / 1000;
           }
         });
@@ -258,20 +311,22 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }
 
   public async play(): Promise<void> {
-    if (this.destroyed) return;
+    if (this.destroyed || this.failed) return;
     this.wantsPlay = true;
     if (this.widget && this.ready) {
       this.applyVolumeToWidget();
       try {
+        this.watchAutoplay(this.widget);
         this.widget.play();
       } catch {
-        // ignore
+        this.fail('Lỗi kết nối khung phát SoundCloud.');
       }
     }
   }
 
   public pause(): void {
     if (this.destroyed) return;
+    this.clearAutoplayTimer();
     this.wantsPlay = false;
     if (this.widget && this.ready) {
       try {
@@ -283,12 +338,13 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }
 
   public seekTo(positionSec: number): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.failed) return;
     const targetSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
-    this.currentPositionSec = targetSec;
     if (this.widget && this.ready) {
       try {
         this.widget.seekTo(Math.round(targetSec * 1000));
+        this.currentPositionSec = targetSec;
+        if (!this.hasPlayedOnce) this.postPlaySeekSec = targetSec > 0 ? targetSec : null;
         this.pendingSeekSec = null;
       } catch {
         this.pendingSeekSec = targetSec;
@@ -299,7 +355,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }
 
   public getCurrentTime(): number {
-    if (this.destroyed) return 0;
+    if (this.destroyed || this.failed) return 0;
     if (!this.ready && this.pendingSeekSec !== null) {
       return this.pendingSeekSec;
     }
@@ -359,6 +415,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }
 
   private cleanupWidget(): void {
+    this.clearAutoplayTimer();
+    this.settleLoad?.();
     if (this.pollTimer !== null) {
       window.clearInterval(this.pollTimer);
       this.pollTimer = null;
@@ -367,6 +425,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       const events = window.SC.Widget.Events;
       try {
         this.widget.unbind(events.READY);
+        if (typeof events.PLAY === 'string') this.widget.unbind(events.PLAY);
         this.widget.unbind(events.PLAY_PROGRESS);
         this.widget.unbind(events.FINISH);
         this.widget.unbind(events.ERROR);

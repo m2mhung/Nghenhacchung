@@ -1,6 +1,10 @@
+import { canonicalSoundCloudUrl, isReservedSoundCloudPath, SOUNDCLOUD_ROUTE_ERROR } from '../shared/soundCloudLinks.js';
 import type { ResolvedTrack } from '../shared/types.js';
 import {
+  assertSoundCloudEmbedStatus,
   extractYouTubeVideoId,
+  resolveSoundCloudShareUrl,
+  stripSoundCloudAuthor,
   LinkResolutionError,
   resolveMusicLink,
 } from './linkResolver.js';
@@ -487,6 +491,94 @@ async function resolveYouTubePlaylist(
   );
 }
 
+interface SoundCloudHydrationTrack {
+  id?: number;
+  permalink_url?: string;
+  title?: string;
+  policy?: string;
+  streamable?: boolean;
+  user?: { username?: string };
+  publisher_metadata?: { artist?: string };
+  artwork_url?: string;
+  duration?: number;
+}
+
+async function expandSoundCloudHydration(
+  url: string,
+  fetchFn: typeof fetch,
+  options: { timeoutMs: number; maxTracks: number },
+  artist: string,
+  thumbnailUrl?: string
+): Promise<ResolvedTrack[]> {
+  const signal = AbortSignal.timeout(options.timeoutMs);
+  try {
+    const response = await fetchFn(url, { signal, redirect: 'error' });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const json = /window\.__sc_hydration\s*=\s*(\[[\s\S]*?\])\s*;?\s*<\/script>/i.exec(html)?.[1];
+    if (!json) return [];
+    const entries = JSON.parse(json) as Array<{
+      hydratable: string;
+      data?: { tracks?: SoundCloudHydrationTrack[]; id?: string };
+    }>;
+    if (!Array.isArray(entries)) return [];
+    const tracks = entries.find((entry) => entry.hydratable === 'playlist')?.data?.tracks;
+    if (!Array.isArray(tracks)) return [];
+    const clientId = entries.find((entry) => entry.hydratable === 'apiClient')?.data?.id;
+    const eligible = tracks.filter((track) => track && track.policy !== 'BLOCK' && track.streamable !== false);
+    const resolved: ResolvedTrack[] = [];
+
+    for (let offset = 0; offset < eligible.length && resolved.length < options.maxTracks; offset += 50) {
+      const batch = eligible.slice(offset, offset + 50);
+      const ids = batch.filter((item) => !item.permalink_url || !item.title)
+        .map((item) => item.id).filter(Number.isSafeInteger);
+      const lookups = new Map<number, SoundCloudHydrationTrack>();
+      if (ids.length && typeof clientId === 'string' && clientId && !signal.aborted) {
+        try {
+          const endpoint = new URL('https://api-v2.soundcloud.com/tracks');
+          endpoint.search = new URLSearchParams({ ids: ids.join(','), client_id: clientId }).toString();
+          const result = await fetchFn(endpoint.toString(), { signal, redirect: 'error' });
+          if (result.ok) {
+            const items: SoundCloudHydrationTrack[] = await result.json();
+            for (const item of items) {
+              if (typeof item?.id === 'number') lookups.set(item.id, item);
+            }
+          }
+        } catch {
+          // Inline tracks are still available when the public lookup fails.
+        }
+      }
+      for (const inline of batch) {
+        if (resolved.length >= options.maxTracks) break;
+        const item = inline.permalink_url && inline.title ? inline : lookups.get(inline.id ?? -1);
+        if (!item?.title || !item.permalink_url || item.policy === 'BLOCK' || item.streamable === false) continue;
+        let parsed: URL;
+        try {
+          parsed = new URL(item.permalink_url);
+        } catch {
+          continue;
+        }
+        if (!SOUNDCLOUD_HOSTS.has(parsed.hostname) || isReservedSoundCloudPath(parsed)) continue;
+        const trackUrl = canonicalSoundCloudUrl(parsed);
+        resolved.push({
+          url: trackUrl,
+          title: item.title,
+          artist: item.user?.username || item.publisher_metadata?.artist || artist,
+          thumbnailUrl: item.artwork_url || thumbnailUrl,
+          durationSec: typeof item.duration === 'number' && item.duration > 0
+            ? Math.round(item.duration / 1000)
+            : undefined,
+          sourceType: 'soundcloud',
+          externalId: trackUrl.slice('https://soundcloud.com/'.length),
+        });
+      }
+    }
+    return resolved;
+  } catch {
+    return [];
+  }
+}
+
 async function resolveSoundCloudSet(
   parsedUrl: URL,
   options: Required<Pick<PlaylistResolverOptions, 'timeoutMs' | 'maxTracks'>> & {
@@ -496,7 +588,8 @@ async function resolveSoundCloudSet(
   const segments = parsedUrl.pathname.split('/').filter(Boolean);
   const artistSlug = segments[0];
   const setSlug = segments[2];
-  const cleanScUrl = `${parsedUrl.origin}/${artistSlug}/sets/${setSlug}`;
+  if (isReservedSoundCloudPath(parsedUrl)) throw new LinkResolutionError(SOUNDCLOUD_ROUTE_ERROR, 422);
+  const cleanScUrl = canonicalSoundCloudUrl(parsedUrl);
   const oembedUrl = `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(cleanScUrl)}`;
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
@@ -516,6 +609,7 @@ async function resolveSoundCloudSet(
         fetchFn,
         options.timeoutMs
       );
+      assertSoundCloudEmbedStatus(res.status);
       if (res.ok) {
         const data = (await res.json()) as Record<string, unknown>;
         if (typeof data.title === 'string' && data.title.trim()) {
@@ -570,21 +664,18 @@ async function resolveSoundCloudSet(
           }
         }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof LinkResolutionError) throw error;
       // Fall back cleanly to slug-derived metadata
     }
   }
 
   const resolvedArtist = authorName ?? humanizeSlug(artistSlug);
-  let setTitle = rawTitle ?? `${humanizeSlug(setSlug)} (Set)`;
-  if (rawTitle && authorName) {
-    const suffix = ` by ${authorName}`;
-    if (rawTitle.toLowerCase().endsWith(suffix.toLowerCase())) {
-      const stripped = rawTitle.slice(0, rawTitle.length - suffix.length).trim();
-      if (stripped) {
-        setTitle = stripped;
-      }
-    }
+  const setTitle = stripSoundCloudAuthor(rawTitle, authorName) ?? `${humanizeSlug(setSlug)} (Set)`;
+  if (fetchFn && embeddedTracks.length === 0) {
+    embeddedTracks = await expandSoundCloudHydration(
+      cleanScUrl, fetchFn, options, resolvedArtist, thumbnailUrl
+    );
   }
 
   if (embeddedTracks.length > 0) {
@@ -658,6 +749,10 @@ async function resolveCandidateItem(
       const listId = extractYouTubePlaylistId(parsed);
       if (listId) {
         return resolveYouTubePlaylist(parsed, listId, options);
+      }
+      if (parsed.hostname === 'on.soundcloud.com') {
+        parsed = await resolveSoundCloudShareUrl(parsed, options.fetchFn ?? globalThis.fetch, options.timeoutMs);
+        candidate = parsed.href;
       }
       if (isSoundCloudSetUrl(parsed)) {
         return resolveSoundCloudSet(parsed, options);

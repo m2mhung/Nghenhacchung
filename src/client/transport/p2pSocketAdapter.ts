@@ -1,3 +1,4 @@
+import { canonicalSoundCloudUrl, isReservedSoundCloudPath, SOUNDCLOUD_HOSTS, SOUNDCLOUD_ROUTE_ERROR } from '../../shared/soundCloudLinks.js';
 import type { TypedClientSocket } from '../context/RoomContext.js';
 import {
   applyMeetingClear,
@@ -115,12 +116,6 @@ const YOUTUBE_HOSTS = new Set([
   'www.youtube-nocookie.com',
 ]);
 
-const SOUNDCLOUD_HOSTS = new Set([
-  'soundcloud.com',
-  'www.soundcloud.com',
-  'm.soundcloud.com',
-  'on.soundcloud.com',
-]);
 
 function randomId(len = 8): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -359,13 +354,14 @@ function resolveMusicLinkFallbackClient(rawUrl: string): ResolvedTrack {
   }
 
   if (SOUNDCLOUD_HOSTS.has(host)) {
+    if (isReservedSoundCloudPath(parsed)) throw new Error(SOUNDCLOUD_ROUTE_ERROR);
     const segs = parsed.pathname.split('/').filter(Boolean);
     if (segs.length === 0 || (host !== 'on.soundcloud.com' && segs.length < 2)) {
       throw new Error('Link SoundCloud cần trỏ tới một bài nhạc cụ thể.');
     }
     return {
-      url: `${parsed.origin}${parsed.pathname}`,
-      title: humanizeFilename(segs[segs.length - 1]),
+      url: canonicalSoundCloudUrl(parsed),
+      title: humanizeFilename(segs[segs[1]?.toLowerCase() === 'sets' ? 2 : (segs[1] ? 1 : 0)] ?? segs[0]),
       artist: segs.length >= 2 ? humanizeFilename(segs[0]) : 'SoundCloud',
       sourceType: 'soundcloud',
       externalId: segs.join('/'),
@@ -427,6 +423,7 @@ async function resolveTrackForP2PCoordinator(
 
   const activeFetch = fetchFn ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
   if (activeFetch) {
+    let validationError: string | undefined;
     try {
       const res = await activeFetch('/api/resolve-link', {
         method: 'POST',
@@ -436,29 +433,16 @@ async function resolveTrackForP2PCoordinator(
       if (res && typeof res.json === 'function') {
         if (res.ok) {
           const data = (await res.json()) as Partial<ResolveLinkResponse>;
-          if (data?.ok && data.track && typeof data.track.url === 'string') {
-            return data.track;
-          }
-        } else if (res.status >= 400 && res.status < 500 && res.status !== 404) {
-          const errData = (await res.json()) as Partial<ResolveLinkResponse>;
-          if (errData && errData.ok === false && typeof errData.error === 'string') {
-            throw new Error(errData.error);
-          }
+          if (data?.ok && data.track && typeof data.track.url === 'string') return data.track;
+        } else if (res.status >= 400 && res.status < 500) {
+          const data = (await res.json()) as Partial<ResolveLinkResponse>;
+          if (data?.ok === false && typeof data.error === 'string') validationError = data.error;
         }
       }
-    } catch (err) {
-      // Re-throw explicit validation errors returned by /api/resolve-link
-      if (
-        err instanceof Error &&
-        (err.message.includes('không') ||
-          err.message.includes('chưa được hỗ trợ') ||
-          err.message.includes('hợp lệ') ||
-          err.message.includes('Giao thức'))
-      ) {
-        throw err;
-      }
-      // Otherwise fall back to offline client-side link resolution
+    } catch {
+      // Offline or no JSON endpoint in a static deployment.
     }
+    if (validationError !== undefined) throw new Error(validationError);
   }
 
   return resolveMusicLinkFallbackClient(trimmed);

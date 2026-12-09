@@ -107,6 +107,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     isMuted,
     autoplayBlocked,
     adapterError,
+    retryPlayback,
     setUserVolume,
     toggleMute,
     unlockAudio,
@@ -134,7 +135,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     feedbackTimerRef.current = window.setTimeout(() => {
       setFeedback(null);
       feedbackTimerRef.current = null;
-    }, 4000);
+    }, feedback.kind === 'error' ? 7000 : 4000);
   }, []);
 
   useEffect(() => {
@@ -575,7 +576,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       ? effectiveDurationSec
       : Math.max(100, Math.ceil(localPositionSec + 15));
 
-  const displayedPositionSec =
+  const displayedPositionSec = adapterError ? 0 :
     effectiveDurationSec > 0
       ? Math.min(Math.max(0, localPositionSec), effectiveDurationSec)
       : Math.max(0, localPositionSec);
@@ -614,6 +615,27 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           data-testid="now-playing-card"
           className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/30 p-2.5"
         >
+          {adapterError && (
+            <div
+              data-testid="player-error-banner"
+              role="alert"
+              className="mb-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-200"
+            >
+              <p>{t(adapterError)}</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <button type="button" data-testid="retry-playback-btn" onClick={retryPlayback}
+                  className="rounded-lg bg-rose-950 px-3 py-2 text-xs font-semibold">
+                  {t('Thử tải lại')}
+                </button>
+                {canControl && queue.length > 0 && (
+                  <button type="button" data-testid="skip-errored-track-btn" onClick={handleSkipNext}
+                    className="rounded-lg bg-rose-950 px-3 py-2 text-xs font-semibold">
+                    {t('Qua bài tiếp')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {currentTrack ? (
             <div className="space-y-2 sm:space-y-2.5">
               {/* Full-Width Track Metadata & Badges */}
@@ -753,14 +775,14 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   type="button"
                   data-testid="play-pause-btn"
                   disabled={
-                    ((!currentTrack && queue.length === 0) || isTabStream || !canControl) &&
+                    !adapterError && ((!currentTrack && queue.length === 0) || isTabStream || !canControl) &&
                     !(autoplayBlocked && isPlaying)
                   }
-                  onClick={handlePlayPauseToggle}
-                  aria-label={isPlaying ? t('Tạm dừng') : t('Phát nhạc')}
+                  onClick={adapterError ? retryPlayback : handlePlayPauseToggle}
+                  aria-label={adapterError ? t('Thử phát lại') : isPlaying ? t('Tạm dừng') : t('Phát nhạc')}
                   className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[38px] sm:flex-none"
                 >
-                  {isPlaying ? (
+                  {isPlaying && !adapterError ? (
                     <>
                       <Pause className="h-4 w-4 shrink-0 fill-current" />
                       <span>{t('Tạm dừng')}</span>
@@ -768,7 +790,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   ) : (
                     <>
                       <Play className="h-4 w-4 shrink-0 fill-current" />
-                      <span>{t('Phát')}</span>
+                      <span>{t(adapterError ? 'Thử phát lại' : 'Phát')}</span>
                     </>
                   )}
                 </button>
@@ -937,16 +959,17 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             </div>
           </form>
 
-          {(feedback || adapterError) && (
+          {feedback && (
             <div
-              role={feedback?.kind === 'error' || adapterError ? 'alert' : 'status'}
+              data-testid="add-music-feedback"
+              role={feedback.kind === 'error' ? 'alert' : 'status'}
               className={`rounded-xl border px-3 py-2 text-xs ${
-                feedback?.kind === 'error' || (!feedback && adapterError)
+                feedback.kind === 'error'
                   ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
                   : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-200'
               }`}
             >
-              {t(feedback ? feedback.text : adapterError ?? '')}
+              {t(feedback.text)}
             </div>
           )}
         </div>

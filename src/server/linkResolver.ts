@@ -1,3 +1,7 @@
+import {
+  canonicalSoundCloudUrl, isReservedSoundCloudPath, SOUNDCLOUD_EMBED_ERROR,
+  SOUNDCLOUD_HOSTS, SOUNDCLOUD_ROUTE_ERROR,
+} from '../shared/soundCloudLinks.js';
 import path from 'node:path';
 import type { ResolvedTrack } from '../shared/types.js';
 import { findDemoTrackByFilename } from './demoTracks.js';
@@ -35,13 +39,6 @@ const YOUTUBE_HOSTS = new Set([
   'music.youtube.com',
   'youtube-nocookie.com',
   'www.youtube-nocookie.com',
-]);
-
-const SOUNDCLOUD_HOSTS = new Set([
-  'soundcloud.com',
-  'www.soundcloud.com',
-  'm.soundcloud.com',
-  'on.soundcloud.com',
 ]);
 
 function humanizeSlug(rawSlug: string): string {
@@ -100,7 +97,8 @@ interface OEmbedResult {
 async function fetchOEmbedSafe(
   oembedEndpoint: string,
   fetchFn: typeof fetch,
-  timeoutMs: number
+  timeoutMs: number,
+  soundCloud = false
 ): Promise<OEmbedResult | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -110,6 +108,7 @@ async function fetchOEmbedSafe(
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
+    if (soundCloud) assertSoundCloudEmbedStatus(response.status);
     if (!response.ok) return null;
     const data = (await response.json()) as Record<string, unknown>;
     return {
@@ -123,11 +122,49 @@ async function fetchOEmbedSafe(
           ? data.thumbnail_url.trim()
           : undefined,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof LinkResolutionError) throw error;
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function assertSoundCloudEmbedStatus(status: number): void {
+  if ([401, 403, 404].includes(status)) throw new LinkResolutionError(SOUNDCLOUD_EMBED_ERROR, 422);
+}
+
+export function stripSoundCloudAuthor(title?: string, author?: string): string | undefined {
+  const suffix = author ? ` by ${author}` : '';
+  if (!title || !suffix || !title.toLowerCase().endsWith(suffix.toLowerCase())) return title;
+  return title.slice(0, -suffix.length).trim() || title;
+}
+
+export async function resolveSoundCloudShareUrl(
+  url: URL, fetchFn: typeof fetch | undefined, timeoutMs: number
+): Promise<URL> {
+  if (isReservedSoundCloudPath(url)) throw new LinkResolutionError(SOUNDCLOUD_ROUTE_ERROR, 422);
+  if (url.hostname !== 'on.soundcloud.com' || !fetchFn) return url;
+
+  const signal = AbortSignal.timeout(timeoutMs);
+  // Only follow redirects to SoundCloud hosts.
+  for (let hops = 0; hops < 5; hops++) {
+    let response: Response;
+    try {
+      response = await fetchFn(canonicalSoundCloudUrl(url), { redirect: 'manual', signal });
+    } catch {
+      return url;
+    }
+    assertSoundCloudEmbedStatus(response.status);
+    const location = response.headers?.get('location');
+    if (!location || response.status < 300 || response.status >= 400) return url;
+    const next = new URL(location, url);
+    if (next.protocol !== 'https:' || next.port || !SOUNDCLOUD_HOSTS.has(next.hostname)) break;
+    if (isReservedSoundCloudPath(next)) throw new LinkResolutionError(SOUNDCLOUD_ROUTE_ERROR, 422);
+    url = next;
+    if (url.hostname !== 'on.soundcloud.com') return url;
+  }
+  throw new LinkResolutionError(SOUNDCLOUD_EMBED_ERROR, 422);
 }
 
 export async function resolveMusicLink(
@@ -225,19 +262,20 @@ export async function resolveMusicLink(
 
   // 2. SoundCloud
   if (SOUNDCLOUD_HOSTS.has(host)) {
+    parsed = await resolveSoundCloudShareUrl(parsed, fetchFn, timeoutMs);
     const segments = parsed.pathname.split('/').filter(Boolean);
-    if (segments.length === 0 || (host !== 'on.soundcloud.com' && segments.length < 2)) {
+    if (segments.length === 0 || (parsed.hostname !== 'on.soundcloud.com' && segments.length < 2)) {
       throw new LinkResolutionError('Link SoundCloud cần trỏ tới một bài nhạc cụ thể.');
     }
-    const cleanScUrl = `${parsed.origin}${parsed.pathname}`;
+    const cleanScUrl = canonicalSoundCloudUrl(parsed);
     const oembedUrl = `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(cleanScUrl)}`;
-    const meta = fetchFn ? await fetchOEmbedSafe(oembedUrl, fetchFn, timeoutMs) : null;
-    const trackSlug = segments[segments.length - 1];
+    const meta = fetchFn ? await fetchOEmbedSafe(oembedUrl, fetchFn, timeoutMs, true) : null;
+    const trackSlug = segments[segments[1]?.toLowerCase() === 'sets' ? 2 : (segments[1] ? 1 : 0)];
     const artistSlug = segments.length >= 2 ? segments[0] : 'SoundCloud';
 
     return {
       url: cleanScUrl,
-      title: meta?.title ?? humanizeSlug(trackSlug),
+      title: stripSoundCloudAuthor(meta?.title, meta?.authorName) ?? humanizeSlug(trackSlug),
       artist: meta?.authorName ?? humanizeSlug(artistSlug),
       thumbnailUrl: meta?.thumbnailUrl,
       sourceType: 'soundcloud',

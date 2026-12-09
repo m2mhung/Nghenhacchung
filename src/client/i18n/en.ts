@@ -371,6 +371,20 @@ export const EN: Record<string, string> = {
   'Không thể kết nối tới SoundCloud Widget API.': "Couldn't connect to the SoundCloud Widget API.",
   'Không thể khởi tạo trình phát SoundCloud.': "Couldn't start the SoundCloud player.",
   'Không thể phát bài nhạc SoundCloud này.': "Couldn't play this SoundCloud track.",
+  'Thử phát lại': 'Retry playback',
+  'Thử tải lại': 'Reload player',
+  'Qua bài tiếp': 'Skip to next track',
+  'Không thể tải bài nhạc.': "Couldn't load the track.",
+  'Liên kết SoundCloud này là danh sách cá nhân hoá (Discover/You) hoặc trang danh mục cần đăng nhập riêng, không hỗ trợ nhúng phát chung. Hãy dán link bài hát hoặc playlist (Set) SoundCloud công khai.':
+    'This SoundCloud link is a personalized playlist or an account page that cannot be embedded. Paste a public SoundCloud track or set.',
+  'Bài nhạc hoặc playlist SoundCloud này ở chế độ riêng tư, không tồn tại hoặc không cho phép nhúng phát ngoài SoundCloud.':
+    'This SoundCloud track or set is private, unavailable, or cannot be embedded.',
+  'Không thể tải trình phát SoundCloud cho liên kết này. Vui lòng kiểm tra lại link công khai.':
+    "Couldn't load the SoundCloud player for this link. Check that the link is public.",
+  'Không thể phát nguồn nhạc SoundCloud này (liên kết riêng tư, bị giới hạn hoặc không cho phép nhúng).':
+    "Couldn't play this SoundCloud link. It may be private, restricted, or unavailable for embedding.",
+  'Danh sách hoặc bài nhạc SoundCloud này không có luồng âm thanh công khai để phát.':
+    'This SoundCloud track or set has no public audio stream.',
   'Lỗi kết nối khung phát SoundCloud.': 'SoundCloud player connection error.',
   'Không có môi trường trình duyệt để tải YouTube API.': 'No browser environment to load the YouTube API.',
   'Quá thời gian tải trình phát YouTube.': 'The YouTube player took too long to load.',

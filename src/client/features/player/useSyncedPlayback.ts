@@ -79,6 +79,7 @@ export interface UseSyncedPlaybackResult {
   autoplayBlocked: boolean;
   resyncFlash: boolean;
   adapterError: string | null;
+  retryPlayback: () => void;
   setUserVolume: (nextVolume: number) => void;
   toggleMute: () => void;
   unlockAudio: () => Promise<void>;
@@ -106,6 +107,12 @@ export function useSyncedPlayback({
   const [autoplayBlocked, setAutoplayBlocked] = useState<boolean>(false);
   const [resyncFlash, setResyncFlash] = useState<boolean>(false);
   const [adapterError, setAdapterError] = useState<string | null>(null);
+  const adapterErrorRef = useRef<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const updateAdapterError = useCallback((message: string | null) => {
+    adapterErrorRef.current = message;
+    setAdapterError(message);
+  }, []);
 
   const activeSleepFadeFactor = clamp01(
     sleepFadeFactorOverride ?? sleepTimer.sleepFadeFactor,
@@ -300,7 +307,7 @@ export function useSyncedPlayback({
       setLocalPositionSec(0);
       setDurationSec(0);
       setAutoplayBlocked(false);
-      setAdapterError(null);
+      updateAdapterError(null);
       endedEmittedTrackIdRef.current = null;
       return;
     }
@@ -322,7 +329,7 @@ export function useSyncedPlayback({
       const opId = ++loadOpSeqRef.current;
       isLoadingTrackRef.current = true;
       endedEmittedTrackIdRef.current = null;
-      setAdapterError(null);
+      updateAdapterError(null);
       setDurationSec(
         typeof track.durationSec === 'number' && track.durationSec > 0 ? track.durationSec : 0
       );
@@ -356,18 +363,24 @@ export function useSyncedPlayback({
             }
           },
           onTimeUpdate: (pos) => {
+            if (adapterErrorRef.current !== null) {
+              if (pos <= 0 || !playbackRef.current?.isPlaying) return;
+              updateAdapterError(null);
+            }
             if (Date.now() - lastUserSeekAtMsRef.current > 250) {
               setLocalPositionSec(pos);
             }
           },
           onAutoplayBlocked: () => {
-            setAutoplayBlocked(true);
+            if (adapterErrorRef.current === null) setAutoplayBlocked(true);
           },
           onAutoplayResumed: () => {
             setAutoplayBlocked(false);
           },
           onError: (msg) => {
-            setAdapterError(msg);
+            updateAdapterError(msg);
+            setLocalPositionSec(0);
+            setAutoplayBlocked(false);
           },
         });
         adapterRef.current = adapter;
@@ -376,10 +389,20 @@ export function useSyncedPlayback({
       loadedTrackIdRef.current = track.id;
 
       void (async () => {
-        await adapter.load(track, initialTargetSec);
+        try {
+          await adapter.load(track, initialTargetSec);
+        } catch (error) {
+          if (opId !== loadOpSeqRef.current) return;
+          updateAdapterError(error instanceof Error ? error.message : 'Không thể tải bài nhạc.');
+        }
         if (opId !== loadOpSeqRef.current) return;
 
         isLoadingTrackRef.current = false;
+        if (adapterErrorRef.current !== null) {
+          setLocalPositionSec(0);
+          setAutoplayBlocked(false);
+          return;
+        }
         const latestPb = playbackRef.current;
         if (!latestPb || !latestPb.currentTrack || latestPb.currentTrack.id !== track.id) {
           return;
@@ -440,7 +463,7 @@ export function useSyncedPlayback({
     }
 
     // Same track already loaded (or currently loading): reconcile play/pause & immediate transition seek
-    if (isLoadingTrackRef.current || !existingAdapter) {
+    if (adapterErrorRef.current !== null || isLoadingTrackRef.current || !existingAdapter) {
       return;
     }
 
@@ -488,6 +511,8 @@ export function useSyncedPlayback({
     updatedAtServerMs,
     playbackRate,
     adapterFactory,
+    retryCount,
+    updateAdapterError,
     stageContainerRef,
     destroyCurrentAdapter,
     resetAppliedPlaybackRate,
@@ -499,6 +524,7 @@ export function useSyncedPlayback({
   // - > 600ms: immediate seekTo(targetSec) + reset playbackRate = 1.0
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (adapterErrorRef.current !== null) return;
       const pb = playbackRef.current;
       const adapter = adapterRef.current;
       if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) {
@@ -558,7 +584,7 @@ export function useSyncedPlayback({
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const resumeIfNeeded = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (adapterErrorRef.current !== null || document.visibilityState !== 'visible') return;
       const pb = playbackRef.current;
       const adapter = adapterRef.current;
       if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) return;
@@ -595,6 +621,7 @@ export function useSyncedPlayback({
   // Smooth UI time display refresh (250ms)
   useEffect(() => {
     const uiTimer = window.setInterval(() => {
+      if (adapterErrorRef.current !== null) return;
       const pb = playbackRef.current;
       const adapter = adapterRef.current;
       if (!pb || !pb.currentTrack) return;
@@ -640,10 +667,17 @@ export function useSyncedPlayback({
     });
   }, []);
 
+  const retryPlayback = useCallback(() => {
+    void unlockPlatformAudio();
+    loadedTrackIdRef.current = null;
+    updateAdapterError(null);
+    setRetryCount((count) => count + 1);
+  }, [updateAdapterError]);
+
   const unlockAudio = useCallback(async () => {
     const pb = playbackRef.current;
     const adapter = adapterRef.current;
-    if (!pb || !pb.currentTrack || !adapter) {
+    if (adapterErrorRef.current !== null || !pb || !pb.currentTrack || !adapter) {
       await unlockPlatformAudio();
       setAutoplayBlocked(false);
       return;
@@ -680,7 +714,7 @@ export function useSyncedPlayback({
   const seekToPosition = useCallback(
     (positionSec: number) => {
       const pb = playbackRef.current;
-      if (!pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
+      if (adapterErrorRef.current !== null || !pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
         return;
       }
       const safeSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
@@ -711,8 +745,8 @@ export function useSyncedPlayback({
 
     syncMediaSession({
       track,
-      isPlaying: Boolean(activePb?.isPlaying && track),
-      positionSec: estimatedPos,
+      isPlaying: Boolean(!adapterError && activePb?.isPlaying && track),
+      positionSec: adapterError ? 0 : estimatedPos,
       durationSec: effectiveDur,
       playbackRate: activePb?.playbackRate ?? 1,
       socket,
@@ -746,6 +780,7 @@ export function useSyncedPlayback({
     durationSec,
     playbackRate,
     socket,
+    adapterError,
     seekToPosition,
   ]);
 
@@ -759,6 +794,7 @@ export function useSyncedPlayback({
     autoplayBlocked,
     resyncFlash,
     adapterError,
+    retryPlayback,
     setUserVolume,
     toggleMute,
     unlockAudio,
