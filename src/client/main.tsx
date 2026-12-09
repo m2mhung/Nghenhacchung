@@ -7,6 +7,7 @@ import { registerServiceWorker } from './features/pwa/index.js';
 import { SleepTimerProvider } from './features/sleep-timer/index.js';
 import { initThemeStore } from './features/theme/themeStore.js';
 import { initAccount } from './features/account/accountStore.js';
+import { AppVersionBadge } from './features/AppVersionBadge.js';
 
 void registerServiceWorker();
 initThemeStore();
@@ -22,6 +23,7 @@ createRoot(rootEl).render(
     <SleepTimerProvider>
       <RoomProvider>
         <App />
+        <AppVersionBadge />
       </RoomProvider>
     </SleepTimerProvider>
   </React.StrictMode>
