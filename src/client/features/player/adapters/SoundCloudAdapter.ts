@@ -181,14 +181,14 @@ export class SoundCloudAdapter implements PlayerAdapter {
         this.widget = widget;
         const events = sc.Widget.Events;
         const isActive = () => isCurrent() && !this.failed;
-        const onStarted = () => {
+        const onStarted = (checkPosition: boolean) => {
           this.clearAutoplayTimer();
           if (this.hasPlayedOnce) return;
           this.hasPlayedOnce = true;
           this.callbacks.onAutoplayResumed?.();
           const target = this.postPlaySeekSec;
           this.postPlaySeekSec = null;
-          if (target !== null) {
+          if (checkPosition && target !== null) {
             widget.getPosition((ms) => {
               if (isActive() && Math.abs(ms / 1000 - target) > 1) this.seekTo(target);
             });
@@ -221,14 +221,14 @@ export class SoundCloudAdapter implements PlayerAdapter {
           else onReady();
         });
         if (typeof events.PLAY === 'string') {
-          widget.bind(events.PLAY, () => { if (isActive()) onStarted(); });
+          widget.bind(events.PLAY, () => { if (isActive()) onStarted(true); });
         }
         widget.bind(events.PLAY_PROGRESS, (e) => {
           if (!isActive()) return;
           this.clearAutoplayTimer();
           if (typeof e?.currentPosition === 'number' && Number.isFinite(e.currentPosition)) {
             this.currentPositionSec = e.currentPosition / 1000;
-            if (e.currentPosition > 0) onStarted();
+            if (e.currentPosition > 0) onStarted(false);
             this.callbacks.onTimeUpdate?.(this.currentPositionSec);
           }
         });

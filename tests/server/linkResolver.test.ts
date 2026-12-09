@@ -147,3 +147,37 @@ describe('linkResolver', () => {
     }
   });
 });
+
+describe('SoundCloud availability', () => {
+  it.each(['discover/sets/personalized-tracks::123', 'you/likes', 'stream', 'search',
+    'artist/sets', 'artist/followers', 'artist/station%3A%3A1'])('rejects %s before fetching', async (path) => {
+    const fetchFn = vi.fn();
+    await expect(resolveMusicLink(`https://soundcloud.com/${path}`, { fetchFn }))
+      .rejects.toMatchObject({ name: 'LinkResolutionError', statusCode: 422 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404])('rejects explicit SoundCloud HTTP %i', async (status) => {
+    const fetchFn = vi.fn(async () => new Response(null, { status }));
+    await expect(resolveMusicLink('https://soundcloud.com/forss/flickermood', { fetchFn }))
+      .rejects.toMatchObject({ statusCode: 422 });
+  });
+
+  it('canonicalizes mobile share redirects and strips the oEmbed author suffix', async () => {
+    const fetchFn = vi.fn(async (input: string) => input.includes('on.soundcloud.com')
+      ? Response.redirect('https://m.soundcloud.com/forss/flickermood/s-token/?utm_source=share')
+      : Response.json({ title: 'Flickermood by Forss', author_name: 'Forss' }));
+    await expect(resolveMusicLink('https://on.soundcloud.com/code', { fetchFn: fetchFn as typeof fetch }))
+      .resolves.toMatchObject({
+        url: 'https://soundcloud.com/forss/flickermood/s-token',
+        title: 'Flickermood', artist: 'Forss',
+      });
+  });
+
+  it('rejects a short share redirect to a personalized route', async () => {
+    const fetchFn = vi.fn(async () => Response.redirect('https://soundcloud.com/you/likes'));
+    await expect(resolveMusicLink('https://on.soundcloud.com/code', { fetchFn }))
+      .rejects.toMatchObject({ statusCode: 422 });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});

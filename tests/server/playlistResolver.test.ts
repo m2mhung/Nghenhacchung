@@ -341,3 +341,46 @@ describe('playlistResolver & api/resolve-playlist', () => {
     }
   });
 });
+
+describe('SoundCloud public set hydration', () => {
+  const setUrl = 'https://soundcloud.com/forss/sets/soulhack';
+  it.each([401, 403, 404])('rejects explicit SoundCloud HTTP %i without loading HTML', async (status) => {
+    const fetchFn = vi.fn(async () => new Response(null, { status }));
+    await expect(resolvePlaylistOrLinks(setUrl, { fetchFn })).rejects.toMatchObject({ statusCode: 422 });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('expands stubs in playlist order, skips blocked tracks and caps the result at 50', async () => {
+    const track = (id: number) => ({
+      id, permalink_url: `https://m.soundcloud.com/forss/track-${id}/`,
+      title: `Track ${id}`, duration: 2300, user: { username: 'Forss' },
+      ...(id === 2 ? { policy: 'BLOCK' } : {}),
+    });
+    const fetchFn: typeof fetch = vi.fn(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/oembed') {
+        return Response.json({ title: 'Soulhack by Forss', author_name: 'Forss', thumbnail_url: 'cover.jpg' });
+      }
+      if (url.hostname === 'api-v2.soundcloud.com') {
+        const ids = url.searchParams.get('ids')!.split(',').map(Number);
+        expect(ids.length).toBeLessThanOrEqual(50);
+        expect(url.searchParams.get('client_id')).toBe('fixture-client');
+        return Response.json(ids.reverse().map(track));
+      }
+      const tracks = [track(1), ...Array.from({ length: 55 }, (_, index) => ({ id: index + 2 }))];
+      return new Response(`<script>window.__sc_hydration = ${JSON.stringify([
+        { hydratable: 'apiClient', data: { id: 'fixture-client' } },
+        { hydratable: 'playlist', data: { tracks } },
+      ])};</script>`);
+    });
+    const result = await resolvePlaylistOrLinks(setUrl, { fetchFn });
+    expect(result.playlistTitle).toBe('Soulhack');
+    expect(result.tracks.map((item) => item.title)).toEqual([
+      'Track 1', ...Array.from({ length: 49 }, (_, index) => `Track ${index + 3}`),
+    ]);
+    expect(result.tracks[0]).toMatchObject({
+      url: 'https://soundcloud.com/forss/track-1', artist: 'Forss',
+      thumbnailUrl: 'cover.jpg', durationSec: 2, externalId: 'forss/track-1',
+    });
+  });
+});

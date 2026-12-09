@@ -57,6 +57,26 @@ describe('WebRTC P2P Virtual Socket, Failover & 64KB Chunked File Share', () => 
     vi.restoreAllMocks();
   });
 
+  it('preserves resolver validation errors and rejects reserved SoundCloud paths offline', async () => {
+    const net = createInMemoryP2PNetwork();
+    const fetchFn = vi.fn<typeof fetch>();
+    const hostSocket = createP2PSocketAdapter({ driver: net.createDriver(), fetchFn });
+    activeSockets.push(hostSocket);
+    expect((await emitAsync<RoomJoinAck>(hostSocket, 'room:join', {
+      roomId: 'r-7k2', userId: 'minh', nickname: 'Minh',
+    })).ok).toBe(true);
+    for (const status of [400, 403, 404, 422]) {
+      fetchFn.mockResolvedValueOnce(Response.json({ ok: false, error: 'SoundCloud unavailable' }, { status }));
+      await expect(emitAsync(hostSocket, 'queue:add', { url: 'https://soundcloud.com/forss/flickermood' }))
+        .resolves.toMatchObject({ ok: false, error: 'SoundCloud unavailable' });
+    }
+    fetchFn.mockRejectedValue(new TypeError('Offline'));
+    await expect(emitAsync(hostSocket, 'queue:add', { url: 'https://soundcloud.com/you/likes' }))
+      .resolves.toMatchObject({ ok: false, error: expect.stringContaining('danh sách cá nhân hoá') });
+    await expect(emitAsync(hostSocket, 'queue:add', { url: 'https://soundcloud.com/forss/flickermood' }))
+      .resolves.toMatchObject({ ok: true, track: { title: 'Flickermood' } });
+  });
+
   it('generates unambiguous short r-xxx room codes in sanitizeP2PRoomId while supporting r-xxx and legacy phong-xxxx peer IDs', () => {
     for (let i = 0; i < 64; i += 1) {
       const id = sanitizeP2PRoomId();

@@ -197,6 +197,50 @@ describe('Multi-Source Player Adapters', () => {
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['error', 'timeout', 'empty'] as const)('SoundCloudAdapter stops on %s and ignores stale widget events', async (failure) => {
+    vi.useFakeTimers();
+    const handlers = new Map<string, () => void>();
+    const widgetPlay = vi.fn();
+    const widgetSeek = vi.fn();
+    const onError = vi.fn();
+    window.SC = { Widget: Object.assign(() => ({
+      bind: (event: string, callback: () => void) => { handlers.set(event, callback); },
+      unbind: vi.fn(), load: vi.fn(), play: widgetPlay, pause: vi.fn(), seekTo: widgetSeek,
+      setVolume: vi.fn(), getDuration: vi.fn(), getPosition: vi.fn(), isPaused: vi.fn(),
+      getSounds: (callback: (sounds: unknown) => void) => callback([]),
+    }), { Events: {
+      READY: 'ready', PLAY: 'play', PAUSE: 'pause', SEEK: 'seek',
+      PLAY_PROGRESS: 'progress', ERROR: 'error', FINISH: 'finish',
+    } }) };
+    const adapter = new SoundCloudAdapter(container, { onError });
+    try {
+      const loaded = adapter.load({
+        id: 'sc-error', url: 'https://soundcloud.com/forss/flickermood',
+        title: 'Flickermood', sourceType: 'soundcloud', addedBy: 'Minh', addedAt: Date.now(),
+      });
+      await Promise.resolve();
+      adapter.seekTo(7);
+      if (failure === 'timeout') {
+        await vi.advanceTimersByTimeAsync(5999);
+        expect(onError).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        handlers.get(failure === 'empty' ? 'ready' : 'error')?.();
+      }
+      await loaded;
+      expect(onError).toHaveBeenCalledTimes(1);
+      adapter.seekTo(8);
+      await adapter.play();
+      handlers.get('ready')?.();
+      expect(adapter.getCurrentTime()).toBe(0);
+      expect(widgetPlay).not.toHaveBeenCalled();
+      expect(widgetSeek).not.toHaveBeenCalled();
+    } finally {
+      adapter.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('SoundCloudAdapter converts seconds <-> milliseconds for SC.Widget and handles PLAY_PROGRESS & FINISH', async () => {
     const widgetPlay = vi.fn();
     const widgetPause = vi.fn();
@@ -221,7 +265,7 @@ describe('Multi-Source Player Adapters', () => {
           setVolume: widgetSetVolume,
           getPosition: (cb: (ms: number) => void) => cb(19_500),
           getDuration: (cb: (ms: number) => void) => cb(185_000),
-          isPaused: (cb: (paused: boolean) => void) => cb(false),
+          isPaused: (cb: (paused: boolean) => void) => cb(true),
         }),
         {
           Events: {
@@ -238,7 +282,9 @@ describe('Multi-Source Player Adapters', () => {
     };
 
     const onEnded = vi.fn();
-    const adapter = new SoundCloudAdapter(container, { onEnded });
+    const onAutoplayBlocked = vi.fn();
+    const onAutoplayResumed = vi.fn();
+    const adapter = new SoundCloudAdapter(container, { onEnded, onAutoplayBlocked, onAutoplayResumed });
     const scTrack: TrackItem = {
       id: 'sc-1',
       url: 'https://soundcloud.com/chillhopdotcom/warm-breeze',
@@ -255,8 +301,22 @@ describe('Multi-Source Player Adapters', () => {
     adapter.setVolume(0.5);
     expect(widgetSetVolume).toHaveBeenCalledWith(50);
 
-    await adapter.play();
-    expect(widgetPlay).toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      await adapter.play();
+      expect(widgetPlay).toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(onAutoplayBlocked).toHaveBeenCalledTimes(1);
+      boundHandlers.get('play')?.();
+      expect(onAutoplayResumed).toHaveBeenCalledTimes(1);
+      expect(widgetSeekTo.mock.calls.filter(([ms]) => ms === 7250)).toHaveLength(2);
+      adapter.recoverAudioOutput({ phase: 'post-settle', effectiveVolume: 0.5 });
+      expect(widgetSetVolume).toHaveBeenNthCalledWith(widgetSetVolume.mock.calls.length - 1, 49);
+      expect(widgetSetVolume).toHaveBeenLastCalledWith(50);
+      expect(widgetPlay).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
 
     adapter.seekTo(22.4);
     expect(widgetSeekTo).toHaveBeenCalledWith(22400);

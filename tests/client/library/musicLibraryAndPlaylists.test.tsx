@@ -636,3 +636,23 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
     warnSpy.mockRestore();
   });
 });
+
+describe('SoundCloud batch import failures', () => {
+  it.each([400, 403, 404, 409, 422])('preserves server validation messages for HTTP %i', async (status) => {
+    const { importBatchLinksClient } = await import('../../../src/client/features/library/batchLinkImporter.js');
+    const result = await importBatchLinksClient('https://soundcloud.com/forss/sets/soulhack', {
+      fetchFn: vi.fn(async () => Response.json({ error: 'SoundCloud unavailable' }, { status })),
+    });
+    expect(result).toEqual({ ok: false, tracks: [], error: 'SoundCloud unavailable' });
+  });
+
+  it('rejects personalized links while offline and keeps public set fallback', async () => {
+    const { importBatchLinksClient } = await import('../../../src/client/features/library/batchLinkImporter.js');
+    const fetchFn = vi.fn(async () => { throw new TypeError('Offline'); });
+    const invalid = await importBatchLinksClient('https://soundcloud.com/discover/sets/personalized-tracks::123', { fetchFn });
+    expect(invalid).toMatchObject({ ok: false, tracks: [] });
+    expect(invalid.error).toContain('danh sách cá nhân hoá');
+    await expect(importBatchLinksClient('https://soundcloud.com/forss/sets/soulhack', { fetchFn }))
+      .resolves.toMatchObject({ ok: true, tracks: [{ title: 'Soulhack (Set)' }] });
+  });
+});

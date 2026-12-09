@@ -161,6 +161,37 @@ function makeRoomContextValue(
 }
 
 describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
+  it('holds a failed adapter at zero, shows the error and reloads on retry', async () => {
+    const currentTrack: TrackItem = {
+      id: 'sc-failure', url: 'https://soundcloud.com/forss/flickermood',
+      title: 'Flickermood', addedBy: 'Minh', addedAt: Date.now(), sourceType: 'soundcloud',
+    };
+    const { ctx } = makeRoomContextValue({}, { playback: {
+      currentTrack, isPlaying: true, positionSec: 0, updatedAtServerMs: Date.now(), playbackRate: 1,
+    } });
+    const adapter = createMockAdapter('soundcloud');
+    const factory: AdapterFactory = (_source, _container, callbacks) => {
+      adapter.loadSpy.mockImplementationOnce(async () => callbacks?.onError?.('Widget failed'));
+      return adapter;
+    };
+    vi.useFakeTimers();
+    try {
+      render(<RoomContext.Provider value={ctx}><PlayerWorkspace adapterFactory={factory} /></RoomContext.Provider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(screen.getByTestId('now-playing-card')).toContainElement(screen.getByRole('alert'));
+      expect(screen.getByTestId('playback-time')).toHaveTextContent('00:00 / 00:00');
+      expect(screen.getByTestId('play-pause-btn')).toHaveAccessibleName('Thử phát lại');
+      expect(adapter.playSpy).not.toHaveBeenCalled();
+      expect(adapter.seekSpy).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('play-pause-btn'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(adapter.loadSpy).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId('player-error-banner')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   beforeEach(() => {
     window.localStorage.clear();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
