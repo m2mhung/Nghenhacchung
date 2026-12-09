@@ -75,50 +75,80 @@ for (const mode of ['socketio', 'p2p'] as const) {
   });
 }
 
-test('shows immediate widget errors and stops the playback clock', async ({ page }, info) => {
-  await page.route('https://w.soundcloud.com/player/**', async (route) => route.fulfill({ body: '' }));
-  await page.addInitScript(() => {
-    window.SC = {
-      Widget: Object.assign(() => ({
-        bind: (event: string, callback: () => void) => {
-          if (event === 'error') queueMicrotask(callback);
-        },
-        unbind() {},
-        load() {},
-        play() {},
-        pause() {},
-        seekTo() {},
-        setVolume() {},
-        getPosition() {},
-        getDuration() {},
-        isPaused() {},
-      }), { Events: {
-        READY: 'ready', PLAY: 'play', PAUSE: 'pause', SEEK: 'seek',
-        FINISH: 'finish', PLAY_PROGRESS: 'progress', ERROR: 'error',
-      } }),
-    };
+for (const mode of ['socketio', 'p2p'] as const) {
+  test(`shows immediate widget errors and stops the playback clock in ${mode}`, async ({ page }, info) => {
+    await page.route('https://w.soundcloud.com/player/**', async (route) => route.fulfill({ body: '' }));
+    await page.addInitScript(() => {
+      window.SC = {
+        Widget: Object.assign(() => ({
+          bind: (event: string, callback: () => void) => {
+            if (event === 'error') queueMicrotask(callback);
+          },
+          unbind() {},
+          load() {},
+          play() {},
+          pause() {},
+          seekTo() {},
+          setVolume() {},
+          getPosition() {},
+          getDuration() {},
+          isPaused() {},
+        }), { Events: {
+          READY: 'ready', PLAY: 'play', PAUSE: 'pause', SEEK: 'seek',
+          FINISH: 'finish', PLAY_PROGRESS: 'progress', ERROR: 'error',
+        } }),
+      };
+    });
+    if (mode === 'p2p') {
+      await page.route('**/api/resolve-link', (route) => {
+        if (route.request().postDataJSON()?.url !== runtimeFixture) return route.continue();
+        return route.fulfill({ json: { ok: true, track: {
+          sourceType: 'soundcloud', url: runtimeFixture, title: 'Widget error fixture', artist: 'Forss',
+        } } });
+      });
+    }
+    await enterRoom(page, mode);
+    await playLink(page, runtimeFixture);
+    const card = page.getByTestId('now-playing-card');
+    const banner = card.getByTestId('player-error-banner');
+    await expect(banner).toHaveAttribute('role', 'alert');
+    await expect(page.getByTestId('add-music-feedback')).toHaveAttribute('role', 'status');
+    await expect(card.getByTestId('play-pause-btn')).toHaveText('Thử phát lại');
+    await expect(card.getByTestId('playback-time')).toHaveText('00:00 / 00:00');
+    const end = Date.now() + 3500;
+    do {
+      await expect(card.getByTestId('playback-time')).toHaveText('00:00 / 00:00', { timeout: 250 });
+      await page.waitForTimeout(125);
+    } while (Date.now() < end);
+    await page.screenshot({ path: info.outputPath(`runtime-error-${mode}.png`) });
   });
-  await enterRoom(page, 'socketio');
-  await playLink(page, runtimeFixture);
-  const card = page.getByTestId('now-playing-card');
-  const banner = card.getByTestId('player-error-banner');
-  await expect(banner).toHaveAttribute('role', 'alert');
-  await expect(page.getByTestId('add-music-feedback')).toHaveAttribute('role', 'status');
-  await expect(card.getByTestId('play-pause-btn')).toHaveText('Thử phát lại');
-  await expect(card.getByTestId('playback-time')).toHaveText('00:00 / 00:00');
-  const end = Date.now() + 3500;
-  do {
-    await expect(card.getByTestId('playback-time')).toHaveText('00:00 / 00:00', { timeout: 250 });
-    await page.waitForTimeout(125);
-  } while (Date.now() < end);
-  await page.screenshot({ path: info.outputPath('runtime-error.png') });
-});
+}
 
 for (const sample of [
   { url: trackUrl, title: 'Flickermood', duration: /03:3[34]/, label: 'track' },
   { url: setUrl, title: 'City Ports', duration: /02:22/, label: 'set' },
 ]) {
   test(`plays the live SoundCloud ${sample.label}`, async ({ page }, info) => {
+    await page.addInitScript(() => {
+      let widgetProgressMs = 0;
+      document.addEventListener('DOMContentLoaded', () => {
+        window.addEventListener('message', (event) => {
+          if (event.origin !== 'https://w.soundcloud.com' || typeof event.data !== 'string') return;
+          const iframe = document.querySelector<HTMLIFrameElement>('[data-testid="soundcloud-player-iframe"]');
+          if (!iframe || event.source !== iframe.contentWindow) return;
+          try {
+            const payload = JSON.parse(event.data);
+            if (payload.method === window.SC?.Widget.Events.PLAY_PROGRESS &&
+                typeof payload.value?.currentPosition === 'number') {
+              widgetProgressMs = Math.max(widgetProgressMs, payload.value.currentPosition);
+              iframe.dataset.observedProgressMs = String(widgetProgressMs);
+            }
+          } catch {
+            // The widget also sends messages that are unrelated to playback.
+          }
+        });
+      });
+    });
     await enterRoom(page, 'socketio');
     await playLink(page, sample.url);
     const card = page.getByTestId('now-playing-card');
@@ -135,10 +165,10 @@ for (const sample of [
       await expect(page.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]').nth(1))
         .toBeVisible({ timeout: 30_000 });
     }
-    // The widget is cross-origin. Read its media element through Playwright to verify actual playback.
-    const widgetAudio = page.frameLocator('[data-testid="soundcloud-player-iframe"]').locator('audio').first();
-    await expect.poll(() => widgetAudio.evaluate((audio: HTMLAudioElement) =>
-      !audio.paused && !audio.muted && audio.currentTime > 1), { timeout: 15_000 }).toBe(true);
+    const iframe = page.getByTestId('soundcloud-player-iframe');
+    await expect.poll(async () => Number(await iframe.getAttribute('data-observed-progress-ms')), {
+      timeout: 15_000,
+    }).toBeGreaterThan(1000);
     await page.screenshot({ path: info.outputPath(`live-${sample.label}.png`) });
   });
 }

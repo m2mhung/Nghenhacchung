@@ -77,6 +77,7 @@ export function isPlaylistOrMultiLinkInput(rawInput: string): boolean {
     ) {
       return true;
     }
+    if (host === 'on.soundcloud.com') return true;
     if (SOUNDCLOUD_HOSTS.has(host)) {
       const segments = parsed.pathname.split('/').filter(Boolean);
       if (segments.length >= 3 && segments[1].toLowerCase() === 'sets') {

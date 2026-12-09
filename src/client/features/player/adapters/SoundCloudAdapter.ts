@@ -31,6 +31,7 @@ export function loadSoundCloudWidgetApi(): Promise<SoundCloudGlobalNamespace> {
     }
 
     let settled = false;
+    let injectedScript: HTMLScriptElement | undefined;
     const finishResolve = (sc: SoundCloudGlobalNamespace) => {
       if (settled) return;
       settled = true;
@@ -43,6 +44,7 @@ export function loadSoundCloudWidgetApi(): Promise<SoundCloudGlobalNamespace> {
       if (settled) return;
       settled = true;
       soundCloudApiPromise = null;
+      injectedScript?.remove();
       window.clearInterval(pollTimer);
       window.clearTimeout(timeoutTimer);
       reject(err);
@@ -67,6 +69,7 @@ export function loadSoundCloudWidgetApi(): Promise<SoundCloudGlobalNamespace> {
     );
     if (!existingScript) {
       const script = document.createElement('script');
+      injectedScript = script;
       script.src = SOUNDCLOUD_WIDGET_API_URL;
       script.async = true;
       script.dataset.nncSoundcloudApi = 'true';
