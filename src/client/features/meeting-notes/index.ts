@@ -27,3 +27,12 @@ export {
   type MeetingMinutesModalProps,
   type MeetingModalTab,
 } from './MeetingMinutesModal.js';
+
+export * from './audioPcmChunker.js';
+export * from './offlineNotesStore.js';
+export {
+  DEFAULT_OFFLINE_WHISPER_MODEL,
+  OfflineWhisperEngine,
+  offlineWhisperEngine,
+  type OfflineSttMockAdapter,
+} from './offlineWhisperEngine.js';

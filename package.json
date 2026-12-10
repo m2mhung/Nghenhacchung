@@ -6,11 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server/index.ts --dev",
-    "build": "tsc --noEmit && vite build && node scripts/generate-static-demo-tracks.mjs",
+    "build": "tsc --noEmit && node scripts/copy-ort-wasm.mjs && vite build && node scripts/generate-static-demo-tracks.mjs",
     "start": "tsx src/server/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "verify:ui": "node scripts/verify-ui.mjs"
+    "verify:ui": "node scripts/verify-ui.mjs",
+    "predev": "node scripts/copy-ort-wasm.mjs"
   },
   "dependencies": {
     "cors": "^2.8.6",
@@ -26,6 +27,7 @@
     "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^3.8.1",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",

@@ -170,6 +170,36 @@ export function createDefaultRoomMeetingNotes(roomName?: string): RoomMeetingNot
   };
 }
 
+export function normalizeMeetingTranscriptSource(raw: unknown): MeetingTranscriptSource {
+  switch (raw) {
+    case 'manual':
+    case 'livestream':
+    case 'file':
+    case 'offline-mic':
+      return raw;
+    default:
+      return 'speech';
+  }
+}
+
+function isLiveTranscriptSource(source: MeetingTranscriptSource): boolean {
+  return source === 'speech' || source === 'livestream' || source === 'offline-mic';
+}
+
+export function getMeetingSourceBadgeLabelVi(source: MeetingTranscriptSource): string {
+  return {
+    speech: '🎙 Giọng nói',
+    'offline-mic': '🎙 Mic Offline',
+    livestream: '📺 Live Stream',
+    file: '📁 File ghi âm',
+    manual: '✍️ Ghi chú',
+  }[source];
+}
+
+function formatTranscriptSourceSuffix(source: MeetingTranscriptSource): string {
+  return source === 'speech' || source === 'manual' ? '' : ` (${getMeetingSourceBadgeLabelVi(source)})`;
+}
+
 export function cloneRoomMeetingNotes(
   state?: RoomMeetingNotesState | null,
   roomName?: string
@@ -187,7 +217,7 @@ export function cloneRoomMeetingNotes(
         speakerName: sanitizeSpeakerName(e.speakerName),
         text: cleanSingleLine(e.text, MAX_MEETING_ENTRY_CHARS),
         createdAt: typeof e.createdAt === 'number' && Number.isFinite(e.createdAt) ? e.createdAt : 0,
-        source: e.source === 'manual' ? 'manual' : 'speech',
+        source: normalizeMeetingTranscriptSource(e.source),
       }))
     : [];
 
@@ -1191,8 +1221,8 @@ export function applyMeetingEntryAdd(
     return { ok: false, error: 'Nội dung ghi chú trống.' };
   }
 
-  const source: MeetingTranscriptSource = raw.source === 'manual' ? 'manual' : 'speech';
-  if (source === 'speech' && !base.isRecording) {
+  const source = normalizeMeetingTranscriptSource(raw.source);
+  if (isLiveTranscriptSource(source) && !base.isRecording) {
     return { ok: false, error: 'Phiên ghi biên bản chưa bắt đầu.' };
   }
 
@@ -1207,11 +1237,11 @@ export function applyMeetingEntryAdd(
       ? sanitizeSpeakerName(raw.speakerName)
       : sanitizeSpeakerName(caller.nickname);
 
-  if (source === 'speech') {
+  if (isLiveTranscriptSource(source)) {
     const incomingNorm = normalizeDedupeSpeechText(cleanedText);
     for (let i = base.entries.length - 1; i >= 0; i -= 1) {
       const prev = base.entries[i];
-      if (prev.speakerId === speakerId) {
+      if (prev.speakerId === speakerId && isLiveTranscriptSource(prev.source)) {
         if (
           normalizeDedupeSpeechText(prev.text) === incomingNorm &&
           Math.abs(timestamp - prev.createdAt) <= SPEECH_DEDUPE_WINDOW_MS
@@ -1533,7 +1563,7 @@ export function formatMeetingMinutesMarkdown(
     lines.push('## 5. Nhật ký trao đổi Voice Chat');
     for (const entry of entries) {
       lines.push(
-        `- [${formatTimeHhMmSs(entry.createdAt)}] **${escapeMarkdownCell(entry.speakerName)}**: ${entry.text}`
+        `- [${formatTimeHhMmSs(entry.createdAt)}] **${escapeMarkdownCell(entry.speakerName)}**: ${entry.text}${formatTranscriptSourceSuffix(entry.source)}`
       );
     }
   }
@@ -1614,7 +1644,7 @@ export function formatMeetingMinutesText(
     lines.push('');
     lines.push('5. NHẬT KÝ TRAO ĐỔI VOICE CHAT');
     for (const entry of entries) {
-      lines.push(`[${formatTimeHhMmSs(entry.createdAt)}] ${entry.speakerName}: ${entry.text}`);
+      lines.push(`[${formatTimeHhMmSs(entry.createdAt)}] ${entry.speakerName}: ${entry.text}${formatTranscriptSourceSuffix(entry.source)}`);
     }
   }
 

@@ -158,7 +158,7 @@ export interface ReactionEvent {
 }
 
 export type MeetingSpeechLang = 'vi-VN' | 'en-US';
-export type MeetingTranscriptSource = 'speech' | 'manual';
+export type MeetingTranscriptSource = 'speech' | 'manual' | 'livestream' | 'file' | 'offline-mic';
 export type MeetingTaskStatus = 'todo' | 'in-progress' | 'done';
 
 export interface MeetingTranscriptEntry {

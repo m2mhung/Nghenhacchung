@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as { version: string };
 
@@ -34,7 +35,16 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(`v${pkg.version} · ${gitShortHash()} · ${buildStamp()}`),
   },
+  worker: { format: 'es' },
   build: {
+    rolldownOptions: {
+      // Ship the offline engine before its UI entry points are wired in T-31.
+      preserveEntrySignatures: 'exports-only',
+      input: {
+        app: fileURLToPath(new URL('./index.html', import.meta.url)),
+        offlineWhisper: fileURLToPath(new URL('./src/client/features/meeting-notes/offlineWhisperEngine.ts', import.meta.url)),
+      },
+    },
     outDir: 'dist/client',
     emptyOutDir: true,
   },
