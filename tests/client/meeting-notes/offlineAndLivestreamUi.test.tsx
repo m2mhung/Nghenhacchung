@@ -60,13 +60,15 @@ it('opens the landing studio, persists manual notes and transcribes a real WAV i
   expect(screen.getByTestId('meeting-file-progress')).toBeVisible();
   await waitFor(() => expect(transcribe).toHaveBeenCalledOnce());
   await act(async () => resolveTranscription(text));
-  expect(screen.getByText('📁 File ghi âm')).toBeVisible();
-  const stored = await loadOfflineMeetingNotes();
-  expect(stored.entries.map(({ source }) => source)).toEqual(['manual', 'file']);
-  expect(stored.minutes.decisions).toContain('Chốt lịch đào tạo');
-  expect(stored.minutes.tasks).toEqual(expect.arrayContaining([
-    expect.objectContaining({ assignee: 'Hùng', dueDate: 'thứ 3' }),
-  ]));
+  expect(await screen.findByText('📁 File ghi âm')).toBeVisible();
+  await waitFor(async () => {
+    const stored = await loadOfflineMeetingNotes();
+    expect(stored.entries.map(({ source }) => source)).toEqual(['manual', 'file']);
+    expect(stored.minutes.decisions).toContain('Chốt lịch đào tạo');
+    expect(stored.minutes.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ assignee: 'Hùng', dueDate: 'thứ 3' }),
+    ]));
+  });
 });
 
 it('stops a video-only picker stream and shows a no-audio notice', async () => {
