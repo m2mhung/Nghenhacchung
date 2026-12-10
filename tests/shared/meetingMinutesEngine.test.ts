@@ -483,3 +483,33 @@ describe('Shared Meeting Notes & Heuristic VI/EN Minutes Engine', () => {
 function normalizeAssignee(s: string): string {
   return s.trim().toLowerCase();
 }
+
+describe('Offline transcription sources', () => {
+  const caller = { userId: 'u-offline', nickname: 'Minh' };
+
+  it.each(['speech', 'livestream', 'offline-mic'] as const)(
+    'gates and deduplicates %s utterances while retaining their source',
+    (source) => {
+      const notes = createDefaultRoomMeetingNotes();
+      const payload = { text: 'Confirm the deadline', source };
+      expect(applyMeetingEntryAdd(notes, caller, payload, 1000).ok).toBe(false);
+      const started = applyMeetingStart(notes, caller, {}, 1100).meetingNotes;
+      const first = applyMeetingEntryAdd(started, caller, payload, 1200);
+      if (!first.ok) throw new Error(first.error);
+      expect(first.meetingNotes.entries[0].source).toBe(source);
+      expect(applyMeetingEntryAdd(first.meetingNotes, caller, payload, 3700)).toMatchObject({ deduplicated: true });
+      expect(applyMeetingEntryAdd(first.meetingNotes, caller, payload, 3701)).toMatchObject({ deduplicated: false });
+    },
+  );
+
+  it('imports file transcripts when stopped and labels them in both export formats', () => {
+    const notes = createDefaultRoomMeetingNotes();
+    const file = applyMeetingEntryAdd(notes, caller, { text: 'Confirm the deadline', source: 'file' }, 1000);
+    if (!file.ok) throw new Error(file.error);
+    expect(cloneRoomMeetingNotes(file.meetingNotes).entries[0].source).toBe('file');
+    expect(formatMeetingMinutesMarkdown(file.meetingNotes)).toContain('**Minh**: Confirm the deadline (📁 File ghi âm)');
+    expect(formatMeetingMinutesText(file.meetingNotes)).toContain('Minh: Confirm the deadline (📁 File ghi âm)');
+    const repeated = applyMeetingEntryAdd(file.meetingNotes, caller, { text: 'Confirm the deadline', source: 'file' }, 1100);
+    expect(repeated).toMatchObject({ deduplicated: false });
+  });
+});

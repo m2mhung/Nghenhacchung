@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+﻿import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -142,7 +142,6 @@ export function verifyVercelDeployReadiness(rootDir: string): VercelReadinessSum
 
 const MIME_BY_EXT: Record<string, string> = {
   '.wasm': 'application/wasm',
-  '.mjs': 'application/javascript',
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
