@@ -23,7 +23,7 @@ Mọi worker và checker đọc file này trước khi bắt đầu làm hoặc 
 ## 4. Đồng bộ Vercel Production CLI & Nâng `CACHE_NAME` Service Worker khi được uỷ quyền đẩy Live
 - **Vấn đề gặp phải (sau T-17):** Dự án Vercel Production (`novia12/nghe-nhac-chung` → `https://nghenhacchung.vercel.app`) **không** tự động build qua GitHub webhook từ `m2mhung/Nghenhacchung.git` mà triển khai qua Vercel CLI cục bộ (`npx --no-install vercel --prod --yes`, tài khoản đã đăng nhập sẵn). Nếu chỉ chạy `git push origin main` mà không deploy Vercel CLI thì trang live vẫn phục vụ bundle cũ.
 - **Quy tắc vận hành bắt buộc cho PM (khi có yêu cầu mới của Owner được uỷ quyền đẩy live):**
-  1. Nếu thay đổi tài nguyên app-shell / UI tĩnh liên quan tới PWA cache, nhớ yêu cầu worker tăng phiên bản `CACHE_NAME` trong `public/sw.js` để trình duyệt đã cài PWA xoá cache cũ ngay lập tức.
+  1. **Tự động nâng số `version` trong `package.json` theo Milestone / bản vá (`1.<milestone>.<patch>`, ví dụ M7 = `1.7.0`, bản vá = `1.7.1`, M8 = `1.8.0`)** đồng bộ với tăng phiên bản `CACHE_NAME` trong `public/sw.js` để góc dưới phải màn hình (`AppVersionBadge`: `v1.x.y · <commit> · <giờ build>`) luôn thể hiện rõ ngay bản đang chạy trên web và trình duyệt đã cài PWA xoá cache cũ ngay lập tức.
   2. Ngay sau bước `git push origin main` (đã qua kiểm định độc lập + quét sạch 0 secret), chạy `npx --no-install vercel --prod --yes` để đồng bộ bản Production mới nhất lên `https://nghenhacchung.vercel.app`.
   3. Kiểm chứng thực tế trực tiếp trên `https://nghenhacchung.vercel.app` (ví dụ gọi `/api/health`, `POST /api/rooms`, kiểm tra bundle/HTML live) đạt chuẩn 100% **trước** khi gửi báo cáo hoàn tất về Portfolio MOA.
 
