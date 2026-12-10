@@ -1,5 +1,5 @@
 /* NgheNhacChung Safe App-Shell Service Worker */
-const CACHE_NAME = 'nnc-shell-v11';
+const CACHE_NAME = 'nnc-shell-v12';
 const CACHE_PREFIX = 'nnc-shell-';
 
 const PRECACHE_SHELL_URLS = [
