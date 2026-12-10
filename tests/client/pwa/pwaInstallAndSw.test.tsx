@@ -162,6 +162,7 @@ interface MockResponse {
   type: string;
   body: string;
   clone: () => MockResponse;
+  text: () => Promise<string>;
 }
 
 function makeMockResponse(body: string, status = 200, type = 'basic'): MockResponse {
@@ -171,6 +172,7 @@ function makeMockResponse(body: string, status = 200, type = 'basic'): MockRespo
     type,
     body,
     clone: () => makeMockResponse(body, status, type),
+    text: async () => body,
   };
 }
 
@@ -622,6 +624,19 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
   });
 
   describe('3. Safe App-Shell Service Worker (public/sw.js)', () => {
+    it('precaches built entrypoints and nested JavaScript chunks on first install', async () => {
+      const assets: Record<string, string> = {
+        '/index.html': '<script type="module" src="/assets/app-hash.js"></script>',
+        '/assets/app-hash.js': 'import("./nested-hash.js");',
+        '/assets/nested-hash.js': 'import "./app-hash.js";',
+      };
+      const harness = createServiceWorkerHarness(async (url) => makeMockResponse(assets[url] ?? ''));
+      await harness.triggerInstall();
+      const cached = harness.cacheStore.get('nnc-shell-v11');
+      for (const url of Object.keys(assets)) expect(cached?.has(url)).toBe(true);
+      expect(harness.networkFetchSpy.mock.calls.filter(([url]) => url === '/assets/app-hash.js')).toHaveLength(1);
+    });
+
     it('precaches shell on install, deletes stale caches on activate, and claims clients', async () => {
       const harness = createServiceWorkerHarness();
       harness.cacheStore.set('nnc-shell-v0-legacy', new Map());

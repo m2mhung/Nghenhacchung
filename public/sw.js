@@ -191,26 +191,35 @@ async function handleStaticShellRequest(request, event) {
   return networkRefreshPromise;
 }
 
+async function precacheShell(cache) {
+  const visited = new Set();
+  async function visit(url) {
+    if (visited.has(url)) return;
+    visited.add(url);
+    const response = await fetch(url, { cache: 'reload' });
+    if (!isCacheableShellResponse(response)) return;
+
+    let dependencies = [];
+    if (url === '/index.html') {
+      const html = await response.clone().text();
+      dependencies = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), (match) => match[1]);
+    } else if (url.endsWith('.js')) {
+      // Vite emits module specifiers and preload paths as string literals.
+      const module = await response.clone().text();
+      dependencies = Array.from(
+        module.matchAll(/["'](?:\/assets\/|assets\/|\.\/)([\w.-]+\.(?:js|css))["']/g),
+        (match) => '/assets/' + match[1]
+      );
+    }
+    await cache.put(url, response);
+    await Promise.allSettled(dependencies.map(visit));
+  }
+  await Promise.allSettled(PRECACHE_SHELL_URLS.map(visit));
+}
+
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(
-        PRECACHE_SHELL_URLS.map(async (url) => {
-          const response = await fetch(url, { cache: 'reload' });
-          if (isCacheableShellResponse(response)) {
-            if (url === '/index.html' && typeof response.text === 'function') {
-              // The first navigation can finish loading before the worker takes control.
-              const html = await response.clone().text();
-              const assets = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), (match) => match[1]);
-              await Promise.allSettled(assets.map((asset) => cache.add(asset)));
-            }
-            await cache.put(url, response);
-          }
-        })
-      )
-    )
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then(precacheShell));
 });
 
 self.addEventListener('activate', (event) => {

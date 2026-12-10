@@ -1,4 +1,4 @@
-﻿import '@testing-library/jest-dom/vitest';
+import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -28,6 +28,7 @@ const options = {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.clearAllMocks();
   localStorage.clear();
   delete window.__nncOfflineSttMock;
   delete window.__ngheNhacTabAudioStream;
@@ -101,7 +102,7 @@ it('taps active shared tab audio and leaves the borrowed track and music session
     return { stop };
   });
   const onTranscriptEntry = vi.fn();
-  const { result } = renderHook(() => useMultiSourceMeetingCapture({ ...options, onTranscriptEntry }));
+  const { result } = renderHook(() => useMultiSourceMeetingCapture({ ...options, isRecording: true, onTranscriptEntry }));
   await act(async () => { await result.current.start('livestream-tab'); });
   await waitFor(() => expect(onTranscriptEntry).toHaveBeenCalledWith({
     source: 'livestream', speakerName: '📺 Live Stream', text: 'Chốt lịch phát sóng.',
