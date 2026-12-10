@@ -110,6 +110,10 @@ test('true offline reload, local WAV transcription, persistence, and Markdown ex
   await expectNoOverflow(page);
   await page.screenshot({ path: path.join(shots, 'offline-studio-375px.png') });
   expect(errors).toEqual([]);
+  await page.getByTestId('meeting-modal-close-btn').click();
+  await context.setOffline(false);
+  await expect(page.getByText('Máy chủ đồng bộ sẵn sàng')).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 for (const transport of ['socketio', 'p2p'] as const) {

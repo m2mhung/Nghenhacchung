@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MeetingActionAck, MeetingEntryAddPayload, MeetingSpeechLang } from '../../../shared/types.js';
 import { detectPlatformCapabilities, recoverPlatformAudioAfterVoiceExit } from '../../lib/platformAudio.js';
-import { getSpeechRecognitionConstructor, useVoiceMeetingRecorder } from './useVoiceMeetingRecorder.js';
+import { getSpeechRecognitionConstructor, SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE, useVoiceMeetingRecorder } from './useVoiceMeetingRecorder.js';
 import { decodeMediaFileToPcm16kChunks, startMediaStreamPcm16kCapture } from './audioPcmChunker.js';
 import { getStoredOfflineModelReadyMeta } from './offlineNotesStore.js';
 import { offlineWhisperEngine } from './offlineWhisperEngine.js';
@@ -205,12 +205,12 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
     if (options.isSleeping || (live.current?.mode === 'offline-mic' && options.inVoice && options.isMuted)) {
       void stopCapture(true);
     } else if (options.isRecording && effectiveMode === 'offline-mic' &&
-      (options.inVoice || options.standalone || mode === 'offline-mic')) {
+      (options.inVoice || options.standalone || mode === 'offline-mic') && modelStatus === 'ready') {
       void startCapture('offline-mic', false);
     } else if (!options.isRecording && activeMode) {
       void stopCapture(true);
     }
-  }, [options.isRecording, options.inVoice, options.isMuted, options.isSleeping, effectiveMode]);
+  }, [options.isRecording, options.inVoice, options.isMuted, options.isSleeping, effectiveMode, modelStatus]);
 
   function selectMode(next: MeetingCaptureMode) {
     if (next === mode) return;
@@ -222,10 +222,10 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
   }
 
   function start(next = effectiveMode) {
+    if (next === 'offline-mic' && mode === 'voice-mic' && !latest.current.standalone &&
+      (!latest.current.inVoice || modelStatus !== 'ready')) return latest.current.onStart();
     selectMode(next);
-    if (next === 'voice-mic' || (!latest.current.standalone && mode === 'voice-mic' && next === 'offline-mic' && !latest.current.inVoice)) {
-      return latest.current.onStart();
-    }
+    if (next === 'voice-mic') return latest.current.onStart();
     return startCapture(next, true);
   }
 
@@ -268,7 +268,10 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
   }
 
   return {
-    ...speech, mode, activeMode, canCaptureTab, online, noTabAudio, captureNotice,
+    ...speech,
+    degradedNotice: options.isRecording && options.inVoice && mode === 'voice-mic' && !speechSupported &&
+      modelStatus !== 'ready' ? SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE : speech.degradedNotice,
+    mode, activeMode, canCaptureTab, online, noTabAudio, captureNotice,
     modelStatus, modelProgressPct, modelError, downloadOfflineModel, fileProgress,
     selectMode, start, stopCapture, transcribeAudioVideoFile,
   };
