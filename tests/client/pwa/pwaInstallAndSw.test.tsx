@@ -633,7 +633,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       const harness = createServiceWorkerHarness(async (url) => makeMockResponse(assets[url] ?? ''));
       await harness.triggerInstall();
       const cached = harness.cacheStore.get('nnc-shell-v11');
-      for (const url of Object.keys(assets)) expect(cached?.has(url)).toBe(true);
+      for (const url of Object.keys(assets)) expect(cached?.has(new URL(url, 'https://nghenhacchung.app').href)).toBe(true);
       expect(harness.networkFetchSpy.mock.calls.filter(([url]) => url === '/assets/app-hash.js')).toHaveLength(1);
     });
 

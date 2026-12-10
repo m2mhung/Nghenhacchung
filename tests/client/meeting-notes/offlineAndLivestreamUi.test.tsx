@@ -102,7 +102,7 @@ it('taps active shared tab audio and leaves the borrowed track and music session
     return { stop };
   });
   const onTranscriptEntry = vi.fn();
-  const { result } = renderHook(() => useMultiSourceMeetingCapture({ ...options, isRecording: true, onTranscriptEntry }));
+  const { result } = renderHook(() => useMultiSourceMeetingCapture({ ...options, standalone: false, isRecording: true, onTranscriptEntry }));
   await act(async () => { await result.current.start('livestream-tab'); });
   await waitFor(() => expect(onTranscriptEntry).toHaveBeenCalledWith({
     source: 'livestream', speakerName: '📺 Live Stream', text: 'Chốt lịch phát sóng.',

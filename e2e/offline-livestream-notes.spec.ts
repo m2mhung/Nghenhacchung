@@ -72,6 +72,21 @@ test('true offline reload, local WAV transcription, persistence, and Markdown ex
   const errors: string[] = [];
   watchErrors(page, errors);
   await context.addInitScript((text) => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const audio = new AudioContext();
+      const destination = audio.createMediaStreamDestination();
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.connect(gain).connect(destination);
+      gain.gain.value = 0;
+      gain.gain.setValueAtTime(0.2, audio.currentTime + 0.2);
+      gain.gain.setValueAtTime(0, audio.currentTime + 1.7);
+      oscillator.start();
+      oscillator.stop(audio.currentTime + 2);
+      oscillator.onended = () => { void audio.close(); };
+      await audio.resume();
+      return destination.stream;
+    };
     window.__nncOfflineSttMock = {
       prepareModel: async ({ onProgress }) => { onProgress?.(50); },
       transcribePcm16k: async ({ pcm16k }) => {
@@ -109,6 +124,10 @@ test('true offline reload, local WAV transcription, persistence, and Markdown ex
   await expect(page.getByTestId('transcript-entry-item')).toContainText(fileTranscript);
   await expectNoOverflow(page);
   await page.screenshot({ path: path.join(shots, 'offline-studio-375px.png') });
+  await page.getByTestId('modal-meeting-record-btn').click();
+  await expect(page.getByTestId('transcript-entry-item').filter({ hasText: '🎙 Mic Offline' })).toContainText(fileTranscript);
+  await page.getByTestId('modal-meeting-record-btn').click();
+  await expect(page.getByTestId('modal-meeting-record-btn')).toContainText('📝 Ghi biên bản');
   expect(errors).toEqual([]);
   await page.getByTestId('meeting-modal-close-btn').click();
   await context.setOffline(false);
