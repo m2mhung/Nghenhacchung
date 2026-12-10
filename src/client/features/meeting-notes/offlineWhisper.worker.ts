@@ -1,4 +1,4 @@
-﻿import { filterWhisperHallucination } from './audioPcmChunker.js';
+import { filterWhisperHallucination } from './audioPcmChunker.js';
 import type { OfflineWhisperReply, OfflineWhisperRequest } from './offlineWhisperEngine.js';
 
 type Transcriber = import('@huggingface/transformers').AutomaticSpeechRecognitionPipeline;

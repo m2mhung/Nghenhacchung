@@ -1,4 +1,4 @@
-﻿import { cloneRoomMeetingNotes, createDefaultRoomMeetingNotes } from '../../../shared/meetingMinutesEngine.js';
+import { cloneRoomMeetingNotes, createDefaultRoomMeetingNotes } from '../../../shared/meetingMinutesEngine.js';
 import type { RoomMeetingNotesState } from '../../../shared/types.js';
 
 export const STANDALONE_OFFLINE_SESSION_KEY = 'standalone-offline';

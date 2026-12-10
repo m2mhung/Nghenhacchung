@@ -42,10 +42,12 @@ function createWorker(): Worker {
 async function warmOrtAssets(): Promise<void> {
   // These same-origin requests also populate the app shell service worker cache.
   const modules = ['ort-wasm-simd-threaded', 'ort-wasm-simd-threaded.jsep'];
-  await Promise.allSettled(modules.flatMap((name) => ['wasm', 'mjs'].map(async (extension) => {
-    const response = await fetch(`${ORT_DIR}${name}.${extension}`);
-    await response.body?.cancel();
-  })));
+  const urls = modules.flatMap((name) => ['wasm', 'mjs'].map((extension) => `${ORT_DIR}${name}.${extension}`));
+  if (import.meta.env.PROD) urls.push(import.meta.url);
+  await Promise.allSettled(urls.map(async (url) => {
+    const response = await fetch(url);
+    await response.body?.pipeTo(new WritableStream());
+  }));
 }
 
 export class OfflineWhisperEngine {
