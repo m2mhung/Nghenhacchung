@@ -75,7 +75,9 @@ Create a clean orchestration hook combining `useVoiceMeetingRecorder` (online We
 - On the Landing Page (`/` when `!room` in `src/client/App.tsx`):
   - Add a clear, attractive button **`data-testid="open-offline-notes-btn"`** (`"📝 Ghi chú Offline & Live Stream"`) with subtitle/tooltip (`"Chép lời Tab video, file ghi âm hoặc mic không cần mạng"`), opening `StandaloneOfflineNotesHost` directly!
 
-### 4. PWA Service Worker Upgrade (`public/sw.js` -> `'nnc-shell-v11'`)
+### 4. Offline Transport Deferral (`src/client/transport/createAdaptiveSocket.ts` & `src/client/context/RoomContext.tsx`) & PWA Service Worker Upgrade (`public/sw.js` -> `'nnc-shell-v11'`)
+- **Defer Network Transport Probing While Offline**:
+  - When `typeof navigator !== 'undefined' && navigator.onLine === false` (except for `requestedMode === 'p2p-local'`, which uses local `BroadcastChannel` without network I/O), `createAdaptiveSocket` / `RoomProvider` MUST defer `/api/health` probing and Socket.IO / PeerJS network connection startup until connectivity returns (`window` `'online'` event, or when `navigator.onLine` becomes `true`), cleaning up listeners on `disconnect()` / unmount. This prevents spurious `ERR_INTERNET_DISCONNECTED` `/api/health` and WebSocket errors during offline PWA reloads while automatically resuming normal room transport as soon as the browser goes back online.
 - Bump `CACHE_NAME` from `'nnc-shell-v10'` to `'nnc-shell-v11'` in `public/sw.js` and update `tests/client/pwa/pwaInstallAndSw.test.tsx`.
 - Note: `public/sw.js` already caches `/` (`/index.html`) and `/assets/*` (which covers Vite JS/CSS chunks, lazy worker chunks, and `/assets/ort/*` WASM assets!). When `downloadOfflineModel()` runs (or on app boot when online), pre-warm the lazy worker chunk / `/assets/ort/*` if needed so reloading `/` while `context.setOffline(true)` has every required JS/CSS/WASM asset cached locally!
 
@@ -106,10 +108,13 @@ Create a clean orchestration hook combining `useVoiceMeetingRecorder` (online We
   - `src/client/features/meeting-notes/*`
   - `src/client/features/comms/CommsPanel.tsx`
   - `src/client/features/comms/VoiceChatBar.tsx` (if minor prop pass-through needed)
+  - `src/client/context/RoomContext.tsx` (for offline transport startup/reconnect handling)
+  - `src/client/transport/createAdaptiveSocket.ts` (to defer `/api/health` & Socket.IO/PeerJS network startup while `navigator.onLine === false`, except `p2p-local`, and auto-resume on `'online'`)
   - `src/client/App.tsx`
   - `src/client/i18n/*`
   - `public/sw.js`
   - `tests/client/pwa/pwaInstallAndSw.test.tsx`
+  - `tests/client/transport/*` (if adding offline deferral unit tests)
   - `tests/client/meeting-notes/offlineAndLivestreamUi.test.tsx` (new)
   - `e2e/offline-livestream-notes.spec.ts` (new)
 - **Forbidden**:
