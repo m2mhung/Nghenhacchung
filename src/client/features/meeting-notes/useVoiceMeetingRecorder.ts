@@ -84,6 +84,7 @@ export interface UseVoiceMeetingRecorderOptions {
   isMuted: boolean;
   isSleeping?: boolean;
   onFinalTranscript: (text: string) => void;
+  onNetworkError?: () => void;
 }
 
 export interface UseVoiceMeetingRecorderResult {
@@ -109,6 +110,7 @@ export function useVoiceMeetingRecorder({
   isMuted,
   isSleeping = false,
   onFinalTranscript,
+  onNetworkError,
 }: UseVoiceMeetingRecorderOptions): UseVoiceMeetingRecorderResult {
   const ctor = getSpeechRecognitionConstructor();
   const isSpeechSupported = ctor !== null;
@@ -119,6 +121,9 @@ export function useVoiceMeetingRecorder({
 
   const onFinalTranscriptRef = useRef(onFinalTranscript);
   onFinalTranscriptRef.current = onFinalTranscript;
+
+  const networkErrorRef = useRef(onNetworkError);
+  networkErrorRef.current = onNetworkError;
 
   const sessionBlockedRef = useRef<boolean>(false);
   const rapidEmptyEndCountRef = useRef<number>(0);
@@ -283,6 +288,7 @@ export function useVoiceMeetingRecorder({
           return;
         }
         if (BLOCKING_SPEECH_ERRORS.has(code)) {
+          if (code === 'network') networkErrorRef.current?.();
           safeAbortInstance(rec);
           if (activeRec === rec) {
             activeRec = null;

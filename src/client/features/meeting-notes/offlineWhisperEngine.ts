@@ -99,8 +99,8 @@ export class OfflineWhisperEngine {
           const result = await this.request({ type: 'init', modelId: DEFAULT_OFFLINE_WHISPER_MODEL }, this.reportProgress);
           if (result.type !== 'ready') throw new Error('Unexpected Whisper initialization response.');
           await warmup;
-          setStoredOfflineModelReadyMeta({ modelId: result.modelId, cachedAt: Date.now() });
         }
+        setStoredOfflineModelReadyMeta({ modelId: DEFAULT_OFFLINE_WHISPER_MODEL, cachedAt: Date.now() });
         this.reportProgress(100);
         this.status = 'ready';
       }).catch((error) => {

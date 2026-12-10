@@ -1,5 +1,5 @@
 /* NgheNhacChung Safe App-Shell Service Worker */
-const CACHE_NAME = 'nnc-shell-v10';
+const CACHE_NAME = 'nnc-shell-v11';
 const CACHE_PREFIX = 'nnc-shell-';
 
 const PRECACHE_SHELL_URLS = [
@@ -199,6 +199,12 @@ self.addEventListener('install', (event) => {
         PRECACHE_SHELL_URLS.map(async (url) => {
           const response = await fetch(url, { cache: 'reload' });
           if (isCacheableShellResponse(response)) {
+            if (url === '/index.html' && typeof response.text === 'function') {
+              // The first navigation can finish loading before the worker takes control.
+              const html = await response.clone().text();
+              const assets = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), (match) => match[1]);
+              await Promise.allSettled(assets.map((asset) => cache.add(asset)));
+            }
             await cache.put(url, response);
           }
         })
@@ -213,7 +219,7 @@ self.addEventListener('activate', (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
           .map((staleKey) => caches.delete(staleKey))
       );
       if (self.clients && typeof self.clients.claim === 'function') {

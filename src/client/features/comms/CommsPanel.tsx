@@ -20,8 +20,10 @@ import {
   type MeetingModalTab,
   MeetingNotesStrip,
   OPEN_MEETING_MINUTES_MODAL_EVENT,
-  useVoiceMeetingRecorder,
 } from '../meeting-notes/index.js';
+import { useMultiSourceMeetingCapture } from '../meeting-notes/useMultiSourceMeetingCapture.js';
+import { MeetingCaptureNotice } from '../meeting-notes/MeetingCaptureBar.js';
+import { saveOfflineMeetingNotes } from '../meeting-notes/offlineNotesStore.js';
 import { useSleepTimer } from '../sleep-timer/index.js';
 import { ChatBox } from './ChatBox.js';
 import { ReactionOverlay, type FloatingReactionBubble } from './ReactionOverlay.js';
@@ -373,14 +375,30 @@ export function CommsPanel(): React.ReactElement {
     [handleAddMeetingEntry]
   );
 
-  const speechRecorder = useVoiceMeetingRecorder({
+  const capture = useMultiSourceMeetingCapture({
     isRecording: effectiveMeetingNotes.isRecording,
     lang: effectiveMeetingNotes.isRecording ? effectiveMeetingNotes.lang : selectedLang,
     inVoice: voice.inVoice,
     isMuted: voice.isMuted,
     isSleeping,
-    onFinalTranscript: handleFinalSpeechTranscript,
+    onStart: handleStartMeeting,
+    onStop: handleStopMeeting,
+    onTranscriptEntry: (entry) => entry.source === 'speech'
+      ? handleFinalSpeechTranscript(entry.text)
+      : handleAddMeetingEntry(entry),
+    onAutoGenerateMinutes: handleGenerateMeetingMinutes,
   });
+
+  useEffect(() => {
+    if (roomId && (activeSocketOverride || room?.meetingNotes)) {
+      void saveOfflineMeetingNotes(effectiveMeetingNotes, 'room:' + roomId).catch(() => {});
+    }
+  }, [roomId, effectiveMeetingNotes, activeSocketOverride, room?.meetingNotes]);
+
+  async function stopRecording(autoGenerate = true) {
+    await capture.stopCapture();
+    return handleStopMeeting(autoGenerate);
+  }
 
   const localDisplayName = nickname?.trim() || selfParticipant?.nickname || 'Bạn';
 
@@ -600,18 +618,21 @@ export function CommsPanel(): React.ReactElement {
             meetingNotes={effectiveMeetingNotes}
             inVoice={voice.inVoice}
             isMuted={voice.isMuted}
-            isListening={speechRecorder.isListening}
-            interimText={speechRecorder.interimText}
-            degradedNotice={speechRecorder.degradedNotice}
+            isListening={capture.isListening}
+            interimText={capture.interimText}
+            degradedNotice={capture.degradedNotice}
             localSpeakerName={localDisplayName}
             isBusy={meetingBusy}
+            livestreamActive={capture.activeMode === 'livestream-tab'}
+            onStartLivestream={capture.canCaptureTab ? () => void capture.start('livestream-tab') : undefined}
+            captureFeedback={!meetingModalOpen && <MeetingCaptureNotice capture={capture} /> }
             onStartRecording={() => {
-              void handleStartMeeting(selectedLang);
+              void capture.start();
             }}
             onStopAndOpenMinutes={() => {
               setMeetingModalTab('minutes');
               setMeetingModalOpen(true);
-              void handleStopMeeting(true);
+              void stopRecording(true);
             }}
             onOpenModal={() => {
               setMeetingModalTab('minutes');
@@ -624,6 +645,7 @@ export function CommsPanel(): React.ReactElement {
       <MeetingMinutesModal
         open={meetingModalOpen}
         initialTab={meetingModalTab}
+        capture={capture}
         onClose={() => setMeetingModalOpen(false)}
         roomId={room?.roomId ?? roomId}
         roomName={room?.name}
@@ -631,15 +653,18 @@ export function CommsPanel(): React.ReactElement {
         meetingNotes={effectiveMeetingNotes}
         selectedLang={selectedLang}
         onChangeLang={handleChangeSpeechLang}
-        interimText={speechRecorder.interimText}
-        degradedNotice={speechRecorder.degradedNotice}
+        interimText={capture.interimText}
+        degradedNotice={capture.degradedNotice}
         localSpeakerName={localDisplayName}
-        onStartRecording={handleStartMeeting}
-        onStopRecording={handleStopMeeting}
+        onStartRecording={() => capture.start()}
+        onStopRecording={stopRecording}
         onAddManualNote={handleAddMeetingEntry}
         onGenerateMinutes={handleGenerateMeetingMinutes}
         onUpdateMinutes={handleUpdateMeetingMinutes}
-        onClearNotes={handleClearMeetingNotes}
+        onClearNotes={async () => {
+          await capture.stopCapture(true);
+          return handleClearMeetingNotes();
+        }}
       />
 
       {/* Real-Time Text Chat & Quick Reactions */}
