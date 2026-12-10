@@ -11,17 +11,20 @@ export interface MeetingNotesStripProps {
   degradedNotice: string | null;
   localSpeakerName: string;
   isBusy?: boolean;
+  livestreamActive?: boolean;
+  onStartLivestream?: () => void;
+  captureFeedback?: React.ReactNode;
   onStartRecording: () => void;
   onStopAndOpenMinutes: () => void;
   onOpenModal: () => void;
 }
 
-function formatHhMm(epochMs: number): string {
+function formatHhMmSs(epochMs: number): string {
   const d = new Date(epochMs);
-  if (Number.isNaN(d.getTime())) return '00:00';
+  if (Number.isNaN(d.getTime())) return '00:00:00';
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+  return `${hh}:${mm}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
 export function MeetingNotesStrip({
@@ -33,6 +36,9 @@ export function MeetingNotesStrip({
   degradedNotice,
   localSpeakerName,
   isBusy = false,
+  livestreamActive,
+  onStartLivestream,
+  captureFeedback,
   onStartRecording,
   onStopAndOpenMinutes,
   onOpenModal,
@@ -44,7 +50,9 @@ export function MeetingNotesStrip({
   const latestEntry = entryCount > 0 ? entries[entryCount - 1] : null;
 
   let captureStatusText: string;
-  if (!inVoice) {
+  if (livestreamActive) {
+    captureStatusText = t('📺 Đang nghe & chép lời Tab / Live Stream');
+  } else if (!inVoice) {
     captureStatusText = t(
       '💬 Tham gia Voice Chat để ghi giọng nói, hoặc mở Biên bản để gõ ghi chú'
     );
@@ -107,6 +115,19 @@ export function MeetingNotesStrip({
         </button>
       </div>
 
+      {onStartLivestream && !livestreamActive && (
+        <button
+          type="button"
+          data-testid="meeting-livestream-record-btn"
+          onClick={onStartLivestream}
+          disabled={isBusy}
+          className="min-h-[40px] self-start rounded-xl border border-indigo-400/60 bg-indigo-950 px-3 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-300"
+        >
+          {t('📺 Ghi chú Tab / Live')}
+        </button>
+      )}
+      {captureFeedback}
+
       {/* Room-Wide Unmistakable Privacy Banner whenever recording is active */}
       {isRecording && (
         <div
@@ -144,7 +165,7 @@ export function MeetingNotesStrip({
               data-testid="meeting-banner-live-line"
               className="min-w-0 break-words rounded-lg border border-rose-400/25 bg-slate-950/70 px-2.5 py-1.5 text-[11px] text-slate-100"
             >
-              <span className="font-mono text-rose-300">{`[${formatHhMm(latestEntry.createdAt)}]`}</span>{' '}
+              <span className="font-mono text-rose-300">{`[${formatHhMmSs(latestEntry.createdAt)}]`}</span>{' '}
               <strong className="font-semibold text-amber-200">{latestEntry.speakerName}:</strong>{' '}
               <span>{latestEntry.text}</span>
             </div>

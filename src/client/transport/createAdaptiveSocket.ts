@@ -188,30 +188,44 @@ export function createAdaptiveSocket(
     return ioSock;
   };
 
-  let readyPromise: Promise<ResolvedTransportKind>;
+  const isOffline = () => requestedMode !== 'p2p-local' &&
+    typeof window !== 'undefined' && window.navigator.onLine === false;
 
-  if (requestedMode === 'socketio') {
-    innerSocket = instantiateSocketForKind('socketio', false);
-    readyPromise = Promise.resolve('socketio');
-  } else if (requestedMode === 'p2p') {
-    innerSocket = instantiateSocketForKind('p2p', false);
-    readyPromise = Promise.resolve('p2p');
-  } else if (requestedMode === 'p2p-local') {
-    innerSocket = instantiateSocketForKind('p2p-local', false);
-    readyPromise = Promise.resolve('p2p-local');
-  } else {
-    readyPromise = probeBackendTransport(
-      baseUrl,
-      options.fetchFn,
-      probeAbortController.signal
-    ).then(({ kind, confirmedStatefulServer }) => {
-      if (disposed) {
-        return kind;
-      }
-      innerSocket = instantiateSocketForKind(kind, !confirmedStatefulServer);
-      return resolvedKind ?? kind;
+  function waitForOnline(): Promise<void> {
+    const signal = probeAbortController.signal;
+    if (!isOffline() || signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        window.removeEventListener('online', onOnline);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const onOnline = () => { if (!isOffline()) finish(); };
+      window.addEventListener('online', onOnline);
+      signal.addEventListener('abort', finish, { once: true });
     });
   }
+
+  function startTransport(): Promise<ResolvedTransportKind> {
+    if (requestedMode !== 'auto') {
+      innerSocket = instantiateSocketForKind(requestedMode, false);
+      return Promise.resolve(requestedMode);
+    }
+    return probeBackendTransport(baseUrl, options.fetchFn, probeAbortController.signal)
+      .then(async ({ kind, confirmedStatefulServer }) => {
+        // Connectivity may have changed while the backend probe was in flight.
+        if (!disposed && isOffline()) {
+          await waitForOnline();
+          if (!disposed) return startTransport();
+        }
+        if (!disposed) innerSocket = instantiateSocketForKind(kind, !confirmedStatefulServer);
+        return resolvedKind ?? kind;
+      });
+  }
+
+  const readyPromise = isOffline()
+    ? waitForOnline().then(() => disposed ? 'socketio' as const : startTransport())
+    : startTransport();
 
   const wrapper = {
     get id() {

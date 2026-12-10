@@ -23,6 +23,7 @@ import {
   resolveEffectiveParticipantRole,
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
+import { StandaloneOfflineNotesHost } from './features/meeting-notes/StandaloneOfflineNotesHost.js';
 import { OPEN_MEETING_MINUTES_MODAL_EVENT } from './features/meeting-notes';
 import { InstallAppControl } from './features/pwa';
 import { InviteQrButton, buildInviteUrl } from './features/invite';
@@ -238,6 +239,7 @@ export function App(): React.ReactElement {
   const [roomCodeInput, setRoomCodeInput] = useState<string>(() =>
     readInviteRoomFromLocation(window.location)
   );
+  const [offlineNotesOpen, setOfflineNotesOpen] = useState(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedToast, setCopiedToast] = useState<boolean>(false);
@@ -652,6 +654,17 @@ export function App(): React.ReactElement {
                 </form>
               </>
             )}
+
+            <button
+              type="button"
+              data-testid="open-offline-notes-btn"
+              onClick={() => setOfflineNotesOpen(true)}
+              className="flex min-h-[44px] w-full cursor-pointer flex-col gap-1 rounded-xl border border-indigo-400/60 bg-indigo-950/70 px-4 py-3 text-left text-sm font-semibold text-indigo-50 transition hover:bg-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-300"
+            >
+              <span>{t('📝 Ghi chú Offline & Live Stream')}</span>
+              <span className="text-xs font-normal text-indigo-200">{t('Chép lời Tab video, file ghi âm hoặc mic không cần mạng')}</span>
+            </button>
+            <StandaloneOfflineNotesHost open={offlineNotesOpen} onClose={() => setOfflineNotesOpen(false)} />
 
             {errorMsg && (
               <p

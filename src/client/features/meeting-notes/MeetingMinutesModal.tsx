@@ -4,6 +4,7 @@ import { Check, RefreshCw, Trash2, X } from 'lucide-react';
 import {
   cloneRoomMeetingNotes,
   formatMeetingMinutesMarkdown,
+  getMeetingSourceBadgeLabelVi,
 } from '../../../shared/meetingMinutesEngine.js';
 import type {
   MeetingActionAck,
@@ -16,11 +17,15 @@ import type {
   RoomMeetingNotesState,
 } from '../../../shared/types.js';
 import { t } from '../../i18n/index.js';
+import type { MeetingCaptureControls } from './useMultiSourceMeetingCapture.js';
+import { MeetingCaptureBar } from './MeetingCaptureBar.js';
 
 export type MeetingModalTab = 'minutes' | 'transcript';
 
 export interface MeetingMinutesModalProps {
   open: boolean;
+  standalone?: boolean;
+  capture?: MeetingCaptureControls;
   initialTab?: MeetingModalTab;
   onClose: () => void;
   roomId: string | null;
@@ -77,6 +82,8 @@ function sanitizeTasksForSync(tasks: MeetingTaskItem[]): MeetingTaskItem[] {
 
 export function MeetingMinutesModal({
   open,
+  standalone,
+  capture,
   initialTab = 'minutes',
   onClose,
   roomId,
@@ -460,7 +467,7 @@ export function MeetingMinutesModal({
               flushPendingMinutesPatch();
               onClose();
             }}
-            className="inline-flex h-9 w-9 shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-slate-700/90 bg-slate-900 text-slate-200 transition hover:border-slate-600 hover:text-white"
+            className="inline-flex h-10 w-10 shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-slate-700/90 bg-slate-900 text-slate-200 transition hover:border-slate-600 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -472,7 +479,7 @@ export function MeetingMinutesModal({
             type="button"
             data-testid="modal-meeting-record-btn"
             onClick={() => void handleModalToggleRecord()}
-            className={`inline-flex min-h-[38px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               isRecording
                 ? 'border-rose-400/60 bg-rose-600 text-white hover:bg-rose-700'
                 : 'border-emerald-500/50 bg-emerald-700 text-white hover:bg-emerald-600'
@@ -491,7 +498,7 @@ export function MeetingMinutesModal({
               const next = e.target.value === 'en-US' ? 'en-US' : 'vi-VN';
               onChangeLang(next);
             }}
-            className="min-h-[38px] min-w-0 cursor-pointer rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-indigo-400"
+            className="min-h-[40px] min-w-0 cursor-pointer rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-indigo-400"
           >
             <option value="vi-VN">Tiếng Việt (vi-VN)</option>
             <option value="en-US">English (en-US)</option>
@@ -502,7 +509,7 @@ export function MeetingMinutesModal({
             data-testid="meeting-generate-btn"
             disabled={entries.length === 0}
             onClick={() => void handleGenerateClick()}
-            className="inline-flex min-h-[38px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-indigo-400/50 bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-indigo-400/50 bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span>{t('✨ Sắp xếp & Giao việc')}</span>
           </button>
@@ -511,7 +518,7 @@ export function MeetingMinutesModal({
             type="button"
             data-testid="meeting-copy-md-btn"
             onClick={() => void handleCopyMarkdown()}
-            className="inline-flex min-h-[38px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-indigo-400/60"
+            className="inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-indigo-400/60"
           >
             {copiedFeedback ? (
               <span
@@ -530,7 +537,7 @@ export function MeetingMinutesModal({
             type="button"
             data-testid="meeting-export-md-btn"
             onClick={handleDownloadMarkdown}
-            className="inline-flex min-h-[38px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-indigo-400/60"
+            className="inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-indigo-400/60"
           >
             <span>{t('⬇ Tải biên bản (.md)')}</span>
           </button>
@@ -539,12 +546,14 @@ export function MeetingMinutesModal({
             type="button"
             data-testid="meeting-clear-btn"
             onClick={() => void handleClearClick()}
-            className="inline-flex min-h-[38px] cursor-pointer touch-manipulation items-center gap-1 rounded-xl border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
+            className="inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center gap-1 rounded-xl border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
           >
             <RefreshCw className="h-3 w-3 shrink-0" />
             <span>{t('Xoá làm mới')}</span>
           </button>
         </div>
+
+        {capture && <MeetingCaptureBar capture={capture} standalone={standalone} isRecording={isRecording} />}
 
         {/* Degraded Speech Fallback Notice (if browser lacks or restricts Web Speech) */}
         {degradedNotice && (
@@ -568,7 +577,7 @@ export function MeetingMinutesModal({
             aria-selected={activeTab === 'minutes'}
             data-testid="meeting-tab-minutes"
             onClick={() => setActiveTab('minutes')}
-            className={`inline-flex min-h-[38px] min-w-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[40px] min-w-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
               activeTab === 'minutes'
                 ? 'border-indigo-400/60 bg-indigo-600 text-white shadow-sm'
                 : 'border-slate-800 bg-slate-900 text-slate-300 hover:text-white'
@@ -583,7 +592,7 @@ export function MeetingMinutesModal({
             aria-selected={activeTab === 'transcript'}
             data-testid="meeting-tab-transcript"
             onClick={() => setActiveTab('transcript')}
-            className={`inline-flex min-h-[38px] min-w-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[40px] min-w-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
               activeTab === 'transcript'
                 ? 'border-indigo-400/60 bg-indigo-600 text-white shadow-sm'
                 : 'border-slate-800 bg-slate-900 text-slate-300 hover:text-white'
@@ -800,14 +809,14 @@ export function MeetingMinutesModal({
                                 }
                               }}
                               placeholder={t('Nhập đầu việc cần thực hiện...')}
-                              className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-slate-700/90 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-white outline-none focus:border-indigo-400"
+                              className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-700/90 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-white outline-none focus:border-indigo-400"
                             />
                             <button
                               type="button"
                               data-testid={`task-delete-btn-${idx}`}
                               aria-label={`${t('Xoá nhiệm vụ')} ${idx + 1}`}
                               onClick={() => handleDeleteTask(idx)}
-                              className="inline-flex h-9 w-9 shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950 text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300"
+                              className="inline-flex h-10 w-10 shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950 text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -948,7 +957,7 @@ export function MeetingMinutesModal({
                             : 'bg-emerald-500/15 text-emerald-200'
                         }`}
                       >
-                        {entry.source === 'manual' ? t('✍️ Ghi chú') : t('🎙 Giọng nói')}
+                        {t(getMeetingSourceBadgeLabelVi(entry.source))}
                       </span>
                     </div>
                     <p className="min-w-0 break-words leading-relaxed text-slate-100">
