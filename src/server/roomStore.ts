@@ -136,7 +136,7 @@ export class RoomStore {
         this.scheduleAutoAdvance(room);
         return;
       }
-      this.advanceToNextInternal(room, 'H? th?ng', 'T? ??ng chuy?n b?i ti?p theo');
+      this.advanceToNextInternal(room, 'Hệ thống', 'Tự động chuyển bài tiếp theo');
       this.options.onAutoAdvance?.({
         roomId,
         playback: this.clonePlayback(room.playback),

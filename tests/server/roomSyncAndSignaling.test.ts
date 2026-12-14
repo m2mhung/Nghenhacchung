@@ -267,7 +267,11 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     expect((await seeked).currentTrack?.id).toBe(first.id);
     const next = waitForEvent<PlaybackState>(guest, 'playback:updated');
     const queue = waitForEvent<Array<{ id: string }>>(guest, 'queue:updated');
-    expect((await next).currentTrack?.id).toBe(second.id);
+    expect(await next).toMatchObject({
+      currentTrack: { id: second.id },
+      controllerName: 'Hệ thống',
+      lastAction: `Tự động chuyển bài tiếp theo: "${second.title}"`,
+    });
     expect(await queue).toMatchObject([{ id: third.id }]);
     expect(await ended(first.id)).toMatchObject({ ok: true, advanced: false });
 
