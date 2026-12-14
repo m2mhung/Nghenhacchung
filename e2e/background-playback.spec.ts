@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { devices, expect, test as base, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 import { createAppServer, type AppServerInstance } from '../src/server/index.js';
 import { createVercelStatelessServer, type StatelessVercelServerInstance } from './vercelStatelessServer.js';
+import { wireStatelessWebRtcSignalRelay } from './signalRelay.js';
 
 const demo = '/demo-tracks/dem-mua-sai-gon.wav';
 const nextDemo = '/demo-tracks/lofi-chieu-cuoi-tuan.wav';
@@ -110,6 +111,7 @@ for (const p2p of [false, true]) {
     watchErrors(guestContext);
     try {
       const guest = await guestContext.newPage();
+      if (p2p) await wireStatelessWebRtcSignalRelay([context, guestContext], () => [host, guest]);
       const room = await enterRoom(host, p2p);
       await enterRoom(guest, p2p, room);
       await expect(host.getByTestId('online-count')).toHaveText('2');
@@ -179,7 +181,7 @@ async function mockProviderMetadata(page: Page): Promise<void> {
     const { url } = route.request().postDataJSON();
     const sourceType = url.includes('soundcloud.com') ? 'soundcloud' : 'youtube';
     await route.fulfill({ json: { ok: true, track: {
-      url, sourceType, title: 'Background playback fixture', durationSec: 15,
+      url, sourceType, title: url.includes('widget-error-fixture') ? 'Widget fallback fixture' : 'Background playback fixture', durationSec: 15,
       ...(sourceType === 'youtube' && { externalId: 'jfKfPfyJRdk' }),
     } } });
   });
@@ -224,19 +226,14 @@ test.describe('mobile provider layers', () => {
   const { defaultBrowserType: _browserType, ...mobile } = devices['iPhone 13'];
   test.use(mobile);
 
-  test('YouTube and SoundCloud play direct audio, with visible SoundCloud iframe fallback', async ({ page, context, watchErrors }, info) => {
+  test('YouTube and SoundCloud play direct audio while hidden', async ({ page, context, watchErrors }) => {
     watchErrors(context);
     await mockProviderMetadata(page);
     await mockSoundCloudWidget(page);
     await page.route('https://www.youtube.com/iframe_api*', (route) => route.fulfill({ body: '' }));
     await page.route('https://i.ytimg.com/**', (route) => route.fulfill({ body: '' }));
     await page.route('**/api/youtube-audio?*', deliverWav);
-    await page.route('**/api/soundcloud-audio?*', (route) => {
-      if (route.request().url().includes('widget-error-fixture')) {
-        return route.fulfill({ status: 502, json: { ok: false, fallback: 'iframe' } });
-      }
-      return deliverWav(route);
-    });
+    await page.route('**/api/soundcloud-audio?*', deliverWav);
     await enterRoom(page, true);
     const direct = page.getByTestId('youtube-direct-audio');
     for (const url of [youtube, soundCloud]) {
@@ -247,7 +244,19 @@ test.describe('mobile provider layers', () => {
       await expectPlaying(direct);
       await visibility(page, 'visible');
     }
+  });
+
+  test('SoundCloud 502 uses the iframe and keeps playing', async ({ page, context, watchErrors }, info) => {
+    watchErrors(context);
+    await mockProviderMetadata(page);
+    await mockSoundCloudWidget(page);
+    await page.route('**/api/soundcloud-audio?*', (route) =>
+      route.fulfill({ status: 502, json: { ok: false, fallback: 'iframe' } }));
+    await enterRoom(page, true);
+    const fallbackResponse = page.waitForResponse((response) =>
+      response.url().includes('/api/soundcloud-audio?') && response.status() === 502);
     await addTrack(page, 'https://soundcloud.com/forss/widget-error-fixture');
+    await fallbackResponse;
     await expect(status(page)).toHaveAttribute('data-layer', 'iframe');
     await expect(status(page)).toHaveText('🎬 Khung nhúng');
     await expect(page.getByTestId('soundcloud-player-iframe')).toBeAttached();
@@ -349,7 +358,7 @@ test('mobile Wake Lock is reacquired on wake and released by Sleep Timer', async
     return stub.locks.map((lock) => lock.released);
   });
   await enterRoom(page);
-  await expect(page.getByText(/^v1\.8\.0\b/)).toBeVisible();
+  await expect(page.getByTestId('app-version')).toHaveText(/^v1\.8\.0\b/);
   await addTrack(page, demo);
   await expectPlaying(nativeAudio(page));
   await page.getByTestId('header-menu-btn').click();

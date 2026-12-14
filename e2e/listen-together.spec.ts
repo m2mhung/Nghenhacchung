@@ -2,12 +2,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { type BrowserContext, expect, type Page, test } from '@playwright/test';
-import type {
-  LocalWebRtcSignalPacket,
-  P2PDataChannelTelemetry,
-} from '../src/client/transport/p2pSocketAdapter.js';
+import { expect, type Page, test } from '@playwright/test';
+import type { P2PDataChannelTelemetry } from '../src/client/transport/p2pSocketAdapter.js';
 import { createAppServer, type AppServerInstance } from '../src/server/index.js';
+import { wireStatelessWebRtcSignalRelay } from './signalRelay.js';
 import {
   createVercelStatelessServer,
   type StatelessVercelServerInstance,
@@ -236,29 +234,6 @@ function mergeMetricsToFile(partial: Partial<VerifyUiMetrics>): void {
   };
 
   fs.writeFileSync(metricsPath, JSON.stringify(next, null, 2), 'utf8');
-}
-
-async function wireStatelessWebRtcSignalRelay(
-  contexts: BrowserContext[],
-  getPages: () => Page[]
-): Promise<void> {
-  for (const ctx of contexts) {
-    await ctx.exposeBinding(
-      '__nncLocalP2PSignalSend',
-      (_source, packet: LocalWebRtcSignalPacket) => {
-        for (const targetPage of getPages()) {
-          if (targetPage.isClosed()) continue;
-          void targetPage
-            .evaluate((pkt) => {
-              window.__nncLocalP2PSignalReceive?.(pkt);
-            }, packet)
-            .catch(() => {
-              // ignore transient navigation/close
-            });
-        }
-      }
-    );
-  }
 }
 
 let standaloneServer: AppServerInstance | null = null;
