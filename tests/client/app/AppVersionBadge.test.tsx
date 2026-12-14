@@ -17,6 +17,6 @@ it('renders a readable, non-interactive version badge', () => {
   );
 });
 
-it('uses the Milestone M7 version series', () => {
-  expect(packageJson.version).toMatch(/^1\.7\.\d+$/);
+it('uses the Milestone M8 version series', () => {
+  expect(packageJson.version).toMatch(/^1\.8\.\d+$/);
 });

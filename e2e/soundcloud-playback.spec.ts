@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Page } from '@playwright/test';
 import { createAppServer, type AppServerInstance } from '../src/server/index.js';
 import { createVercelStatelessServer, type StatelessVercelServerInstance } from './vercelStatelessServer.js';
 
@@ -13,6 +13,18 @@ let socketServer: AppServerInstance;
 let p2pServer: StatelessVercelServerInstance;
 let socketUrl: string;
 let p2pUrl: string;
+
+const test = base.extend<{ runtimeErrors: void }>({
+  runtimeErrors: [async ({ page }, use) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(`${message.location().url} ${message.text()}`);
+    });
+    await use();
+    expect(errors, 'Unexpected console.error or pageerror').toEqual([]);
+  }, { auto: true }],
+});
 
 test.beforeAll(async () => {
   const clientDistDir = resolve('dist/client');
