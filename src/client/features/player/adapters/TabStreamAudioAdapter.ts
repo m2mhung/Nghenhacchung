@@ -34,6 +34,13 @@ export class TabStreamAudioAdapter implements PlayerAdapter {
     this.callbacks = callbacks;
   }
 
+  public getActiveLayer() { return 'audio' as const; }
+
+  public isPaused(): boolean {
+    const stream = window.__ngheNhacTabAudioStream;
+    return (this.ownAudio ?? (stream && this.findExternalStreamAudioElement(stream)))?.paused ?? !this.wantsPlay;
+  }
+
   private findExternalStreamAudioElement(stream: MediaStream): HTMLAudioElement | null {
     const allAudios = document.querySelectorAll('audio');
     for (const el of allAudios) {

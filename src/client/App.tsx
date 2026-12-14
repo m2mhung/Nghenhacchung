@@ -32,6 +32,7 @@ import { unlockPlatformAudio } from './lib/platformAudio';
 
 import { LanguageSwitch, t, useLang } from './i18n/index.js';
 import { AccountButton, useAccount } from './features/account/index.js';
+import { WakeLockControl } from './features/wake-lock/index.js';
 import { SleepTimerControl, useSleepTimer } from './features/sleep-timer/index.js';
 const NICKNAME_STORAGE_KEY = 'nnc_nickname';
 
@@ -890,6 +891,8 @@ export function App(): React.ReactElement {
             />
 
             <SleepTimerControl currentTrack={room.playback?.currentTrack ?? null} />
+
+            <WakeLockControl key={activeRoomId} />
 
             <InstallAppControl />
 

@@ -155,8 +155,8 @@ describe('T-14 iOS Safari / Standalone PWA 2-Layer Instant YouTube Audio', () =>
     // Invoke unlockPlatformAudio() WITHOUT awaiting yet — verify everything ran synchronously in the tap stack!
     const unlockPromise = unlockPlatformAudio();
 
-    expect(playMediaSpy).toHaveBeenCalledTimes(1);
-    expect(pauseMediaSpy).toHaveBeenCalledTimes(1);
+    expect(playMediaSpy).toHaveBeenCalledTimes(2);
+    expect(pauseMediaSpy).toHaveBeenCalledTimes(2);
     expect(customSyncSpy).toHaveBeenCalledTimes(1);
     expect(ytUnMuteSpy).toHaveBeenCalledTimes(1);
     expect(ytSetVolumeSpy).toHaveBeenCalledTimes(1);
@@ -166,6 +166,8 @@ describe('T-14 iOS Safari / Standalone PWA 2-Layer Instant YouTube Audio', () =>
     expect(callOrder).toEqual([
       'ctx.resume',
       'ctx.bufferStart',
+      'sharedAudio.play',
+      'sharedAudio.pause',
       'sharedAudio.play',
       'sharedAudio.pause',
       'yt.unMute',

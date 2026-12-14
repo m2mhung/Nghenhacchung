@@ -1,6 +1,12 @@
 import type { TrackItem } from '../../../../shared/types.js';
-import { clamp01, DEFAULT_USER_VOLUME } from '../syncMath.js';
+import {
+  acquireSharedUnlockedAudio,
+  releaseSharedUnlockedAudio,
+  shouldPreferDirectAudioStream,
+} from '../../../lib/platformAudio.js';
+import { clamp01, DEFAULT_USER_VOLUME, isAbortPlaybackError, isAutoplayBlockedError } from '../syncMath.js';
 import type {
+  PlaybackLayer,
   PlayerAdapter,
   PlayerAdapterCallbacks,
   SoundCloudGlobalNamespace,
@@ -88,6 +94,12 @@ export function loadSoundCloudWidgetApi(): Promise<SoundCloudGlobalNamespace> {
   return soundCloudApiPromise;
 }
 
+export interface SoundCloudAdapterOptions {
+  preferDirectAudio?: boolean;
+  directAudioTimeoutMs?: number;
+  waitForMediaMetadata?: boolean;
+}
+
 export class SoundCloudAdapter implements PlayerAdapter {
   public readonly kind = 'soundcloud' as const;
 
@@ -110,7 +122,25 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private durationSec = 0;
   private volume = DEFAULT_USER_VOLUME;
 
-  constructor(container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}) {
+  private activeLayer: PlaybackLayer = 'none';
+  private readonly audioOwnerToken = Symbol('soundcloud-direct-audio');
+  private audio: HTMLAudioElement | null = null;
+  private directLoad: AbortController | null = null;
+  private removeAudioListeners: (() => void) | null = null;
+  private widgetPaused = true;
+  private playbackRate = 1;
+  private readonly preferDirectAudio: boolean;
+  private readonly directAudioTimeoutMs: number;
+  private readonly waitForMediaMetadata: boolean;
+
+  constructor(
+    container: HTMLElement | null,
+    callbacks: PlayerAdapterCallbacks = {},
+    options: SoundCloudAdapterOptions = {}
+  ) {
+    this.preferDirectAudio = options.preferDirectAudio ?? shouldPreferDirectAudioStream();
+    this.directAudioTimeoutMs = options.directAudioTimeoutMs ?? 3000;
+    this.waitForMediaMetadata = options.waitForMediaMetadata ?? !/jsdom/i.test(navigator.userAgent);
     this.container = container;
     this.callbacks = callbacks;
   }
@@ -118,9 +148,12 @@ export class SoundCloudAdapter implements PlayerAdapter {
   public async load(track: TrackItem, startPositionSec = 0): Promise<void> {
     if (this.destroyed) return;
 
+    this.cleanupDirectAudio();
     this.cleanupWidget();
+    this.setLayer('none');
+    this.widgetPaused = true;
+    this.playbackRate = 1;
     const loadId = ++this.loadId;
-    const isCurrent = () => !this.destroyed && loadId === this.loadId;
     this.failed = false;
     this.hasPlayedOnce = false;
     this.postPlaySeekSec = null;
@@ -133,6 +166,136 @@ export class SoundCloudAdapter implements PlayerAdapter {
         ? track.durationSec
         : 0;
 
+    if (this.preferDirectAudio) {
+      const startedAt = Date.now();
+      if (await this.tryLoadDirectAudioLayer(track, loadId)) return;
+      if (this.destroyed || loadId !== this.loadId) return;
+      this.pendingSeekSec = (this.pendingSeekSec ?? safeStart) + (Date.now() - startedAt) / 1000;
+    }
+    await this.loadWidget(track, loadId);
+  }
+
+  private setLayer(layer: PlaybackLayer): void {
+    if (this.activeLayer === layer) return;
+    this.activeLayer = layer;
+    this.callbacks.onLayerChange?.(layer);
+  }
+
+  public getActiveLayer(): PlaybackLayer {
+    return this.activeLayer;
+  }
+
+  public isPaused(): boolean {
+    return this.audio?.paused ?? this.widgetPaused;
+  }
+
+  private cleanupDirectAudio(): void {
+    this.directLoad?.abort();
+    this.directLoad = null;
+    this.removeAudioListeners?.();
+    this.removeAudioListeners = null;
+    releaseSharedUnlockedAudio(this.audioOwnerToken);
+    this.audio = null;
+  }
+
+  private async tryLoadDirectAudioLayer(track: TrackItem, loadId: number): Promise<boolean> {
+    const audio = acquireSharedUnlockedAudio(this.audioOwnerToken);
+    if (!audio) return false;
+    const controller = new AbortController();
+    this.directLoad = controller;
+    const { signal } = controller;
+    const timeout = window.setTimeout(() => controller.abort(), this.directAudioTimeoutMs);
+    let loaded = false;
+    try {
+      const streamUrl = `/api/soundcloud-audio?url=${encodeURIComponent(track.url)}`;
+      const probe = await fetch(streamUrl, { method: 'GET', headers: { Range: 'bytes=0-1' }, signal });
+      const contentType = probe.headers.get('content-type')?.toLowerCase() ?? '';
+      void probe.body?.cancel().catch(() => {});
+      if (signal.aborted || !probe.ok || /application\/json|text\/html/.test(contentType)) return false;
+
+      this.audio = audio;
+      this.applyDirectSettings(audio);
+      let metadataReady: Promise<boolean> | undefined;
+      if (this.waitForMediaMetadata) {
+        metadataReady = new Promise((resolve) => {
+          const finish = (ok: boolean) => {
+            audio.removeEventListener('loadedmetadata', onMetadata);
+            audio.removeEventListener('error', onFailure);
+            signal.removeEventListener('abort', onFailure);
+            resolve(ok);
+          };
+          const onMetadata = () => finish(true);
+          const onFailure = () => finish(false);
+          audio.addEventListener('loadedmetadata', onMetadata);
+          audio.addEventListener('error', onFailure);
+          signal.addEventListener('abort', onFailure);
+        });
+      }
+      audio.src = streamUrl;
+      if (metadataReady && !await metadataReady) return false;
+      if (signal.aborted) return false;
+
+      const onMetadata = () => {
+        this.applyDirectSettings(audio);
+        if (this.pendingSeekSec !== null) this.seekTo(this.pendingSeekSec);
+        onDuration();
+      };
+      const onDuration = () => {
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          this.durationSec = audio.duration;
+          this.callbacks.onDurationChange?.(audio.duration);
+        }
+      };
+      const onTime = () => this.callbacks.onTimeUpdate?.(audio.currentTime);
+      const onEnded = () => {
+        this.wantsPlay = false;
+        this.callbacks.onEnded?.();
+      };
+      const onError = () => {
+        if (this.audio !== audio || this.destroyed || loadId !== this.loadId) return;
+        this.pendingSeekSec = this.getCurrentTime();
+        this.cleanupDirectAudio();
+        this.setLayer('none');
+        void this.loadWidget(track, loadId);
+      };
+      audio.addEventListener('loadedmetadata', onMetadata);
+      audio.addEventListener('durationchange', onDuration);
+      audio.addEventListener('timeupdate', onTime);
+      audio.addEventListener('ended', onEnded);
+      audio.addEventListener('error', onError);
+      this.removeAudioListeners = () => {
+        audio.removeEventListener('loadedmetadata', onMetadata);
+        audio.removeEventListener('durationchange', onDuration);
+        audio.removeEventListener('timeupdate', onTime);
+        audio.removeEventListener('ended', onEnded);
+        audio.removeEventListener('error', onError);
+      };
+      loaded = true;
+      this.setLayer('audio');
+      onMetadata();
+      this.callbacks.onReady?.();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      window.clearTimeout(timeout);
+      if (this.directLoad === controller) {
+        if (!loaded) this.cleanupDirectAudio();
+        else this.directLoad = null;
+      }
+    }
+  }
+
+  private applyDirectSettings(audio: HTMLAudioElement): void {
+    audio.preservesPitch = true;
+    audio.volume = this.volume;
+    audio.muted = this.volume <= 0;
+    audio.defaultPlaybackRate = this.playbackRate;
+    audio.playbackRate = this.playbackRate;
+  }
+
+  private async loadWidget(track: TrackItem, loadId: number): Promise<void> {
+    const isCurrent = () => !this.destroyed && loadId === this.loadId;
     let sc: SoundCloudGlobalNamespace;
     try {
       sc = await loadSoundCloudWidgetApi();
@@ -165,6 +328,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
 
     (this.container ?? document.body).appendChild(iframe);
     this.iframe = iframe;
+    this.setLayer('iframe');
 
     await new Promise<void>((resolve) => {
       const done = () => {
@@ -185,6 +349,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
         const events = sc.Widget.Events;
         const isActive = () => isCurrent() && !this.failed;
         const onStarted = (checkPosition: boolean) => {
+          this.widgetPaused = false;
           this.clearAutoplayTimer();
           if (this.hasPlayedOnce) return;
           this.hasPlayedOnce = true;
@@ -226,6 +391,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
         if (typeof events.PLAY === 'string') {
           widget.bind(events.PLAY, () => { if (isActive()) onStarted(true); });
         }
+        if (typeof events.PAUSE === 'string') {
+          widget.bind(events.PAUSE, () => { if (isActive()) this.widgetPaused = true; });
+        }
         widget.bind(events.PLAY_PROGRESS, (e) => {
           if (!isActive()) return;
           this.clearAutoplayTimer();
@@ -237,6 +405,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
         });
         widget.bind(events.FINISH, () => {
           if (!isActive()) return;
+          this.widgetPaused = true;
           this.wantsPlay = false;
           this.clearAutoplayTimer();
           this.callbacks.onEnded?.();
@@ -260,6 +429,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.pendingSeekSec = null;
     this.postPlaySeekSec = null;
     this.cleanupWidget();
+    this.setLayer('none');
     this.callbacks.onError?.(message);
   }
 
@@ -316,6 +486,17 @@ export class SoundCloudAdapter implements PlayerAdapter {
   public async play(): Promise<void> {
     if (this.destroyed || this.failed) return;
     this.wantsPlay = true;
+    const audio = this.audio;
+    if (audio && this.activeLayer === 'audio') {
+      try {
+        await audio.play();
+      } catch (error) {
+        if (this.audio !== audio || isAbortPlaybackError(error)) return;
+        if (isAutoplayBlockedError(error)) throw error;
+        audio.dispatchEvent(new Event('error'));
+      }
+      return;
+    }
     if (this.widget && this.ready) {
       this.applyVolumeToWidget();
       try {
@@ -331,6 +512,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
     if (this.destroyed) return;
     this.clearAutoplayTimer();
     this.wantsPlay = false;
+    this.audio?.pause();
+    this.widgetPaused = true;
     if (this.widget && this.ready) {
       try {
         this.widget.pause();
@@ -343,6 +526,16 @@ export class SoundCloudAdapter implements PlayerAdapter {
   public seekTo(positionSec: number): void {
     if (this.destroyed || this.failed) return;
     const targetSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
+    if (this.audio) {
+      this.pendingSeekSec = targetSec;
+      try {
+        this.audio.currentTime = targetSec;
+        if (this.audio.readyState >= 1) this.pendingSeekSec = null;
+      } catch {
+        // Retry at loadedmetadata.
+      }
+      return;
+    }
     if (this.widget && this.ready) {
       try {
         this.widget.seekTo(Math.round(targetSec * 1000));
@@ -359,6 +552,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
 
   public getCurrentTime(): number {
     if (this.destroyed || this.failed) return 0;
+    if (this.audio) return this.pendingSeekSec ?? this.audio.currentTime;
     if (!this.ready && this.pendingSeekSec !== null) {
       return this.pendingSeekSec;
     }
@@ -372,7 +566,17 @@ export class SoundCloudAdapter implements PlayerAdapter {
 
   public setVolume(effectiveVolume: number): void {
     this.volume = clamp01(effectiveVolume, DEFAULT_USER_VOLUME);
+    if (this.audio) this.applyDirectSettings(this.audio);
     this.applyVolumeToWidget();
+  }
+
+  public setPlaybackRate(rate: number): void {
+    this.playbackRate = Number.isFinite(rate) ? Math.max(0.5, Math.min(2, rate)) : 1;
+    if (this.audio) this.applyDirectSettings(this.audio);
+  }
+
+  public getPlaybackRate(): number {
+    return this.audio?.playbackRate ?? 1;
   }
 
   public recoverAudioOutput(options: {
@@ -382,6 +586,12 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }): void {
     if (this.destroyed) return;
     this.volume = clamp01(options.effectiveVolume, DEFAULT_USER_VOLUME);
+    if (this.audio) {
+      this.audio.volume = Math.max(0, this.volume - 0.01);
+      this.applyDirectSettings(this.audio);
+      if (this.wantsPlay && this.audio.paused) void this.play().catch(() => {});
+      return;
+    }
     if (!this.widget || !this.ready) return;
 
     const pct = Math.round(this.volume * 100);
@@ -429,6 +639,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       try {
         this.widget.unbind(events.READY);
         if (typeof events.PLAY === 'string') this.widget.unbind(events.PLAY);
+        if (typeof events.PAUSE === 'string') this.widget.unbind(events.PAUSE);
         this.widget.unbind(events.PLAY_PROGRESS);
         this.widget.unbind(events.FINISH);
         this.widget.unbind(events.ERROR);
@@ -447,6 +658,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.cleanupDirectAudio();
+    this.activeLayer = 'none';
     this.wantsPlay = false;
     this.cleanupWidget();
   }

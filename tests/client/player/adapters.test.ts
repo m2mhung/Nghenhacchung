@@ -1,3 +1,4 @@
+import { getSharedHtml5AudioElement, resetPlatformAudioForTests, teardownPlatformAudioForSleep, unlockPlatformAudio } from '../../../src/client/lib/platformAudio.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TrackItem } from '../../../src/shared/types.js';
 import { Html5AudioAdapter } from '../../../src/client/features/player/adapters/Html5AudioAdapter.js';
@@ -30,6 +31,7 @@ describe('Multi-Source Player Adapters', () => {
     document.querySelectorAll('script[data-nnc-youtube-api], script[data-nnc-soundcloud-api]').forEach((s) => s.remove());
     resetYouTubeLoaderForTests();
     resetSoundCloudLoaderForTests();
+    resetPlatformAudioForTests();
     vi.restoreAllMocks();
   });
 
@@ -94,6 +96,80 @@ describe('Multi-Source Player Adapters', () => {
 
     adapter.destroy();
     expect(container.querySelector('audio')).toBeNull();
+  });
+
+  it('primes both native elements synchronously and reuses HTML5 audio across adapters until sleep', async () => {
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    const unlocking = unlockPlatformAudio();
+    expect(play).toHaveBeenCalledTimes(2);
+    await unlocking;
+    const primed = getSharedHtml5AudioElement();
+    const first = new Html5AudioAdapter(container);
+    expect(first.getAudioElement()).toBe(primed);
+    first.setPlaybackRate(1.03);
+    first.destroy();
+    expect(primed?.parentElement).toBe(document.body);
+    expect(primed?.hasAttribute('src')).toBe(false);
+    expect(primed?.playbackRate).toBe(1);
+    const next = new Html5AudioAdapter(container);
+    expect(next.getAudioElement()).toBe(primed);
+    expect(document.querySelectorAll('audio[data-testid="html5-audio-element"]')).toHaveLength(1);
+    next.destroy();
+    teardownPlatformAudioForSleep();
+    expect(document.querySelectorAll('audio')).toHaveLength(0);
+  });
+
+  it.each(['http', 'metadata-timeout', 'runtime'] as const)('SoundCloud falls back to the widget after %s failure', async (failure) => {
+    const seekTo = vi.fn();
+    const play = vi.fn();
+    window.SC = { Widget: Object.assign(() => ({
+      bind: (event: string, callback: () => void) => { if (event === 'ready') queueMicrotask(callback); },
+      unbind: vi.fn(), load: vi.fn(), play, pause: vi.fn(), seekTo,
+      setVolume: vi.fn(), getDuration: vi.fn(), getPosition: vi.fn(), isPaused: vi.fn(),
+    }), { Events: {
+      READY: 'ready', PLAY: 'play', PAUSE: 'pause', SEEK: 'seek',
+      PLAY_PROGRESS: 'progress', ERROR: 'error', FINISH: 'finish',
+    } }) };
+    const url = 'https://soundcloud.com/forss/flickermood';
+    const fetchProbe = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(null, { status: failure === 'http' ? 502 : 206, headers: { 'Content-Type': 'audio/mpeg' } })
+    );
+    const adapter = new SoundCloudAdapter(container, {}, {
+      preferDirectAudio: true,
+      directAudioTimeoutMs: 10,
+      waitForMediaMetadata: failure === 'metadata-timeout',
+    });
+    try {
+      await adapter.load({ id: 'sc-direct', url, title: 'Flickermood', sourceType: 'soundcloud',
+        addedBy: 'Minh', addedAt: Date.now() }, 4);
+      expect(fetchProbe).toHaveBeenCalledWith(`/api/soundcloud-audio?url=${encodeURIComponent(url)}`,
+        expect.objectContaining({ method: 'GET', headers: { Range: 'bytes=0-1' } }));
+      const audio = document.querySelector<HTMLAudioElement>('[data-testid="youtube-direct-audio"]')!;
+      if (failure === 'runtime') {
+        expect(adapter.getActiveLayer()).toBe('audio');
+        expect(audio.getAttribute('src')).toContain('/api/soundcloud-audio?url=');
+        for (const rate of [0.97, 1.03]) {
+          adapter.setPlaybackRate(rate);
+          expect(adapter.getPlaybackRate()).toBe(rate);
+        }
+        await adapter.play();
+        adapter.seekTo(12);
+        audio.dispatchEvent(new Event('error'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(seekTo).toHaveBeenCalledWith(12000);
+        expect(play).toHaveBeenCalledOnce();
+      } else {
+        expect(seekTo.mock.calls[0][0]).toBeGreaterThanOrEqual(4000);
+        expect(play).not.toHaveBeenCalled();
+      }
+      expect(adapter.getActiveLayer()).toBe('iframe');
+      expect(container.querySelector('[data-testid="soundcloud-player-iframe"]')).not.toBeNull();
+      expect(audio.hasAttribute('src')).toBe(false);
+      expect(audio.playbackRate).toBe(1);
+    } finally {
+      adapter.destroy();
+    }
   });
 
   it('YouTubeAdapter loads iframe_api dynamically, mounts YT.Player, seeks, sets volume, and emits ended', async () => {

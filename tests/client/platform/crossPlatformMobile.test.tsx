@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../../src/client/App.js';
 import {
   RoomContext,
+  RoomProvider,
+  useRoom,
   type RoomContextValue,
   type TypedClientSocket,
 } from '../../../src/client/context/RoomContext.js';
@@ -18,6 +20,12 @@ import {
 import { PlayerWorkspace } from '../../../src/client/features/player/PlayerWorkspace.js';
 import {
   detectPlatformCapabilities,
+  ensurePlaybackAudioSession,
+  setPlatformAudioSessionType,
+  getForceBackgroundAudio,
+  setForceBackgroundAudio,
+  shouldPreferDirectAudioStream,
+  subscribeForceBackgroundAudio,
   isAudioUnlocked,
   resetPlatformAudioForTests,
   subscribeAudioUnlock,
@@ -261,6 +269,90 @@ describe('T-7 Cross-Platform Mobile (iOS Safari, Android Chrome) & Desktop (macO
     });
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('chooses the AV playback session only outside voice capture', () => {
+    const session = { type: 'auto' };
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(UA_IOS_SAFARI);
+    Object.defineProperty(navigator, 'audioSession', { configurable: true, value: session });
+    try {
+      ensurePlaybackAudioSession();
+      expect(session.type).toBe('playback');
+      setPlatformAudioSessionType('play-and-record');
+      ensurePlaybackAudioSession();
+      expect(session.type).toBe('play-and-record');
+      setPlatformAudioSessionType('playback');
+      expect(session.type).toBe('playback');
+    } finally {
+      Reflect.deleteProperty(navigator, 'audioSession');
+    }
+  });
+
+  it('defaults to direct streams on mobile and PWAs and opts in on desktop', () => {
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(UA_WINDOWS_EDGE);
+    expect(shouldPreferDirectAudioStream()).toBe(false);
+    const listener = vi.fn();
+    const unsubscribe = subscribeForceBackgroundAudio(listener);
+    setForceBackgroundAudio(true);
+    expect(getForceBackgroundAudio()).toBe(true);
+    expect(localStorage.getItem('nnc_force_bg_audio')).toBe('1');
+    expect(shouldPreferDirectAudioStream()).toBe(true);
+    expect(listener).toHaveBeenCalledWith(true);
+    unsubscribe();
+    setForceBackgroundAudio(false);
+    ua.mockReturnValue(UA_ANDROID_CHROME);
+    expect(shouldPreferDirectAudioStream()).toBe(true);
+    ua.mockReturnValue(UA_WINDOWS_EDGE);
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+    try {
+      expect(shouldPreferDirectAudioStream()).toBe(true);
+    } finally {
+      Reflect.deleteProperty(navigator, 'standalone');
+    }
+  });
+
+  it('reconnects a joined room on wake and sends immediate and follow-up clock pings', async () => {
+    vi.useFakeTimers();
+    const sock = new MockSocket();
+    const room = buildRoomSnapshot();
+    sock.emit.mockImplementation((event, ...args) => {
+      if (event === 'room:join') {
+        (args[1] as (ack: unknown) => void)({ ok: true, room });
+      }
+      return sock;
+    });
+    function JoinRoom() {
+      const { joinRoom } = useRoom();
+      return <button onClick={() => void joinRoom(room.roomId, 'Lan')}>Join test room</button>;
+    }
+    const view = render(<RoomProvider socketFactory={() => sock as unknown as TypedClientSocket}>
+      <JoinRoom />
+    </RoomProvider>);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const countPings = () => sock.emit.mock.calls.filter(([event]) => event === 'sync:ping').length;
+    try {
+      await act(async () => { fireEvent.click(screen.getByText('Join test room')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      sock.emit.mockClear();
+      sock.connected = false;
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(sock.connect).toHaveBeenCalledOnce();
+      sock.connected = true;
+      act(() => { window.dispatchEvent(new Event('online')); });
+      expect(countPings()).toBe(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(countPings()).toBe(2);
+      visibility.mockReturnValue('hidden');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(countPings()).toBe(2);
+      act(() => { window.dispatchEvent(new Event('online')); });
+      view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(countPings()).toBe(3);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('detectPlatformCapabilities accurately classifies iOS Safari, iPadOS, Android Chrome, macOS, and Windows', () => {
@@ -619,17 +711,23 @@ describe('T-7 Cross-Platform Mobile (iOS Safari, Android Chrome) & Desktop (macO
       })
     );
 
-    // Trigger lock-screen / AirPods / media key handlers -> must emit room Socket.IO events
+    expect([...actionHandlers.values()].filter(Boolean)).toHaveLength(7);
+    // A playing room resumes locally. The other actions still control the room.
     act(() => {
       actionHandlers.get('pause')?.({ action: 'pause' });
       actionHandlers.get('play')?.({ action: 'play' });
       actionHandlers.get('nexttrack')?.({ action: 'nexttrack' });
+      actionHandlers.get('previoustrack')?.({ action: 'previoustrack' });
+      actionHandlers.get('seekbackward')?.({ action: 'seekbackward' });
+      actionHandlers.get('seekforward')?.({ action: 'seekforward', seekOffset: 250 });
       actionHandlers.get('seekto')?.({ action: 'seekto', seekTime: 68.5 });
     });
 
     expect(mockSocket.emit).toHaveBeenCalledWith('playback:pause');
-    expect(mockSocket.emit).toHaveBeenCalledWith('playback:play');
+    expect(mockSocket.emit).not.toHaveBeenCalledWith('playback:play');
     expect(mockSocket.emit).toHaveBeenCalledWith('playback:next');
+    expect(mockSocket.emit).toHaveBeenCalledWith('playback:seek', { positionSec: 0 });
+    expect(mockSocket.emit).toHaveBeenCalledWith('playback:seek', { positionSec: 195 });
     expect(mockSocket.emit).toHaveBeenCalledWith('playback:seek', { positionSec: 68.5 });
 
     // Direct syncMediaSession safety check when setPositionState throws

@@ -4,6 +4,7 @@ export interface PlayerAdapterCallbacks {
   onEnded?: () => void;
   onDurationChange?: (durationSec: number) => void;
   onTimeUpdate?: (positionSec: number) => void;
+  onLayerChange?: (layer: PlaybackLayer) => void;
   onReady?: () => void;
   onError?: (message: string) => void;
   onAutoplayBlocked?: () => void;
@@ -12,7 +13,11 @@ export interface PlayerAdapterCallbacks {
   onProxyRetry?: (proxiedUrl: string) => void;
 }
 
+export type PlaybackLayer = 'none' | 'audio' | 'iframe';
+
 export interface PlayerAdapter {
+  getActiveLayer?(): PlaybackLayer;
+  isPaused?(): boolean;
   readonly kind: TrackSourceType | 'html5';
   load(track: TrackItem, startPositionSec?: number): Promise<void>;
   play(): Promise<void>;
@@ -59,7 +64,8 @@ export interface YouTubeGlobalNamespace {
       videoId?: string;
       playerVars?: Record<string, string | number>;
       events?: {
-        onReady?: (event: { target: YouTubePlayerInstance }) => void;
+        onLayerChange?: (layer: PlaybackLayer) => void;
+  onReady?: (event: { target: YouTubePlayerInstance }) => void;
         onStateChange?: (event: { data: number; target: YouTubePlayerInstance }) => void;
         onError?: (event: { data: number }) => void;
       };

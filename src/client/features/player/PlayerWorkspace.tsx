@@ -16,7 +16,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
-import { unlockPlatformAudio } from '../../lib/platformAudio.js';
+import { detectPlatformCapabilities, isStandaloneDisplayMode, unlockPlatformAudio } from '../../lib/platformAudio.js';
 import type {
   QueueAddAck,
   ResolvedTrack,
@@ -101,6 +101,9 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   );
 
   const {
+    activePlaybackLayer,
+    forceBackgroundAudio,
+    toggleForceBackgroundAudio,
     localPositionSec,
     durationSec,
     userVolume,
@@ -119,7 +122,17 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     socket,
     stageContainerRef,
     adapterFactory,
+    canControl,
   });
+
+  const isEmbedSource = isYouTube || currentTrack?.sourceType === 'soundcloud';
+  const canToggleBackgroundAudio =
+    isEmbedSource && !detectPlatformCapabilities().isMobile && !isStandaloneDisplayMode();
+  const backgroundLayer = currentTrack && !isEmbedSource ? 'audio' : activePlaybackLayer;
+  const backgroundPillClass = `shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
+    backgroundLayer === 'audio' ? 'bg-emerald-950 text-emerald-200' : 'bg-slate-800 text-slate-200'
+  }`;
+  const backgroundPillLabel = backgroundLayer === 'audio' ? t('🎧 Chạy nền') : t('🎬 Khung nhúng');
 
   const [urlInput, setUrlInput] = useState<string>('');
   const [uploadingFile, setUploadingFile] = useState<boolean>(false);
@@ -652,10 +665,33 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   </span>
                   <span
                     data-testid="now-playing-added-by"
-                    className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200"
+                    className="min-w-0 truncate rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200 max-[420px]:max-w-[95px]"
+                    title={formatChosenByBadge(currentTrack.addedBy)}
                   >
                     {formatChosenByBadge(currentTrack.addedBy)}
                   </span>
+                  {backgroundLayer !== 'none' && (canToggleBackgroundAudio ? (
+                    <button
+                      type="button"
+                      data-testid="bg-playback-status"
+                      data-layer={backgroundLayer}
+                      aria-pressed={forceBackgroundAudio}
+                      title={forceBackgroundAudio ? t('Chuyển sang khung nhúng') : t('Bật chế độ chạy nền')}
+                      className={`${backgroundPillClass} cursor-pointer hover:ring-1 hover:ring-current`}
+                      onClick={toggleForceBackgroundAudio}
+                    >
+                      {backgroundPillLabel}
+                    </button>
+                  ) : (
+                    <span
+                      data-testid="bg-playback-status"
+                      data-layer={backgroundLayer}
+                      title={backgroundLayer === 'iframe' ? t('Đang dùng khung nhúng. Bạn có thể bật Giữ sáng màn hình.') : undefined}
+                      className={backgroundPillClass}
+                    >
+                      {backgroundPillLabel}
+                    </span>
+                  ))}
                   {isYouTube && (
                     <button
                       type="button"

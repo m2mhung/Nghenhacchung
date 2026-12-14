@@ -6,6 +6,7 @@ import {
   registerPlatformSleepCleanup,
   registerSyncGestureUnlock,
   releaseSharedUnlockedAudio,
+  shouldPreferDirectAudioStream,
 } from '../../../lib/platformAudio.js';
 import type { TrackItem } from '../../../../shared/types.js';
 import {
@@ -106,8 +107,7 @@ function shouldUseSingletonByDefault(): boolean {
 }
 
 function shouldPreferDirectAudioByDefault(): boolean {
-  const caps = detectPlatformCapabilities();
-  return caps.isMobile || isStandaloneDisplayMode();
+  return shouldPreferDirectAudioStream();
 }
 
 function createAutoplayBlockedDomException(): Error {
@@ -684,6 +684,16 @@ export class YouTubeAdapter implements PlayerAdapter {
     return this.volume;
   }
 
+  public isPaused(): boolean {
+    if (this.audioEl) return this.audioEl.paused;
+    try {
+      const state = this.player?.getPlayerState();
+      return state !== 1 && state !== 3;
+    } catch {
+      return !this.wantsPlay;
+    }
+  }
+
   public getActiveLayer(): 'none' | 'audio' | 'iframe' {
     return this.activeLayer;
   }
@@ -809,10 +819,8 @@ export class YouTubeAdapter implements PlayerAdapter {
       this.cleanupAudioListeners();
       this.cleanupAudioListeners = null;
     }
-    if (this.audioEl) {
-      releaseSharedUnlockedAudio(this.audioOwnerToken);
-      this.audioEl = null;
-    }
+    releaseSharedUnlockedAudio(this.audioOwnerToken);
+    this.audioEl = null;
   }
 
   private stopAlignmentSync(): void {
@@ -1102,10 +1110,7 @@ export class YouTubeAdapter implements PlayerAdapter {
         });
         window.clearTimeout(probeTimer);
 
-        if (this.destroyed || opSeq !== this.loadSeq) {
-          releaseSharedUnlockedAudio(this.audioOwnerToken);
-          return false;
-        }
+        if (this.destroyed || opSeq !== this.loadSeq) return false;
 
         const contentType = (probeRes.headers.get('content-type') ?? '').toLowerCase();
         if (
@@ -1129,15 +1134,12 @@ export class YouTubeAdapter implements PlayerAdapter {
         }
       } catch {
         window.clearTimeout(probeTimer);
-        releaseSharedUnlockedAudio(this.audioOwnerToken);
+        if (!this.destroyed && opSeq === this.loadSeq) releaseSharedUnlockedAudio(this.audioOwnerToken);
         return false;
       }
     }
 
-    if (this.destroyed || opSeq !== this.loadSeq) {
-      releaseSharedUnlockedAudio(this.audioOwnerToken);
-      return false;
-    }
+    if (this.destroyed || opSeq !== this.loadSeq) return false;
 
     this.audioEl = audioEl;
     this.applyAudioElementSettings(audioEl);
@@ -1292,7 +1294,8 @@ export class YouTubeAdapter implements PlayerAdapter {
       }, remainingMs);
     });
 
-    if (!metadataReady || this.destroyed || opSeq !== this.loadSeq) {
+    if (this.destroyed || opSeq !== this.loadSeq) return false;
+    if (!metadataReady) {
       this.detachDirectAudio();
       return false;
     }
@@ -1316,6 +1319,7 @@ export class YouTubeAdapter implements PlayerAdapter {
       // Pause previous audio layer if any, claim singleton ownership, and align visually
       activeSingletonOwner = this;
       this.activeLayer = 'iframe';
+      this.callbacks.onLayerChange?.(this.activeLayer);
       this.ensureFrameMarker();
       this.updateFrameMarkerVisual();
 
@@ -1369,6 +1373,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
     // Non-singleton legacy container mount (desktop jsdom unit tests)
     this.activeLayer = 'iframe';
+    this.callbacks.onLayerChange?.(this.activeLayer);
     if (this.player && this.ready) {
       try {
         if (this.options.startPaused && !this.wantsPlay) {
