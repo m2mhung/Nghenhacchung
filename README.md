@@ -62,6 +62,23 @@ Nhấn nút bên dưới để sao chép và triển khai trực tiếp kho mã 
 
 ---
 
+## Phát nhạc chạy nền & Màn hình khoá (Background Playback & Giới hạn trình duyệt)
+
+| Nguồn phát | Android Chrome / PWA | iOS Safari / PWA | Máy tính |
+|---|---|---|---|
+| MP3, WAV, tệp tải lên hoặc chia sẻ P2P | Tiếp tục khi đổi ứng dụng hoặc tắt màn hình | Tiếp tục qua trình phát audio đã mở khoá bằng thao tác chạm | Tiếp tục khi đổi tab hoặc thu nhỏ cửa sổ |
+| YouTube | Chạy nền khi lấy được luồng audio trực tiếp (lớp 2) | Chạy nền khi lấy được luồng audio trực tiếp (lớp 2) | Phát nền trong tab. Bấm **🎧 Chạy nền** để ưu tiên audio trực tiếp |
+| SoundCloud công khai | Chạy nền qua luồng MP3 trực tiếp (lớp 2) nếu khả dụng | Chạy nền qua luồng MP3 trực tiếp (lớp 2) nếu khả dụng | Phát nền trong tab. Có thể bật ưu tiên audio trực tiếp |
+| Âm thanh tab trực tiếp / Voice Chat | Có thể nghe khi kết nối WebRTC còn hoạt động | Có thể gián đoạn khi khoá màn hình lâu | Có thể chia sẻ và nghe nếu trình duyệt hỗ trợ và máy còn thức |
+
+Khi hệ điều hành hỗ trợ MediaSession, có thể phát, tạm dừng, tua và đổi bài bằng nút trên màn hình khoá hoặc tai nghe. Sau cuộc gọi, nút Phát có thể khôi phục âm thanh cục bộ về vị trí đang phát của phòng. Máy chủ Socket.IO hoặc máy chủ phòng P2P tự chuyển sang bài kế tiếp khi biết thời lượng và vẫn hoạt động. Mở menu phòng để bật **🔆 Giữ sáng màn hình** trên trình duyệt có Screen Wake Lock.
+
+### Giới hạn của trình duyệt và hệ điều hành
+
+- **🎬 Khung nhúng** nghĩa là trình phát đã dùng iframe. Trên điện thoại, iframe có thể dừng khi khoá màn hình hoặc chuyển ứng dụng. YouTube có thể chặn trích xuất audio từ IP trung tâm dữ liệu. SoundCloud Go+ hoặc nguồn chỉ có HLS được DRM bảo vệ có thể thiếu luồng MP3 trực tiếp.
+- Trình duyệt di động thường thiếu `getDisplayMedia` để phát âm thanh từ tab cho phòng. iOS WebKit có thể treo kết nối WebRTC của âm thanh tab hoặc Voice Chat sau vài phút khoá sâu. Điều này cũng có thể làm chậm việc chuyển bài nếu máy chủ phòng P2P bị hệ điều hành treo.
+- Hệ điều hành có thể thu hồi Wake Lock khi ẩn trang hoặc tiết kiệm pin. Ứng dụng sẽ thử lấy lại khi trang hiện trở lại.
+
 ## 🚀 Cài đặt & Khởi chạy trên máy cục bộ
 
 ### Yêu cầu hệ thống
