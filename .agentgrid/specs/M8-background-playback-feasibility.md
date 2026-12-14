@@ -1,0 +1,34 @@
+# Milestone M8 — Background & Lock-Screen Synced Playback Feasibility & Architecture
+
+Originating Portfolio Request: `owner-bg-playback-2026-12-14-001`
+
+## 1. Feasibility Matrix by Audio Source & Platform (Web / Installed PWA, $0 Free Stack)
+
+| Audio Source | Android Chrome & Installed PWA | iOS Safari & Standalone PWA (iOS 17+) | Desktop Browser / Desktop PWA (Windows, macOS) | Root Technical Mechanism & Browser Limits |
+|---|---|---|---|---|
+| **MP3 / WAV / M4A / OGG / File Upload / P2P Shared File** | **Full Support** (screen off, app switch, lock-screen controls, auto-next) | **Full Support** (screen off, Silent switch respected via `audioSession: 'playback'`, lock-screen/Dynamic Island controls, auto-next via pre-unlocked `<audio>`) | **Full Support** (background tab, minimized window, media keys) | Native HTML5 `<audio playsInline>` runs on OS hardware media pipeline; reusing a persistent gesture-primed `<audio>` singleton allows Track 1 -> Track 2 transitions even while screen is locked. |
+| **YouTube (`youtube.com`, `youtu.be`, `music.youtube.com`)** | **Supported via Layer-2 Direct `<audio>`** (`/api/youtube-audio`); **Blocked on screen-lock if falling back to Layer-1 `YT.Player` iframe** | **Supported via Layer-2 Direct `<audio>`** (`/api/youtube-audio`); **Blocked on screen-lock if falling back to Layer-1 `YT.Player` iframe** | **Full Support in background tabs** (both Layer-1 IFrame & opt-in Layer-2 `<audio>`) | Official YouTube `<iframe>` (`YT.Player`) monitors `Page Visibility API` and pauses video embeds within 0–3s of mobile screen lock. Layer-2 (`/api/youtube-audio`) streams `m4a`/`webm` into `<audio>` to survive screen lock, subject to YouTube datacenter IP / bot-check availability. |
+| **SoundCloud (Public Tracks & Public Sets)** | **Supported via Layer-2 Direct `<audio>`** (`/api/soundcloud-audio` progressive MP3); **Unreliable/throttled after 1–5m on Layer-1 `SC.Widget` iframe** | **Supported via Layer-2 Direct `<audio>`** (`/api/soundcloud-audio` progressive MP3); **Cannot auto-advance tracks while locked on Layer-1 `SC.Widget` iframe** | **Full Support in background tabs** (Layer-1 `SC.Widget` default; opt-in Layer-2 `<audio>` adds 3-tier smooth `0.97x–1.03x` NTP sync) | Public SoundCloud tracks with progressive `audio/mpeg` transcodings stream via `/api/soundcloud-audio` into persistent `<audio>`. SoundCloud Go+ / HLS-only DRM tracks or pure static P2P without `/api/soundcloud-audio` fall back to `SC.Widget` iframe. |
+| **Live Tab Audio (`getDisplayMedia` WebRTC `tab-stream`)** | **Listener: Supported** while OS keeps WebRTC socket active; **Broadcaster: Unsupported** (`getDisplayMedia` absent on mobile browsers) | **Listener: Partial (30–180s)** — iOS WebKit suspends background WebRTC sockets without local mic capture during deep lock; auto-recovers on wake. **Broadcaster: Unsupported** | **Broadcaster & Listener: Supported** across app switches / window minimize (stops only if PC enters OS sleep) | Mobile browsers do not implement `getDisplayMedia` tab capture; iOS WebKit suspends WebRTC UDP/TCP sockets in deep screen-lock standby unless packaged as a native `UIBackgroundModes: voip/audio` app. |
+
+## 2. Evaluation of Native Wrappers (TWA vs Capacitor)
+
+- **Android TWA (Trusted Web Activity):** Runs the exact same Android Chrome Blink engine without a URL bar. It does **not** bypass YouTube `<iframe>` visibility pausing, and Google Play Developer registration costs **$25 USD** (requires owner spend approval). **Not recommended** — Standalone PWA already provides identical Android background `<audio>` + `MediaSession` support at $0.
+- **Capacitor (iOS `WKWebView` + Android WebView):**
+  - Publishing requires **Apple Developer Program ($99/year)** + **Google Play ($25)**, and **Apple App Store (Guideline 5.2.3) / Google Play Policies strictly reject apps that enable background playback of YouTube embeds**.
+  - **Recommendation:** Ship the $0 Web/PWA Milestone M8 architecture (`T-34`, `T-35`, `T-36`) first, achieving 90–95% Spotify-like lock-screen & background playback for Direct Audio, File Uploads, P2P Files, YouTube (via Layer-2 `<audio>`), and SoundCloud (via Layer-2 `<audio>`), with transparent UI status badges + optional `Screen Wake Lock` (`"🔆 Giữ sáng màn hình"`) when a track falls back to an embed iframe.
+
+## 3. Milestone M8 Ticket Architecture
+
+- **`T-34` (Backend & Room/P2P Coordinator — parallel with `T-35`):**
+  1. Fix `src/server/youtubeAudioStream.ts` post-header socket idle timeout (`upstreamReq.setTimeout(0)` on response headers) so long songs do not drop out of `<audio>` mid-buffer while screen-locked, plus resilient Piped fallback mirrors.
+  2. Add SSRF-safe `GET /api/soundcloud-audio?url=...` (`src/server/soundCloudAudioStream.ts` + `api/soundcloud-audio.ts` + Express route + `e2e/vercelStatelessServer.ts`) extracting public progressive `audio/mpeg` streams with HTTP `Range` (`206`) & DNS-pinned IP validation.
+  3. Add authoritative track-end auto-advance timers on `RoomStore` (`src/server/roomStore.ts` + `src/server/index.ts`) and P2P Host (`src/client/transport/p2pSocketAdapter.ts`) so queues advance on time even when all clients' screens are locked and JS timers are throttled.
+- **`T-35` (Client Background Audio, Lock-Screen MediaSession, Throttling-Safe NTP & Wake Lock — parallel with `T-34`):**
+  1. Persistent pre-unlocked `<audio playsInline>` pool in `platformAudio.ts` reused by `Html5AudioAdapter` across tracks (with full `T-16` Sleep Timer teardown) + `navigator.audioSession.type = 'playback'` outside Voice Chat.
+  2. 2-Layer `SoundCloudAdapter` (`/api/soundcloud-audio` `<audio>` Layer 2 + `SC.Widget` Layer 1 fallback) + Background Audio Mode (`nnc_force_bg_audio` opt-in on Desktop, default ON on Mobile & Standalone PWA) + compact `data-testid="bg-playback-status"` indicator.
+  3. Full Lock-Screen `MediaSession` controls (`play` with local interruption recovery even for `member` in `host-dj-only` rooms, `pause`, `nexttrack`, `previoustrack`, `seekbackward` `-10s`, `seekforward` `+10s`, `seekto`, periodic `setPositionState`).
+  4. Throttling-safe background NTP drift controller (`timeupdate` + `setInterval`, rate-overshoot guard when hidden & throttled `>2.5s`, glitchless `visibilitychange` wake without unconditional `seekTo` when drift `<=0.35s`, and immediate `RoomContext` socket/NTP wake ping).
+  5. Optional Screen Wake Lock toggle (`"🔆 Giữ sáng màn hình"`, `data-testid="wake-lock-toggle"`) in `#room-header-controls` (`...` menu).
+- **`T-36` (Playwright E2E Verification, Semver `v1.8.0` / SW `nnc-shell-v13` & Docs — depends on `T-34` + `T-35`):**
+  - Full E2E suite `e2e/background-playback.spec.ts`, `package.json` `1.8.0`, `public/sw.js` `nnc-shell-v13`, `README.md` matrix & limitations, and `npm run verify:ui` green gate.

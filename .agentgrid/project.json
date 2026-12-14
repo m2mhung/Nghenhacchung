@@ -36,6 +36,11 @@
       "id": "M7",
       "name": "M7: Ghi chú & Biên bản Offline AI (Whisper On-Device) + Chép lời trực tiếp Tab Live Stream & File Audio/Video",
       "due": "2026-12-11"
+    },
+    {
+      "id": "M8",
+      "name": "M8: Phát nhạc chạy nền & tắt màn hình, MediaSession màn hình khoá, Giữ đồng bộ NTP khi ẩn & Wake Lock",
+      "due": "2026-12-16"
     }
   ],
   "autonomy": {
