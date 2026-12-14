@@ -13,7 +13,11 @@ export const YOUTUBE_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 export const DEFAULT_YOUTUBE_AUDIO_TIMEOUT_MS = 3200;
 export const MAX_YOUTUBE_AUDIO_TIMEOUT_MS = 3500;
 
-const DEFAULT_PIPED_BASE_URLS = ['https://pipedapi.kavin.rocks'];
+const DEFAULT_PIPED_BASE_URLS = [
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.adminforge.de',
+  'https://pipedapi.in.projectsegfau.lt',
+];
 const RESOLVED_STREAM_CACHE_TTL_MS = 90_000;
 const RESOLVED_STREAM_CACHE_MAX_ENTRIES = 128;
 
@@ -231,26 +235,36 @@ function pickBestInnertubeAudioFormat(
   return best?.resolved ?? null;
 }
 
+async function withAudioDeadline<T>(operation: Promise<T>, budgetMs: number, onTimeout?: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new YouTubeAudioStreamError(502, 'Upstream audio request timed out.'));
+          onTimeout?.();
+        }, budgetMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchWithBudget(
   fetchFn: typeof fetch,
   url: string,
   init: RequestInit,
   budgetMs: number
-): Promise<globalThis.Response> {
-  const timeoutMs = Math.max(150, Math.floor(budgetMs));
+): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new Error('YouTube extraction request timed out.'));
-  }, timeoutMs);
-
-  try {
-    return await fetchFn(url, {
-      ...init,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  const payload = fetchFn(url, { ...init, signal: controller.signal }).then(async (response) => {
+    if (response.ok) return response.json();
+    await response.body?.cancel();
+    return null;
+  });
+  return withAudioDeadline(payload, budgetMs, () => controller.abort());
 }
 
 async function resolveViaInnertube(
@@ -266,9 +280,9 @@ async function resolveViaInnertube(
       break;
     }
 
-    const perAttemptBudgetMs = Math.min(1300, Math.max(200, remainingMs - 100));
+    const perAttemptBudgetMs = Math.min(1300, remainingMs - 100);
     try {
-      const res = await fetchWithBudget(
+      const data = await fetchWithBudget(
         fetchFn,
         endpoint,
         {
@@ -290,11 +304,7 @@ async function resolveViaInnertube(
         perAttemptBudgetMs
       );
 
-      if (!res.ok) {
-        continue;
-      }
-
-      const payload = (await res.json()) as {
+      const payload = data as {
         playabilityStatus?: { status?: string; reason?: string };
         streamingData?: {
           adaptiveFormats?: RawInnertubeFormat[];
@@ -349,7 +359,7 @@ async function resolveViaPiped(
     const endpoint = `${cleanBase}/streams/${encodeURIComponent(videoId)}`;
 
     try {
-      const res = await fetchWithBudget(
+      const data = await fetchWithBudget(
         fetchFn,
         endpoint,
         {
@@ -362,11 +372,7 @@ async function resolveViaPiped(
         Math.min(1300, remainingMs)
       );
 
-      if (!res.ok) {
-        continue;
-      }
-
-      const payload = (await res.json()) as {
+      const payload = data as {
         audioStreams?: RawPipedAudioStream[];
       };
 
@@ -476,7 +482,7 @@ export async function resolveYouTubeAudioFormat(
   return resolved;
 }
 
-function defaultPinnedStreamRequest(
+export function defaultPinnedStreamRequest(
   target: ValidatedTarget,
   headers: http.OutgoingHttpHeaders,
   timeoutMs: number,
@@ -495,6 +501,8 @@ function defaultPinnedStreamRequest(
       path: `${target.url.pathname}${target.url.search}`,
       method: 'GET',
       timeout: timeoutMs,
+      family: target.resolvedFamily,
+      agent: false,
       headers: {
         ...headers,
         Host: target.url.host,
@@ -515,7 +523,7 @@ export interface OpenedYouTubeUpstream {
   headers: Record<string, string>;
 }
 
-async function openValidatedMediaStream(
+export async function openValidatedMediaStream(
   targetUrl: string,
   fallbackMimeType: string,
   preferredUserAgent: string | undefined,
@@ -526,15 +534,18 @@ async function openValidatedMediaStream(
 ): Promise<OpenedYouTubeUpstream> {
   let validated: ValidatedTarget;
   try {
-    validated = await validateSafeExternalUrl(targetUrl, options.lookupFn);
+    const dnsBudget = deadlineAtMs - Date.now();
+    if (dnsBudget <= 0) throw new YouTubeAudioStreamError(502, 'Upstream audio headers timed out.');
+    validated = await withAudioDeadline(validateSafeExternalUrl(targetUrl, options.lookupFn), dnsBudget);
   } catch (err) {
-    if (err instanceof AudioProxyError) {
+    if (err instanceof AudioProxyError || err instanceof YouTubeAudioStreamError) {
       throw new YouTubeAudioStreamError(err.statusCode, err.message);
     }
     throw new YouTubeAudioStreamError(502, 'Failed to validate upstream media URL.');
   }
 
-  const remainingMs = Math.max(250, deadlineAtMs - Date.now());
+  const remainingMs = deadlineAtMs - Date.now();
+  if (remainingMs <= 0) throw new YouTubeAudioStreamError(502, 'Upstream audio headers timed out.');
   const outboundHeaders: http.OutgoingHttpHeaders = {
     'User-Agent': preferredUserAgent || 'NgheNhacChung-YouTubeAudio/1.0',
     Accept: 'audio/mp4, audio/*;q=0.9, */*;q=0.5',
@@ -593,7 +604,7 @@ async function openValidatedMediaStream(
         return;
       }
 
-      if (statusCode >= 400) {
+      if (statusCode !== 200 && statusCode !== 206) {
         upstreamRes.resume();
         failOnce(
           new YouTubeAudioStreamError(
@@ -609,10 +620,10 @@ async function openValidatedMediaStream(
         : upstreamRes.headers['content-type'];
       const cleanedContentType = (rawContentType ?? '').trim();
 
-      if (cleanedContentType.toLowerCase().startsWith('text/html')) {
+      if (cleanedContentType && !/^(audio\/|application\/octet-stream(?:;|$)|binary\/)/i.test(cleanedContentType)) {
         upstreamRes.resume();
         failOnce(
-          new YouTubeAudioStreamError(502, 'Upstream returned HTML instead of audio bytes.')
+          new YouTubeAudioStreamError(502, 'Upstream did not return audio bytes.')
         );
         return;
       }
@@ -646,6 +657,8 @@ async function openValidatedMediaStream(
         headers['Content-Length'] = contentLength;
       }
 
+      upstreamReq.setTimeout?.(0);
+      upstreamReq.removeListener('timeout', onTimeout);
       settled = true;
       resolve({
         upstreamReq,
@@ -659,17 +672,14 @@ async function openValidatedMediaStream(
       ? options.requestFn(validated, outboundHeaders, handleResponse)
       : defaultPinnedStreamRequest(validated, outboundHeaders, remainingMs, handleResponse);
 
-    const hardTimer = setTimeout(() => {
-      upstreamReq.destroy(
-        new YouTubeAudioStreamError(502, 'Upstream YouTube audio stream timed out.')
-      );
-    }, remainingMs);
+    const hardTimer = setTimeout(onTimeout, remainingMs);
 
-    upstreamReq.on('timeout', () => {
-      upstreamReq.destroy(
-        new YouTubeAudioStreamError(502, 'Upstream YouTube audio stream timed out.')
-      );
-    });
+    function onTimeout() {
+      const error = new YouTubeAudioStreamError(502, 'Upstream audio stream timed out.');
+      failOnce(error);
+      upstreamReq.destroy(error);
+    }
+    upstreamReq.on('timeout', onTimeout);
 
     upstreamReq.on('error', (err) => {
       if (err instanceof YouTubeAudioStreamError) {
@@ -737,7 +747,7 @@ export function createYouTubeAudioStreamHandler(
         res.setHeader(k, v);
       }
 
-      req.on('close', () => {
+      res.on('close', () => {
         if (!upstreamRes.complete) {
           upstreamReq.destroy();
         }

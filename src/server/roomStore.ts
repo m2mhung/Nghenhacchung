@@ -95,7 +95,58 @@ export function computeLivePositionSec(playback: PlaybackState, nowMs = Date.now
   return rawPos;
 }
 
+export interface RoomStoreOptions {
+  autoAdvanceGraceMs?: number;
+  onAutoAdvance?: (payload: { roomId: string; playback: PlaybackState; queue: TrackItem[] }) => void;
+}
+
 export class RoomStore {
+  private readonly autoAdvanceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private disposed = false;
+
+  constructor(private readonly options: RoomStoreOptions = {}) {}
+
+  public dispose(): void {
+    this.disposed = true;
+    for (const timer of this.autoAdvanceTimers.values()) clearTimeout(timer);
+    this.autoAdvanceTimers.clear();
+  }
+
+  private scheduleAutoAdvance(room: InternalRoom): void {
+    const { roomId, playback } = room;
+    const previous = this.autoAdvanceTimers.get(roomId);
+    if (previous) clearTimeout(previous);
+    this.autoAdvanceTimers.delete(roomId);
+
+    const track = playback.currentTrack;
+    const duration = track?.durationSec;
+    if (this.disposed || !room.participants.size || !playback.isPlaying ||
+        !track || track.sourceType === 'tab-stream' || !duration ||
+        !Number.isFinite(duration) || duration < 0) return;
+
+    const remaining = Math.max(0, duration - computeLivePositionSec(playback));
+    const rate = Math.max(0.25, playback.playbackRate || 1);
+    const delay = Math.max(50, Math.round(remaining * 1000 / rate + (this.options.autoAdvanceGraceMs ?? 1500)));
+    const timer = setTimeout(() => {
+      if (this.autoAdvanceTimers.get(roomId) !== timer) return;
+      this.autoAdvanceTimers.delete(roomId);
+      if (this.rooms.get(roomId) !== room || !room.playback.isPlaying ||
+          room.playback.currentTrack?.id !== track.id) return;
+      if (delay > 2_147_483_647) {
+        this.scheduleAutoAdvance(room);
+        return;
+      }
+      this.advanceToNextInternal(room, 'Hệ thống', 'Tự động chuyển bài tiếp theo');
+      this.options.onAutoAdvance?.({
+        roomId,
+        playback: this.clonePlayback(room.playback),
+        queue: room.queue.map((item) => ({ ...item })),
+      });
+    }, Math.min(delay, 2_147_483_647));
+    timer.unref?.();
+    this.autoAdvanceTimers.set(roomId, timer);
+  }
+
   private readonly rooms = new Map<string, InternalRoom>();
   private readonly socketToRoom = new Map<string, string>();
 
@@ -204,6 +255,7 @@ export class RoomStore {
     };
 
     room.participants.set(params.socketId, participant);
+    if (room.participants.size === 1) this.scheduleAutoAdvance(room);
     this.socketToRoom.set(params.socketId, room.roomId);
 
     const systemMessage = this.appendMessage(room, {
@@ -244,6 +296,7 @@ export class RoomStore {
     if (!participant) return null;
 
     room.participants.delete(socketId);
+    if (!room.participants.size) this.scheduleAutoAdvance(room);
 
     let promotedHost: Participant | null = null;
     const remaining = Array.from(room.participants.values());
@@ -494,6 +547,7 @@ export class RoomStore {
         controllerName: addedBy,
         lastAction: `${addedBy} đang phát "${track.title}"`,
       };
+      this.scheduleAutoAdvance(room);
     } else {
       room.queue.push(track);
     }
@@ -553,6 +607,7 @@ export class RoomStore {
       controllerName: actor,
       lastAction: `${actor} đã chọn phát "${selected.title}"`,
     };
+    this.scheduleAutoAdvance(room);
 
     return {
       roomId: room.roomId,
@@ -583,6 +638,7 @@ export class RoomStore {
         controllerName: actor,
         lastAction: `${actor} bắt đầu phát "${next.title}"`,
       };
+      this.scheduleAutoAdvance(room);
     } else if (room.playback.currentTrack) {
       const pos =
         typeof requestedPositionSec === 'number' && Number.isFinite(requestedPositionSec)
@@ -597,6 +653,7 @@ export class RoomStore {
         controllerName: actor,
         lastAction: `${actor} đã tiếp tục phát`,
       };
+      this.scheduleAutoAdvance(room);
     }
 
     return {
@@ -630,6 +687,7 @@ export class RoomStore {
         controllerName: actor,
         lastAction: `${actor} đã tạm dừng tại ${formatMmSs(pos)}`,
       };
+      this.scheduleAutoAdvance(room);
     }
 
     return {
@@ -656,6 +714,7 @@ export class RoomStore {
         controllerName: actor,
         lastAction: `${actor} vừa tua đến ${formatMmSs(safePos)}`,
       };
+      this.scheduleAutoAdvance(room);
     }
 
     return {
@@ -880,6 +939,7 @@ export class RoomStore {
       controllerName: participant.nickname,
       lastAction: `${participant.nickname} đang phát trực tiếp âm thanh Tab`,
     };
+    this.scheduleAutoAdvance(room);
 
     const peerSocketIds: string[] = [];
     for (const p of room.participants.values()) {
@@ -1165,6 +1225,7 @@ export class RoomStore {
         controllerName,
         lastAction: `${actionLabel}: "${next.title}"`,
       };
+      this.scheduleAutoAdvance(room);
     } else {
       room.playback = {
         currentTrack: null,
@@ -1175,6 +1236,7 @@ export class RoomStore {
         controllerName,
         lastAction: actionLabel,
       };
+      this.scheduleAutoAdvance(room);
     }
   }
 

@@ -30,6 +30,10 @@ import {
   type PlaylistResolverOptions,
   resolvePlaylistOrLinks,
 } from './playlistResolver.js';
+import {
+  createSoundCloudAudioStreamHandler,
+  type SoundCloudAudioStreamOptions,
+} from './soundCloudAudioStream.js';
 import { RoomStore } from './roomStore.js';
 import {
   createYouTubeAudioStreamHandler,
@@ -44,6 +48,8 @@ export interface AppServerOptions {
   linkResolverOptions?: LinkResolverOptions;
   playlistResolverOptions?: PlaylistResolverOptions;
   audioProxyOptions?: AudioProxyOptions;
+  autoAdvanceGraceMs?: number;
+  soundCloudAudioOptions?: SoundCloudAudioStreamOptions;
   youtubeAudioOptions?: YouTubeAudioStreamOptions;
 }
 
@@ -104,7 +110,6 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   fs.mkdirSync(uploadsDir, { recursive: true });
   const demoTracks = ensureDemoTracks(demoTracksDir);
 
-  const roomStore = new RoomStore();
   const app = express();
   const httpServer = http.createServer(app);
 
@@ -112,6 +117,14 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     cors: {
       origin: '*',
       methods: ['GET', 'POST'],
+    },
+  });
+
+  const roomStore = new RoomStore({
+    autoAdvanceGraceMs: options.autoAdvanceGraceMs,
+    onAutoAdvance: ({ roomId, playback, queue }) => {
+      io.to(roomId).emit('playback:updated', playback);
+      io.to(roomId).emit('queue:updated', queue);
     },
   });
 
@@ -273,6 +286,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   });
 
   app.get('/api/proxy-audio', createAudioProxyHandler(options.audioProxyOptions));
+  app.get('/api/soundcloud-audio', createSoundCloudAudioStreamHandler(options.soundCloudAudioOptions));
   app.get('/api/youtube-audio', createYouTubeAudioStreamHandler(options.youtubeAudioOptions));
 
   app.post('/api/rooms/:roomId/upload', (req: Request, res: Response) => {
@@ -1089,6 +1103,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   };
 
   const close = async (): Promise<void> => {
+    roomStore.dispose();
     if (viteDevServerClose) {
       await viteDevServerClose();
       viteDevServerClose = null;
