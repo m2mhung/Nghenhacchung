@@ -1,3 +1,5 @@
+import { GET as getSoundCloudAudio } from '../api/soundcloud-audio.js';
+import type { SoundCloudAudioStreamOptions } from '../src/server/soundCloudAudioStream.js';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -28,6 +30,7 @@ const EXPECTED_API_FUNCTIONS: Array<{ relPath: string; method: 'GET' | 'POST' }>
   { relPath: 'api/resolve-link.ts', method: 'POST' },
   { relPath: 'api/resolve-playlist.ts', method: 'POST' },
   { relPath: 'api/proxy-audio.ts', method: 'GET' },
+  { relPath: 'api/soundcloud-audio.ts', method: 'GET' },
   { relPath: 'api/youtube-audio.ts', method: 'GET' },
 ];
 
@@ -274,9 +277,10 @@ export interface StatelessVercelServerInstance {
  */
 export function createVercelStatelessServer(options: {
   clientDistDir: string;
+  soundCloudAudioOptions?: SoundCloudAudioStreamOptions;
   youtubeAudioOptions?: YouTubeAudioStreamOptions;
 }): StatelessVercelServerInstance {
-  const { clientDistDir, youtubeAudioOptions } = options;
+  const { clientDistDir, youtubeAudioOptions, soundCloudAudioOptions } = options;
   let socketIoAttempts = 0;
   const apiInvocationCounts: Record<string, number> = {
     health: 0,
@@ -286,6 +290,7 @@ export function createVercelStatelessServer(options: {
     resolvePlaylist: 0,
     proxyAudio: 0,
     youtubeAudio: 0,
+    soundCloudAudio: 0,
   };
 
   let baseOrigin = 'http://127.0.0.1:0';
@@ -342,6 +347,13 @@ export function createVercelStatelessServer(options: {
           await writeWebResponse(await getProxyAudio(webReq), res);
           return;
         }
+        if (pathname === '/api/soundcloud-audio' && method === 'GET') {
+          apiInvocationCounts.soundCloudAudio += 1;
+          const webReq = await toWebRequest(req, baseOrigin);
+          await writeWebResponse(await getSoundCloudAudio(webReq, soundCloudAudioOptions), res);
+          return;
+        }
+
         if (pathname === '/api/youtube-audio' && method === 'GET') {
           apiInvocationCounts.youtubeAudio += 1;
           const webReq = await toWebRequest(req, baseOrigin);

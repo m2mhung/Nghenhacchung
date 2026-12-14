@@ -14,6 +14,8 @@ import type {
   ClientToServerEvents,
   Participant,
   PlaybackState,
+  PlaybackEndedAck,
+  QueueAddAck,
   ReactionEvent,
   RoomJoinAck,
   ServerToClientEvents,
@@ -77,6 +79,7 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     fs.writeFileSync(path.join(clientDistDir, 'icons', 'icon-192.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
     server = createAppServer({
+      autoAdvanceGraceMs: 80,
       demoTracksDir: path.join(tempDir, 'demo-tracks'),
       uploadsDir: path.join(tempDir, 'uploads'),
       clientDistDir,
@@ -234,6 +237,46 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     expect(uploadedFileRes.status).toBe(206);
     const uploadedSlice = Buffer.from(await uploadedFileRes.arrayBuffer());
     expect(uploadedSlice.subarray(0, 4).toString('ascii')).toBe('RIFF');
+  });
+
+  it('advances from the room clock, cancels on pause, and ignores old ended events', async () => {
+    const host = await connectClient();
+    const guest = await connectClient();
+    const roomId = 'watchdog-room';
+    for (const socket of [host, guest]) {
+      await new Promise<RoomJoinAck>((resolve) => socket.emit('room:join', { roomId, nickname: socket === host ? 'Host' : 'Guest' }, resolve));
+    }
+    const add = (url: string) => new Promise<QueueAddAck>((resolve) => host.emit('queue:add', { url }, resolve));
+    const first = (await add('/demo-tracks/dem-mua-sai-gon.wav')).track!;
+    const second = (await add('/demo-tracks/lofi-chieu-cuoi-tuan.wav')).track!;
+    const third = (await add('/demo-tracks/song-bien-hoang-hon.wav')).track!;
+    const ended = (trackId: string) =>
+      new Promise<PlaybackEndedAck>((resolve) => guest.emit('playback:ended', { trackId }, resolve));
+
+    const paused = waitForEvent<PlaybackState>(host, 'playback:updated');
+    host.emit('playback:pause', { positionSec: first.durationSec! });
+    expect((await paused).isPlaying).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(server.roomStore.getRoomSnapshot(roomId)?.playback.currentTrack?.id).toBe(first.id);
+
+    const resumed = waitForEvent<PlaybackState>(guest, 'playback:updated');
+    host.emit('playback:play', { positionSec: 0 });
+    await resumed;
+    const seeked = waitForEvent<PlaybackState>(guest, 'playback:updated');
+    host.emit('playback:seek', { positionSec: first.durationSec! });
+    expect((await seeked).currentTrack?.id).toBe(first.id);
+    const next = waitForEvent<PlaybackState>(guest, 'playback:updated');
+    const queue = waitForEvent<Array<{ id: string }>>(guest, 'queue:updated');
+    expect((await next).currentTrack?.id).toBe(second.id);
+    expect(await queue).toMatchObject([{ id: third.id }]);
+    expect(await ended(first.id)).toMatchObject({ ok: true, advanced: false });
+
+    const secondSeek = waitForEvent<PlaybackState>(guest, 'playback:updated');
+    host.emit('playback:seek', { positionSec: second.durationSec! - 0.2 });
+    await secondSeek;
+    expect(await ended(second.id)).toMatchObject({ ok: true, advanced: true });
+    await new Promise((resolve) => setTimeout(resolve, 330));
+    expect(server.roomStore.getRoomSnapshot(roomId)?.playback.currentTrack?.id).toBe(third.id);
   });
 
   it('synchronizes playback, queue, idempotent playback:ended, NTP ping, chat/reactions, and WebRTC signaling across 2 clients', async () => {

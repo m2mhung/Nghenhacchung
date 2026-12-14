@@ -57,6 +57,49 @@ describe('WebRTC P2P Virtual Socket, Failover & 64KB Chunked File Share', () => 
     vi.restoreAllMocks();
   });
 
+  it('advances on the host clock and broadcasts to guests without an ended event', async () => {
+    const net = createInMemoryP2PNetwork();
+    const host = createP2PSocketAdapter({ driver: net.createDriver(), autoAdvanceGraceMs: 80 });
+    const guest = createP2PSocketAdapter({ driver: net.createDriver() });
+    activeSockets.push(host, guest);
+    for (const [socket, nickname] of [[host, 'Host'], [guest, 'Guest']] as const) {
+      expect(await emitAsync<RoomJoinAck>(socket, 'room:join', { roomId: 'r-7k2', nickname }))
+        .toMatchObject({ ok: true });
+    }
+
+    const add = (url: string) => emitAsync<QueueAddAck>(host, 'queue:add', { url });
+    const first = (await add('/demo-tracks/dem-mua-sai-gon.wav')).track!;
+    const second = (await add('/demo-tracks/lofi-chieu-cuoi-tuan.wav')).track!;
+    const third = (await add('/demo-tracks/song-bien-hoang-hon.wav')).track!;
+    const playback = vi.fn<(state: PlaybackState) => void>();
+    const queue = vi.fn();
+    guest.on('playback:updated', playback);
+    guest.on('queue:updated', queue);
+
+    await emitAsync(host, 'playback:pause', { positionSec: first.durationSec! });
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(playback).toHaveBeenLastCalledWith(expect.objectContaining({
+      isPlaying: false, currentTrack: expect.objectContaining({ id: first.id }),
+    }));
+
+    await emitAsync(host, 'playback:play', { positionSec: 0 });
+    await emitAsync(host, 'playback:seek', { positionSec: first.durationSec! });
+    await waitFor(() => expect(playback).toHaveBeenLastCalledWith(expect.objectContaining({
+      isPlaying: true, currentTrack: expect.objectContaining({ id: second.id }),
+    })));
+    expect(queue).toHaveBeenLastCalledWith([expect.objectContaining({ id: third.id })]);
+    expect(await emitAsync(guest, 'playback:ended', { trackId: first.id }))
+      .toMatchObject({ ok: true, advanced: false });
+
+    await emitAsync(host, 'playback:seek', { positionSec: second.durationSec! - 0.2 });
+    expect(await emitAsync(guest, 'playback:ended', { trackId: second.id }))
+      .toMatchObject({ ok: true, advanced: true });
+    await new Promise((resolve) => setTimeout(resolve, 330));
+    expect(playback).toHaveBeenLastCalledWith(expect.objectContaining({
+      isPlaying: true, currentTrack: expect.objectContaining({ id: third.id }),
+    }));
+  });
+
   it('preserves resolver validation errors and rejects reserved SoundCloud paths offline', async () => {
     const net = createInMemoryP2PNetwork();
     const fetchFn = vi.fn<typeof fetch>();

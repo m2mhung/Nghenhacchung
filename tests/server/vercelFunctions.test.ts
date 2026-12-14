@@ -217,6 +217,11 @@ describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
     const stateless = createVercelStatelessServer({ clientDistDir: tempDist });
     try {
       const { url } = await stateless.start(0, '127.0.0.1');
+      const soundCloud = await fetch(`${url}/api/soundcloud-audio`);
+      expect(soundCloud.status).toBe(400);
+      expect(await soundCloud.json()).toMatchObject({ ok: false, fallback: 'iframe' });
+      expect(stateless.apiInvocationCounts.soundCloudAudio).toBe(1);
+
       const shortRoute = await fetch(`${url}/r-7k2`);
       expect(shortRoute.status).toBe(200);
       expect(shortRoute.headers.get('content-type')).toContain('text/html');

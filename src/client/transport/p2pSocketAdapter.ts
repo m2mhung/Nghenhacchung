@@ -2922,6 +2922,7 @@ class P2PRoomCoordinator {
 // ============================================================================
 
 export interface P2PSocketAdapterOptions {
+  autoAdvanceGraceMs?: number;
   driver?: PeerTransportDriver;
   socketId?: string;
   autoConnect?: boolean;
@@ -3062,6 +3063,42 @@ export function createP2PSocketAdapter(
     emitLocalEvent(event, payload);
   };
 
+  let autoAdvanceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearAutoAdvance = () => {
+    clearTimeout(autoAdvanceTimer);
+    autoAdvanceTimer = undefined;
+  };
+
+  const scheduleAutoAdvance = (playback: PlaybackState) => {
+    clearAutoAdvance();
+    const coordinator = hostCoordinator;
+    const track = playback.currentTrack;
+    const duration = track?.durationSec;
+    if (role !== 'host' || !coordinator || !playback.isPlaying ||
+        !track || track.sourceType === 'tab-stream' || !duration ||
+        !Number.isFinite(duration) || duration < 0) return;
+
+    const remaining = Math.max(0, duration - computeLivePositionSec(playback, nowFn()));
+    const rate = Math.max(0.25, playback.playbackRate || 1);
+    const delay = Math.max(50, Math.round(remaining * 1000 / rate + (options.autoAdvanceGraceMs ?? 1500)));
+    const timer = setTimeout(() => {
+      if (autoAdvanceTimer !== timer || role !== 'host' || hostCoordinator !== coordinator) return;
+      autoAdvanceTimer = undefined;
+      const current = coordinator.getSnapshot().playback;
+      if (!current.isPlaying || current.currentTrack?.id !== track.id) return;
+      if (delay > 2_147_483_647) {
+        scheduleAutoAdvance(current);
+        return;
+      }
+      const result = coordinator.handleTrackEnded(track.id);
+      broadcastFromHost('playback:updated', result.playback);
+      broadcastFromHost('queue:updated', result.queue);
+    }, Math.min(delay, 2_147_483_647));
+    autoAdvanceTimer = timer;
+    if (typeof timer !== 'number') timer.unref?.();
+  };
+
   // Host broadcast helpers
   const broadcastFromHost = (
     event: keyof ServerToClientEvents,
@@ -3071,6 +3108,7 @@ export function createP2PSocketAdapter(
     if (!hostCoordinator) return;
     const snap = hostCoordinator.getSnapshot();
     lastKnownSnapshot = cloneRoomSnapshot(snap);
+    if (event === 'playback:updated') scheduleAutoAdvance(snap.playback);
 
     const includeHost = options?.includeHost ?? options?.excludeSocketId !== socketId;
     if (includeHost) {
@@ -3812,6 +3850,7 @@ export function createP2PSocketAdapter(
   };
 
   const destroyActivePeerResources = () => {
+    clearAutoAdvance();
     if (hostConnection) {
       const hc = hostConnection;
       hostConnection = null;
@@ -3886,6 +3925,7 @@ export function createP2PSocketAdapter(
       attachIncomingGuestConnection(conn);
     });
 
+    scheduleAutoAdvance(freshSnap.playback);
     deliverServerEventLocally('room:state', freshSnap);
     deliverServerEventLocally('room:participants', freshSnap.participants);
     return true;
@@ -4227,6 +4267,7 @@ export function createP2PSocketAdapter(
   const leaveCurrentRoomCleanly = async (): Promise<void> => {
     IntentionalRoomClose = true;
     const prevRole = role;
+    clearAutoAdvance();
     role = 'idle';
     const prevRoomId = activeRoomId;
     activeRoomId = null;

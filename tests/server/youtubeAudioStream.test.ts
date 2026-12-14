@@ -355,3 +355,50 @@ describe('T-14 YouTube Direct Audio Stream Resolver (/api/youtube-audio & api/yo
     expect(timeoutBody.fallback).toBe('iframe');
   });
 });
+
+describe('YouTube upstream header deadline', () => {
+  it('clears the socket idle timeout and streams after a pause longer than three seconds', async () => {
+    const upstream = http.createServer((req, res) => {
+      if (req.url === '/hang') return;
+      res.writeHead(req.headers.range ? 206 : 200, { 'Content-Type': 'audio/mp4' });
+      res.write('start');
+      setTimeout(() => res.end('finish'), 3100);
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const port = (upstream.address() as AddressInfo).port;
+    const clearedTimeouts: number[] = [];
+    const requestAudio = (pathname: string, range?: string) => getYouTubeAudioServerless(
+      new Request('https://example.test/api/youtube-audio?videoId=jfKfPfyJRdk', {
+        headers: range ? { Range: range } : {},
+      }), {
+        timeoutMs: 450,
+        lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+        fetchFn: async () => Response.json({ streamingData: { adaptiveFormats: [
+          { itag: 140, mimeType: 'audio/mp4', url: 'https://media.example.test' + pathname },
+        ] } }),
+        requestFn: (target, headers, onResponse) => {
+          const req = http.request({ host: '127.0.0.1', port, path: target.url.pathname, headers,
+            timeout: 300 }, onResponse);
+          const setTimeout = req.setTimeout.bind(req);
+          req.setTimeout = (ms, callback) => {
+            clearedTimeouts.push(ms);
+            return setTimeout(ms, callback);
+          };
+          return req;
+        },
+      }
+    );
+    try {
+      const [full, partial, hung] = await Promise.all([
+        requestAudio('/audio'), requestAudio('/audio', 'bytes=0-'), requestAudio('/hang'),
+      ]);
+      expect([full.status, partial.status, hung.status]).toEqual([200, 206, 502]);
+      expect(clearedTimeouts).toEqual([0, 0]);
+      expect(await hung.json()).toMatchObject({ ok: false, fallback: 'iframe' });
+      expect(await Promise.all([full.text(), partial.text()])).toEqual(['startfinish', 'startfinish']);
+    } finally {
+      upstream.closeAllConnections();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  }, 8000);
+});
