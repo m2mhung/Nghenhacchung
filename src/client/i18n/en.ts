@@ -4,6 +4,14 @@
  * already-formatted messages (e.g. errors and activity lines sent by the server).
  */
 export const EN: Record<string, string> = {
+  'Giữ sáng màn hình': 'Keep screen awake',
+  'Đang giữ sáng': 'Screen stays awake',
+  'Trình duyệt không hỗ trợ giữ sáng màn hình': 'Your browser does not support screen wake lock',
+  '🎧 Chạy nền': '🎧 Background',
+  '🎬 Khung nhúng': '🎬 Embed',
+  'Chuyển sang khung nhúng': 'Switch to embedded player',
+  'Bật chế độ chạy nền': 'Enable background audio',
+  'Đang dùng khung nhúng. Bạn có thể bật Giữ sáng màn hình.': 'Using the embedded player. You can turn on Keep screen awake.',
   // ---- Landing / app shell ----
   'Bạn nghe nhạc': 'Listener',
   'Không thể tạo phòng nghe nhạc mới.': 'Could not create a new listening room.',

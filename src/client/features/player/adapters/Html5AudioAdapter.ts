@@ -1,5 +1,7 @@
 import type { TrackItem } from '../../../../shared/types.js';
 import {
+  acquireSharedHtml5Audio,
+  releaseSharedHtml5Audio,
   applyInlineAudioAttributes,
   detectPlatformCapabilities,
   isStandaloneDisplayMode,
@@ -51,6 +53,7 @@ function nudgeElementHardwareVolume(el: HTMLMediaElement, targetVol: number): vo
 export class Html5AudioAdapter implements PlayerAdapter {
   public readonly kind = 'html5' as const;
 
+  private readonly ownerToken = Symbol('html5-audio');
   private readonly audio: HTMLAudioElement;
   private readonly callbacks: PlayerAdapterCallbacks;
   private originalUrl = '';
@@ -61,6 +64,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
   private wantsPlay = false;
   private volume = DEFAULT_USER_VOLUME;
   private playbackRate = 1;
+  private loadGeneration = 0;
   private isRebindingAudioRoute = false;
   private rebindClearTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
@@ -165,16 +169,14 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.callbacks.onError?.('Không thể tải hoặc phát nguồn âm thanh này.');
   };
 
-  constructor(container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}) {
+  constructor(_container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}) {
     this.callbacks = callbacks;
-    this.audio = document.createElement('audio');
-    this.audio.preload = 'auto';
-    this.audio.crossOrigin = 'anonymous';
-    applyInlineAudioAttributes(this.audio);
+    const audio = acquireSharedHtml5Audio(this.ownerToken);
+    if (!audio) throw new Error('HTML audio requires a document.');
+    this.audio = audio;
     this.applyPitchPreservation();
-    this.audio.setAttribute('data-testid', 'html5-audio-element');
-    this.audio.style.display = 'none';
     this.audio.volume = this.volume;
+    this.audio.muted = this.volume <= 0;
 
     this.audio.addEventListener('loadedmetadata', this.handleLoadedMetadata);
     this.audio.addEventListener('durationchange', this.handleDurationChange);
@@ -182,9 +184,12 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.audio.addEventListener('ended', this.handleEnded);
     this.audio.addEventListener('error', this.handleError);
 
-    const host = container ?? document.body;
-    host.appendChild(this.audio);
+
   }
+
+  public getActiveLayer() { return 'audio' as const; }
+
+  public isPaused(): boolean { return this.audio.paused; }
 
   public getAudioElement(): HTMLAudioElement {
     return this.audio;
@@ -194,6 +199,8 @@ export class Html5AudioAdapter implements PlayerAdapter {
     if (this.destroyed) return;
     this.clearRebindGuard();
 
+    this.loadGeneration += 1;
+    this.pause();
     this.originalUrl = track.url;
     const resolvedUrl = resolvePlatformAudioUrl(track.url);
     this.resolvedUrl = resolvedUrl;
@@ -235,6 +242,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
 
   public async play(): Promise<void> {
     if (this.destroyed) return;
+    const generation = this.loadGeneration;
     this.wantsPlay = true;
     this.audio.volume = this.volume;
     this.audio.muted = this.volume <= 0;
@@ -253,7 +261,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
         await playPromise;
       }
     } catch (err: unknown) {
-      if (isAbortPlaybackError(err)) {
+      if (this.destroyed || generation !== this.loadGeneration || isAbortPlaybackError(err)) {
         return;
       }
       if (isAutoplayBlockedError(err)) {
@@ -273,7 +281,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
             }
             return;
           } catch (retryErr: unknown) {
-            if (isAbortPlaybackError(retryErr)) return;
+            if (this.destroyed || generation !== this.loadGeneration || isAbortPlaybackError(retryErr)) return;
             if (isAutoplayBlockedError(retryErr)) throw retryErr;
           }
         }
@@ -448,14 +456,6 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.audio.removeEventListener('ended', this.handleEnded);
     this.audio.removeEventListener('error', this.handleError);
 
-    if (!this.audio.paused) {
-      try {
-        this.audio.pause();
-      } catch {
-        // ignore
-      }
-    }
-    this.audio.removeAttribute('src');
-    this.audio.remove();
+    releaseSharedHtml5Audio(this.ownerToken);
   }
 }

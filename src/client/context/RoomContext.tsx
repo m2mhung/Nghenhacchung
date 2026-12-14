@@ -182,15 +182,41 @@ export function RoomProvider({
 
     setSocket(sock);
 
+    let wakePingTimer: number | undefined;
+    const connectPingTimers = new Set<number>();
+    const refreshOnWake = () => {
+      if (!activeJoinRef.current) return;
+      if (!sock.connected) {
+        sock.connect();
+        return; // The connect handler runs its own clock burst.
+      }
+      sendClockPing(sock);
+      window.clearTimeout(wakePingTimer);
+      wakePingTimer = window.setTimeout(() => {
+        if (activeJoinRef.current) sendClockPing(sock);
+      }, 250);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshOnWake();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', refreshOnWake);
+
     const handleConnect = () => {
       setConnected(true);
       setReconnecting(false);
 
       // Multi-round burst of NTP clock sync samples
       sendClockPing(sock);
-      setTimeout(() => sendClockPing(sock), 200);
-      setTimeout(() => sendClockPing(sock), 500);
-      setTimeout(() => sendClockPing(sock), 1000);
+      for (const timer of connectPingTimers) window.clearTimeout(timer);
+      connectPingTimers.clear();
+      for (const delay of [200, 500, 1000]) {
+        const timer = window.setTimeout(() => {
+          connectPingTimers.delete(timer);
+          sendClockPing(sock);
+        }, delay);
+        connectPingTimers.add(timer);
+      }
 
       // Seamlessly rejoin active room after temporary disconnect
       const active = activeJoinRef.current;
@@ -293,6 +319,10 @@ export function RoomProvider({
 
     return () => {
       window.clearInterval(pingInterval);
+      window.clearTimeout(wakePingTimer);
+      for (const timer of connectPingTimers) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', refreshOnWake);
       sock.off('connect', handleConnect);
       sock.off('disconnect', handleDisconnect);
       sock.off('room:state', handleRoomState);

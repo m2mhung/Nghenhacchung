@@ -4,9 +4,14 @@ import type { PlaybackState } from '../../../shared/types.js';
 import {
   clearMediaSession,
   detectPlatformCapabilities,
+  ensurePlaybackAudioSession,
+  getForceBackgroundAudio,
+  setForceBackgroundAudio,
+  subscribeForceBackgroundAudio,
   isAudioUnlocked,
   registerVoiceExitAudioRecovery,
   syncMediaSession,
+  updateMediaSessionPosition,
   unlockPlatformAudio,
 } from '../../lib/platformAudio.js';
 import {
@@ -15,6 +20,7 @@ import {
   getAdapterKindForSource,
   type PlayerAdapter,
 } from './adapters/index.js';
+import type { PlaybackLayer } from './adapters/types.js';
 import { useSleepTimer } from '../sleep-timer/index.js';
 import {
   clamp01,
@@ -67,9 +73,13 @@ export interface UseSyncedPlaybackOptions {
   socket: TypedClientSocket | null;
   stageContainerRef: React.RefObject<HTMLElement | null>;
   adapterFactory?: AdapterFactory;
+  canControl?: boolean;
 }
 
 export interface UseSyncedPlaybackResult {
+  activePlaybackLayer: PlaybackLayer;
+  forceBackgroundAudio: boolean;
+  toggleForceBackgroundAudio: () => void;
   localPositionSec: number;
   durationSec: number;
   userVolume: number;
@@ -94,10 +104,23 @@ export function useSyncedPlayback({
   socket,
   stageContainerRef,
   adapterFactory = defaultAdapterFactory,
+  canControl = true,
 }: UseSyncedPlaybackOptions): UseSyncedPlaybackResult {
   const sleepTimer = useSleepTimer();
   const sleepTimerRef = useRef(sleepTimer);
   sleepTimerRef.current = sleepTimer;
+
+  const [activePlaybackLayer, setActivePlaybackLayer] = useState<PlaybackLayer>('none');
+  const [forceBackgroundAudio, setBackgroundAudioPreference] = useState(getForceBackgroundAudio);
+  const loadedBackgroundAudioRef = useRef(forceBackgroundAudio);
+  const canControlRef = useRef(canControl);
+  canControlRef.current = canControl;
+
+  useEffect(() => subscribeForceBackgroundAudio(setBackgroundAudioPreference), []);
+  const toggleForceBackgroundAudio = useCallback(() => {
+    void unlockPlatformAudio();
+    setForceBackgroundAudio(!getForceBackgroundAudio());
+  }, []);
 
   const [localPositionSec, setLocalPositionSec] = useState<number>(0);
   const [durationSec, setDurationSec] = useState<number>(0);
@@ -154,6 +177,7 @@ export function useSyncedPlayback({
   const loadOpSeqRef = useRef<number>(0);
   const endedEmittedTrackIdRef = useRef<string | null>(null);
   const resyncTimerRef = useRef<number | null>(null);
+  const lastDriftEvalAtMsRef = useRef<number | null>(null);
   const lastUserSeekAtMsRef = useRef<number>(0);
   const appliedPlaybackRateRef = useRef<number>(1);
 
@@ -177,6 +201,67 @@ export function useSyncedPlayback({
     }, 1800);
   }, []);
 
+  const evaluateDrift = useCallback(() => {
+    if (adapterErrorRef.current !== null) return;
+    const pb = playbackRef.current;
+    const adapter = adapterRef.current;
+    if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) {
+      return;
+    }
+    if (autoplayBlockedRef.current) {
+      return;
+    }
+    if (pb.currentTrack.sourceType === 'tab-stream' || adapter.getActiveLayer?.() === 'none') {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastUserSeekAtMsRef.current < 400) {
+      return;
+    }
+
+    const previousEvalAt = lastDriftEvalAtMsRef.current;
+    if (previousEvalAt !== null && now - previousEvalAt < 900) return;
+    lastDriftEvalAtMsRef.current = now;
+    const targetSec = computeTargetPositionSec(pb, clockOffsetRef.current, now);
+    const dur = adapter.getDuration();
+
+    const baseRate =
+      Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
+    const localSec = adapter.getCurrentTime();
+    if (document.visibilityState === 'hidden' && previousEvalAt !== null && now - previousEvalAt > 2500) {
+      resetAppliedPlaybackRate(adapter, baseRate);
+      if (Math.abs(localSec - targetSec) > 1.2 && !(dur > 0 && targetSec >= dur)) {
+        adapter.seekTo(targetSec);
+        setLocalPositionSec(targetSec);
+        triggerResyncFlash();
+      }
+      return;
+    }
+    if (dur > 0 && targetSec >= dur) return;
+    const check = evaluateDriftCorrection(
+      localSec,
+      targetSec,
+      PERIODIC_DRIFT_THRESHOLD_SEC,
+      appliedPlaybackRateRef.current,
+      baseRate
+    );
+
+    if (check.tier === 'seek') {
+      resetAppliedPlaybackRate(adapter, baseRate);
+      adapter.seekTo(check.seekTargetSec);
+      setLocalPositionSec(check.seekTargetSec);
+      triggerResyncFlash();
+    } else if (check.tier === 'rate') {
+      if (Math.abs(appliedPlaybackRateRef.current - check.playbackRate) > 0.0005) {
+        appliedPlaybackRateRef.current = check.playbackRate;
+        setEffectivePlaybackRate(check.playbackRate);
+        adapter.setPlaybackRate?.(check.playbackRate);
+      }
+    } else {
+      resetAppliedPlaybackRate(adapter, baseRate);
+    }
+  }, [resetAppliedPlaybackRate, triggerResyncFlash]);
+
   const destroyCurrentAdapter = useCallback(() => {
     if (adapterRef.current) {
       adapterRef.current.destroy();
@@ -184,6 +269,7 @@ export function useSyncedPlayback({
     }
     loadedTrackIdRef.current = null;
     isLoadingTrackRef.current = false;
+    lastDriftEvalAtMsRef.current = null;
   }, []);
 
   // Apply effectiveVolume (local volume * voice auto-ducking) immediately on change
@@ -285,6 +371,7 @@ export function useSyncedPlayback({
     if (sleepState.isSleeping) {
       loadOpSeqRef.current += 1;
       destroyCurrentAdapter();
+      setActivePlaybackLayer('none');
       return;
     }
 
@@ -302,6 +389,7 @@ export function useSyncedPlayback({
     if (!track || !activePlayback) {
       loadOpSeqRef.current += 1;
       destroyCurrentAdapter();
+      setActivePlaybackLayer('none');
       appliedPlaybackRateRef.current = 1;
       setEffectivePlaybackRate(1);
       setLocalPositionSec(0);
@@ -320,7 +408,12 @@ export function useSyncedPlayback({
 
     const desiredKind = getAdapterKindForSource(track.sourceType);
     const existingAdapter = adapterRef.current;
+    const reloadEmbeddedSource =
+      loadedBackgroundAudioRef.current !== forceBackgroundAudio &&
+      (desiredKind === 'youtube' || desiredKind === 'soundcloud');
+    loadedBackgroundAudioRef.current = forceBackgroundAudio;
     const isTrackChange =
+      reloadEmbeddedSource ||
       loadedTrackIdRef.current !== track.id ||
       !existingAdapter ||
       existingAdapter.kind !== desiredKind;
@@ -328,6 +421,7 @@ export function useSyncedPlayback({
     if (isTrackChange) {
       const opId = ++loadOpSeqRef.current;
       isLoadingTrackRef.current = true;
+      lastDriftEvalAtMsRef.current = null;
       endedEmittedTrackIdRef.current = null;
       updateAdapterError(null);
       setDurationSec(
@@ -336,7 +430,7 @@ export function useSyncedPlayback({
       setLocalPositionSec(initialTargetSec);
 
       let adapter = existingAdapter;
-      if (!adapter || adapter.kind !== desiredKind) {
+      if (!adapter || adapter.kind !== desiredKind || reloadEmbeddedSource) {
         if (adapter) {
           adapter.destroy();
         }
@@ -362,6 +456,7 @@ export function useSyncedPlayback({
               setDurationSec(dur);
             }
           },
+          onLayerChange: setActivePlaybackLayer,
           onTimeUpdate: (pos) => {
             if (adapterErrorRef.current !== null) {
               if (pos <= 0 || !playbackRef.current?.isPlaying) return;
@@ -370,6 +465,7 @@ export function useSyncedPlayback({
             if (Date.now() - lastUserSeekAtMsRef.current > 250) {
               setLocalPositionSec(pos);
             }
+            evaluateDrift();
           },
           onAutoplayBlocked: () => {
             if (adapterErrorRef.current === null) setAutoplayBlocked(true);
@@ -386,6 +482,7 @@ export function useSyncedPlayback({
         adapterRef.current = adapter;
       }
 
+      setActivePlaybackLayer(adapter.getActiveLayer?.() ?? 'none');
       loadedTrackIdRef.current = track.id;
 
       void (async () => {
@@ -398,6 +495,7 @@ export function useSyncedPlayback({
         if (opId !== loadOpSeqRef.current) return;
 
         isLoadingTrackRef.current = false;
+        setActivePlaybackLayer(adapter.getActiveLayer?.() ?? 'none');
         if (adapterErrorRef.current !== null) {
           setLocalPositionSec(0);
           setAutoplayBlocked(false);
@@ -445,6 +543,7 @@ export function useSyncedPlayback({
             return;
           }
           try {
+            ensurePlaybackAudioSession();
             await adapter.play();
             if (opId === loadOpSeqRef.current) {
               setAutoplayBlocked(false);
@@ -487,6 +586,7 @@ export function useSyncedPlayback({
         setAutoplayBlocked(true);
         return;
       }
+      ensurePlaybackAudioSession();
       void existingAdapter
         .play()
         .then(() => {
@@ -512,75 +612,20 @@ export function useSyncedPlayback({
     playbackRate,
     adapterFactory,
     retryCount,
+    forceBackgroundAudio,
+    evaluateDrift,
     updateAdapterError,
     stageContainerRef,
     destroyCurrentAdapter,
     resetAppliedPlaybackRate,
   ]);
 
-  // 3-Tier Smooth NTP Drift Controller (1000ms interval):
-  // - < 80ms: hold playbackRate = 1.0 (zero touch; restores 1.0x once < 50ms)
-  // - 80ms..600ms: smooth proportional playbackRate clamped to [0.97, 1.03] without seeking
-  // - > 600ms: immediate seekTo(targetSec) + reset playbackRate = 1.0
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (adapterErrorRef.current !== null) return;
-      const pb = playbackRef.current;
-      const adapter = adapterRef.current;
-      if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) {
-        return;
-      }
-      if (autoplayBlockedRef.current) {
-        return;
-      }
-      if (pb.currentTrack.sourceType === 'tab-stream') {
-        return;
-      }
-      if (Date.now() - lastUserSeekAtMsRef.current < 400) {
-        return;
-      }
+    const timer = window.setInterval(evaluateDrift, DRIFT_CHECK_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [evaluateDrift]);
 
-      const targetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
-      const dur = adapter.getDuration();
-      if (dur > 0 && targetSec >= dur) {
-        return;
-      }
-
-      const baseRate =
-        Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
-      const localSec = adapter.getCurrentTime();
-      const check = evaluateDriftCorrection(
-        localSec,
-        targetSec,
-        PERIODIC_DRIFT_THRESHOLD_SEC,
-        appliedPlaybackRateRef.current,
-        baseRate
-      );
-
-      if (check.tier === 'seek') {
-        resetAppliedPlaybackRate(adapter, baseRate);
-        adapter.seekTo(check.seekTargetSec);
-        setLocalPositionSec(check.seekTargetSec);
-        triggerResyncFlash();
-      } else if (check.tier === 'rate') {
-        if (Math.abs(appliedPlaybackRateRef.current - check.playbackRate) > 0.0005) {
-          appliedPlaybackRateRef.current = check.playbackRate;
-          setEffectivePlaybackRate(check.playbackRate);
-          adapter.setPlaybackRate?.(check.playbackRate);
-        }
-      } else {
-        resetAppliedPlaybackRate(adapter, baseRate);
-      }
-    }, DRIFT_CHECK_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [resetAppliedPlaybackRate, triggerResyncFlash]);
-
-  // Coming back from a locked screen / background tab: phones (iOS Safari above all) pause web
-  // media while hidden. Jump to the room's live position and resume straight away; if the
-  // browser still wants a tap, the adapter's stall monitor raises the "tap to unmute" banner.
+  // Recover interrupted media on wake while leaving in-sync playback alone.
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const resumeIfNeeded = () => {
@@ -589,17 +634,21 @@ export function useSyncedPlayback({
       const adapter = adapterRef.current;
       if (!pb || !pb.currentTrack || !pb.isPlaying || !adapter || isLoadingTrackRef.current) return;
       if (detectPlatformCapabilities().isMobile && !isAudioUnlocked()) return;
+      const paused = adapter.isPaused?.() ?? false;
       if (pb.currentTrack.sourceType !== 'tab-stream') {
         const baseRate =
           Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
         const targetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
         const dur = adapter.getDuration();
-        if (!(dur > 0 && targetSec >= dur)) {
+        const driftSec = Math.abs(adapter.getCurrentTime() - targetSec);
+        if ((paused || driftSec > 0.6) && !(dur > 0 && targetSec >= dur)) {
           resetAppliedPlaybackRate(adapter, baseRate);
           adapter.seekTo(targetSec);
           setLocalPositionSec(targetSec);
         }
       }
+      if (!paused) return;
+      ensurePlaybackAudioSession();
       void adapter
         .play()
         .then(() => setAutoplayBlocked(false))
@@ -696,6 +745,7 @@ export function useSyncedPlayback({
       setLocalPositionSec(liveTargetSec);
     }
 
+    ensurePlaybackAudioSession();
     const playKick = adapter.play();
     const unlockDone = unlockPlatformAudio();
 
@@ -714,7 +764,7 @@ export function useSyncedPlayback({
   const seekToPosition = useCallback(
     (positionSec: number) => {
       const pb = playbackRef.current;
-      if (adapterErrorRef.current !== null || !pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
+      if (!canControlRef.current || adapterErrorRef.current !== null || !pb || !pb.currentTrack || pb.currentTrack.sourceType === 'tab-stream') {
         return;
       }
       const safeSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
@@ -751,22 +801,53 @@ export function useSyncedPlayback({
       playbackRate: activePb?.playbackRate ?? 1,
       socket,
       onPlay: () => {
-        const latestTrack = playbackRef.current?.currentTrack;
-        if (latestTrack?.sourceType === 'tab-stream') return;
-        socketRef.current?.emit('playback:play');
+        const latestPb = playbackRef.current;
+        const adapter = adapterRef.current;
+        if (!latestPb?.currentTrack || latestPb.currentTrack.sourceType === 'tab-stream') return;
+        if (!latestPb.isPlaying && !canControlRef.current) return;
+        if (adapter && (latestPb.isPlaying || isAudioUnlocked())) {
+          if (latestPb.isPlaying) {
+            adapter.seekTo(computeTargetPositionSec(latestPb, clockOffsetRef.current, Date.now()));
+          }
+          ensurePlaybackAudioSession();
+          void adapter.play().then(() => {
+            if (adapterRef.current === adapter) setAutoplayBlocked(false);
+          }).catch((err: unknown) => {
+            if (adapterRef.current === adapter && isAutoplayBlockedError(err)) setAutoplayBlocked(true);
+          });
+        }
+        if (!latestPb.isPlaying) socketRef.current?.emit('playback:play');
       },
       onPause: () => {
-        const latestTrack = playbackRef.current?.currentTrack;
-        if (latestTrack?.sourceType === 'tab-stream') return;
-        socketRef.current?.emit('playback:pause');
+        if (canControlRef.current) socketRef.current?.emit('playback:pause');
       },
       onNext: () => {
-        socketRef.current?.emit('playback:next');
+        if (canControlRef.current) socketRef.current?.emit('playback:next');
+      },
+      onPrevious: () => seekToPosition(0),
+      onSeekBackward: (offset) => {
+        const target = computeTargetPositionSec(playbackRef.current, clockOffsetRef.current, Date.now());
+        seekToPosition(Math.max(0, target - offset));
+      },
+      onSeekForward: (offset) => {
+        const target = computeTargetPositionSec(playbackRef.current, clockOffsetRef.current, Date.now());
+        seekToPosition(effectiveDur > 0 ? Math.min(effectiveDur, target + offset) : target + offset);
       },
       onSeek: (targetSec: number) => {
         seekToPosition(targetSec);
       },
     });
+    if (!isPlaying || adapterError || !track || track.sourceType === 'tab-stream') return;
+    const refreshMediaSession = () => {
+      const latestPb = playbackRef.current;
+      updateMediaSessionPosition({
+        durationSec: effectiveDur,
+        playbackRate: latestPb?.playbackRate,
+        positionSec: computeTargetPositionSec(latestPb, clockOffsetRef.current, Date.now()),
+      });
+    };
+    const timer = window.setInterval(refreshMediaSession, 5000);
+    return () => window.clearInterval(timer);
   }, [
     currentTrackId,
     currentTrackUrl,
@@ -785,6 +866,9 @@ export function useSyncedPlayback({
   ]);
 
   return {
+    activePlaybackLayer,
+    forceBackgroundAudio,
+    toggleForceBackgroundAudio,
     localPositionSec,
     durationSec,
     userVolume,

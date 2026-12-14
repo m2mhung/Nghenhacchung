@@ -45,6 +45,10 @@ export interface SyncMediaSessionOptions {
   onPlay?: () => void;
   onPause?: () => void;
   onNext?: () => void;
+  onPrevious?: () => void;
+  onSeekBackward?: (offsetSec: number) => void;
+  onSeekForward?: (offsetSec: number) => void;
+  defaultSeekOffsetSec?: number;
   onSeek?: (positionSec: number) => void;
   nav?: NavigatorLike | null;
 }
@@ -60,6 +64,11 @@ let sharedAudioContextCtor: AudioContextConstructor | null = null;
 let sharedUnlockedAudioEl: HTMLAudioElement | null = null;
 let sharedAudioPrimed = false;
 let sharedAudioActiveOwner: symbol | null = null;
+let sharedHtml5AudioEl: HTMLAudioElement | null = null;
+let sharedHtml5AudioOwner: symbol | null = null;
+let sharedHtml5AudioPrimed = false;
+let voiceCaptureActive = false;
+let audioUnlockGeneration = 0;
 let audioUnlockedState = false;
 const unlockListeners = new Set<AudioUnlockListener>();
 const syncGestureUnlockCallbacks = new Set<SyncGestureUnlockCallback>();
@@ -214,6 +223,12 @@ export function setPlatformAudioSessionType(
   target: PlatformAudioSessionType,
   options?: { forceCycle?: boolean }
 ): void {
+  if (target === 'play-and-record') {
+    voiceCaptureActive = true;
+    cancelVoiceExitAudioRecovery();
+  } else if (target === 'playback') {
+    voiceCaptureActive = false;
+  }
   if (typeof navigator === 'undefined') return;
   try {
     const audioSession = (
@@ -244,6 +259,10 @@ export function setPlatformAudioSessionType(
   } catch {
     // Ignore unsupported or restricted navigator.audioSession implementations
   }
+}
+
+export function ensurePlaybackAudioSession(): void {
+  if (!voiceCaptureActive) setPlatformAudioSessionType('playback');
 }
 
 /**
@@ -443,6 +462,83 @@ export function releaseSharedUnlockedAudio(owner: symbol): void {
   }
 }
 
+export function getSharedHtml5AudioElement(): HTMLAudioElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!sharedHtml5AudioEl) {
+    const el = document.createElement('audio');
+    applyInlineAudioAttributes(el);
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.dataset.testid = 'html5-audio-element';
+    el.style.display = 'none';
+    sharedHtml5AudioEl = el;
+  }
+  if (!sharedHtml5AudioEl.isConnected) document.body?.appendChild(sharedHtml5AudioEl);
+  return sharedHtml5AudioEl;
+}
+
+export function acquireSharedHtml5Audio(owner: symbol): HTMLAudioElement | null {
+  const el = getSharedHtml5AudioElement();
+  if (el) sharedHtml5AudioOwner = owner;
+  return el;
+}
+
+export function releaseSharedHtml5Audio(owner: symbol): void {
+  if (sharedHtml5AudioOwner !== owner) return;
+  sharedHtml5AudioOwner = null;
+  if (sharedHtml5AudioEl) clearSharedMedia(sharedHtml5AudioEl);
+}
+
+function clearSharedMedia(el: HTMLAudioElement): void {
+  el.pause();
+  el.removeAttribute('src');
+  el.defaultPlaybackRate = 1;
+  el.playbackRate = 1;
+}
+
+function removeSharedHtml5Audio(): void {
+  if (sharedHtml5AudioEl) {
+    clearSharedMedia(sharedHtml5AudioEl);
+    sharedHtml5AudioEl.remove();
+  }
+  sharedHtml5AudioEl = null;
+  sharedHtml5AudioOwner = null;
+  sharedHtml5AudioPrimed = false;
+}
+
+export const FORCE_BG_AUDIO_STORAGE_KEY = 'nnc_force_bg_audio';
+const backgroundAudioListeners = new Set<(enabled: boolean) => void>();
+let forceBackgroundAudio: boolean | undefined;
+
+export function getForceBackgroundAudio(): boolean {
+  try {
+    return forceBackgroundAudio ?? (window.localStorage.getItem(FORCE_BG_AUDIO_STORAGE_KEY) === '1');
+  } catch {
+    return forceBackgroundAudio ?? false;
+  }
+}
+
+export function setForceBackgroundAudio(enabled: boolean): void {
+  if (enabled === getForceBackgroundAudio()) return;
+  forceBackgroundAudio = enabled;
+  try {
+    window.localStorage.setItem(FORCE_BG_AUDIO_STORAGE_KEY, enabled ? '1' : '0');
+    forceBackgroundAudio = undefined;
+  } catch {
+    // Keep the session preference when storage is unavailable.
+  }
+  for (const listener of backgroundAudioListeners) listener(enabled);
+}
+
+export function subscribeForceBackgroundAudio(listener: (enabled: boolean) => void): () => void {
+  backgroundAudioListeners.add(listener);
+  return () => { backgroundAudioListeners.delete(listener); };
+}
+
+export function shouldPreferDirectAudioStream(): boolean {
+  return detectPlatformCapabilities().isMobile || isStandaloneDisplayMode() || getForceBackgroundAudio();
+}
+
 export function isSharedAudioPrimed(): boolean {
   return sharedAudioPrimed;
 }
@@ -514,13 +610,16 @@ export function subscribeAudioUnlock(listener: AudioUnlockListener): () => void 
 
 /**
  * Tears down body-mounted platform audio & YouTube singletons when Sleep Timer shuts down:
- * - Pauses `sharedUnlockedAudioEl`, clears its `src`, removes it from `document.body`, and resets
+ * - Pauses both shared audio elements, clears their sources, removes them from the DOM, and resets
  *   primed/owner/unlocked state (notifying `unlockListeners` with `false`) so `document.querySelectorAll('audio').length === 0`
  *   during `<SleepShutdownScreen />` and subsequent wake gestures cleanly re-create & re-prime it.
  * - Suspends `sharedAudioContext` if currently `'running'`.
  * - Invokes registered sleep cleanup callbacks (e.g. pausing `singletonPlayer` & hiding `#nnc-yt-singleton-host`).
  */
 export function teardownPlatformAudioForSleep(): void {
+  audioUnlockGeneration += 1;
+  voiceCaptureActive = false;
+  removeSharedHtml5Audio();
   cancelVoiceExitAudioRecovery();
   if (sharedUnlockedAudioEl) {
     try {
@@ -573,6 +672,9 @@ export function teardownPlatformAudioForSleep(): void {
  * Resets internal singleton state for unit tests.
  */
 export function resetPlatformAudioForTests(): void {
+  audioUnlockGeneration += 1;
+  voiceCaptureActive = false;
+  removeSharedHtml5Audio();
   cancelVoiceExitAudioRecovery();
   if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
     try {
@@ -598,20 +700,16 @@ export function resetPlatformAudioForTests(): void {
   sharedAudioPrimed = false;
   sharedAudioActiveOwner = null;
   audioUnlockedState = false;
+  forceBackgroundAudio = undefined;
+  backgroundAudioListeners.clear();
   unlockListeners.clear();
   syncGestureUnlockCallbacks.clear();
   sleepCleanupCallbacks.clear();
   voiceExitRecoveryCallbacks.clear();
 }
 
-function primeSharedAudioSynchronously(): void {
-  if (sharedAudioActiveOwner !== null || sharedAudioPrimed) {
-    return;
-  }
-  const audioEl = getSharedUnlockedAudioElement();
-  if (!audioEl) {
-    return;
-  }
+function primeSharedAudioSynchronously(audioEl: HTMLAudioElement | null): boolean {
+  if (!audioEl) return false;
   try {
     const existingAttrSrc = audioEl.getAttribute('src');
     if (!existingAttrSrc) {
@@ -620,12 +718,12 @@ function primeSharedAudioSynchronously(): void {
     audioEl.muted = false;
     const playResult = audioEl.play();
     audioEl.pause();
-    sharedAudioPrimed = true;
     if (playResult && typeof (playResult as Promise<void>).catch === 'function') {
       void (playResult as Promise<void>).catch(() => {});
     }
+    return true;
   } catch {
-    // Ignore synchronous prime errors in partial DOM mocks
+    return false;
   }
 }
 
@@ -635,6 +733,7 @@ function primeSharedAudioSynchronously(): void {
  * tap/click gesture strictly BEFORE any `await` tick.
  */
 export async function unlockPlatformAudio(): Promise<boolean> {
+  const generation = audioUnlockGeneration;
   const AudioCtx = getAudioContextConstructor();
   let ctx: AudioContext | null = sharedAudioContext;
   let constructFailed = false;
@@ -699,7 +798,12 @@ export async function unlockPlatformAudio(): Promise<boolean> {
   }
 
   // 2. Synchronously prime the shared native <audio playsInline> element if idle BEFORE any await
-  primeSharedAudioSynchronously();
+  if (!sharedAudioActiveOwner && !sharedAudioPrimed) {
+    sharedAudioPrimed = primeSharedAudioSynchronously(getSharedUnlockedAudioElement());
+  }
+  if (!sharedHtml5AudioOwner && !sharedHtml5AudioPrimed) {
+    sharedHtml5AudioPrimed = primeSharedAudioSynchronously(getSharedHtml5AudioElement());
+  }
 
   // 3. Synchronously invoke all registered gesture-unlock callbacks BEFORE any await
   invokeSyncGestureUnlockCallbacks();
@@ -712,6 +816,8 @@ export async function unlockPlatformAudio(): Promise<boolean> {
       // Ignore if browser still requires another direct gesture
     }
   }
+
+  if (generation !== audioUnlockGeneration) return false;
 
   if (!AudioCtx) {
     if (!audioUnlockedState) {
@@ -867,7 +973,11 @@ export function syncMediaSession(options: SyncMediaSessionOptions): void {
     safeSetActionHandler(mediaSession, 'play', null);
     safeSetActionHandler(mediaSession, 'pause', null);
     safeSetActionHandler(mediaSession, 'nexttrack', null);
+    safeSetActionHandler(mediaSession, 'previoustrack', null);
+    safeSetActionHandler(mediaSession, 'seekbackward', null);
+    safeSetActionHandler(mediaSession, 'seekforward', null);
     safeSetActionHandler(mediaSession, 'seekto', null);
+    try { mediaSession.setPositionState?.(); } catch { /* Optional API. */ }
     return;
   }
 
@@ -941,6 +1051,26 @@ export function syncMediaSession(options: SyncMediaSessionOptions): void {
     }
   });
 
+  const offset = options.defaultSeekOffsetSec ?? 10;
+  const seek = (targetSec: number) => {
+    if (options.onSeek) options.onSeek(targetSec);
+    else socket?.emit('playback:seek', { positionSec: targetSec });
+  };
+  safeSetActionHandler(mediaSession, 'previoustrack', isLiveTabStream ? null : () => {
+    if (options.onPrevious) options.onPrevious();
+    else seek(0);
+  });
+  safeSetActionHandler(mediaSession, 'seekbackward', isLiveTabStream ? null : (details) => {
+    const seconds = details?.seekOffset ?? offset;
+    if (options.onSeekBackward) options.onSeekBackward(seconds);
+    else seek(Math.max(0, (positionSec ?? 0) - seconds));
+  });
+  safeSetActionHandler(mediaSession, 'seekforward', isLiveTabStream ? null : (details) => {
+    const seconds = details?.seekOffset ?? offset;
+    if (options.onSeekForward) options.onSeekForward(seconds);
+    else seek(Math.min(durationSec && durationSec > 0 ? durationSec : Infinity, (positionSec ?? 0) + seconds));
+  });
+
   safeSetActionHandler(
     mediaSession,
     'seekto',
@@ -960,8 +1090,19 @@ export function syncMediaSession(options: SyncMediaSessionOptions): void {
         }
   );
 
+  if (isLiveTabStream) {
+    try { mediaSession.setPositionState?.(); } catch { /* Optional API. */ }
+  } else {
+    updateMediaSessionPosition({ positionSec, durationSec, playbackRate }, mediaSession);
+  }
+}
+
+export function updateMediaSessionPosition(
+  { positionSec, durationSec, playbackRate }: Pick<SyncMediaSessionOptions, 'positionSec' | 'durationSec' | 'playbackRate'>,
+  mediaSession: Partial<MediaSession> | undefined = typeof navigator === 'undefined' ? undefined : navigator.mediaSession
+): void {
+  if (!mediaSession) return;
   if (
-    !isLiveTabStream &&
     typeof mediaSession.setPositionState === 'function' &&
     typeof durationSec === 'number' &&
     Number.isFinite(durationSec) &&
