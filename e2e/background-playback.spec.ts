@@ -180,7 +180,7 @@ async function mockProviderMetadata(page: Page): Promise<void> {
     const sourceType = url.includes('soundcloud.com') ? 'soundcloud' : 'youtube';
     await route.fulfill({ json: { ok: true, track: {
       url, sourceType, title: 'Background playback fixture', durationSec: 15,
-      ...(sourceType === 'youtube' && { videoId: 'jfKfPfyJRdk' }),
+      ...(sourceType === 'youtube' && { externalId: 'jfKfPfyJRdk' }),
     } } });
   });
 }
@@ -237,7 +237,7 @@ test.describe('mobile provider layers', () => {
       }
       return deliverWav(route);
     });
-    await enterRoom(page);
+    await enterRoom(page, true);
     const direct = page.getByTestId('youtube-direct-audio');
     for (const url of [youtube, soundCloud]) {
       await addTrack(page, url);
@@ -262,7 +262,7 @@ test('desktop SoundCloud toggle moves from iframe to audio at the live position'
   await mockProviderMetadata(page);
   await mockSoundCloudWidget(page);
   await page.route('**/api/soundcloud-audio?*', deliverWav);
-  await enterRoom(page);
+  await enterRoom(page, true);
   await addTrack(page, soundCloud);
   await expect(status(page)).toHaveAttribute('data-layer', 'iframe');
   await expect(page.getByTestId('playback-time')).toHaveText('00:02 / 00:15');
