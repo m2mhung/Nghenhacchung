@@ -1,6 +1,6 @@
 {
   "name": "NgheNhacChung",
-  "goal": "Ứng dụng phòng nghe nhạc chung trực tuyến: dán link nhạc (YouTube, SoundCloud, MP3/WAV, tải file hoặc chia sẻ âm thanh Tab) để hai đầu nghe đồng bộ theo thời gian thực, kèm text chat, thả cảm xúc và voice chat WebRTC.",
+  "goal": "Ứng dụng phòng nghe nhạc & họp nhóm trực tuyến: nghe nhạc đồng bộ thời gian thực (YouTube, SoundCloud, MP3/WAV, Tab), chat, Voice Chat WebRTC, Biên bản họp Offline AI và Bảng trắng tương tác đa thiết bị (chuột/bút cảm ứng, thẻ ý tưởng & hỏi đáp).",
   "milestones": [
     {
       "id": "M1",
@@ -41,6 +41,11 @@
       "id": "M8",
       "name": "M8: Phát nhạc chạy nền & tắt màn hình, MediaSession màn hình khoá, Giữ đồng bộ NTP khi ẩn & Wake Lock",
       "due": "2026-12-16"
+    },
+    {
+      "id": "M9",
+      "name": "M9: Bảng trắng tương tác đa thiết bị (Chuột/Bút cảm ứng), Thẻ Ý tưởng/Hỏi đáp & Đồng bộ Phòng",
+      "due": "2026-12-23"
     }
   ],
   "autonomy": {
