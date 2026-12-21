@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Paperclip, Send } from 'lucide-react';
 import { SharedFileCard } from '../file-share/SharedFileCard.js';
 import { useFileSender, type SendFile } from '../file-share/useFileSender.js';
-import type { ChatMessage } from '../../../shared/types.js';
+import type { SharedFileAttachment, ChatMessage } from '../../../shared/types.js';
 
 import { t } from '../../i18n/index.js';
 export const QUICK_REACTION_EMOJIS = ['❤️', '🔥', '🎶', '🥰', '👏'] as const;
@@ -20,6 +20,10 @@ function formatTimestampHHmm(epochMs: number): string {
 }
 
 export interface ChatBoxProps {
+  testIdPrefix?: string;
+  compact?: boolean;
+  hideAttachments?: boolean;
+  onPinToWhiteboard?: (file: SharedFileAttachment) => void;
   shareTeamFile?: SendFile;
   messages: ChatMessage[];
   currentUserId: string;
@@ -29,6 +33,7 @@ export interface ChatBoxProps {
 }
 
 export function ChatBox({
+  testIdPrefix = '', compact, onPinToWhiteboard, hideAttachments,
   shareTeamFile,
   messages,
   currentUserId,
@@ -37,7 +42,9 @@ export function ChatBox({
   onSendReaction,
 }: ChatBoxProps): React.ReactElement {
   const [draft, setDraft] = useState<string>('');
-  const sender = useFileSender('chat', shareTeamFile && (async file => {
+  // The sender uses its surface only as a DOM ID namespace.
+  const surface = testIdPrefix === 'whiteboard-' ? 'whiteboard-chat' : 'chat';
+  const sender = useFileSender(surface as Parameters<typeof useFileSender>[0], shareTeamFile && (async file => {
     const ack = await shareTeamFile(file, draft.trim() || undefined);
     if (ack.ok) setDraft(current => current === draft ? '' : current);
     return ack;
@@ -101,8 +108,8 @@ export function ChatBox({
       {/* Scrollable Chat History */}
       <div
         ref={listRef}
-        data-testid="chat-message-list"
-        className="flex min-h-[220px] flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/55 p-3 text-xs"
+        data-testid={testIdPrefix + 'chat-message-list'}
+        className={`flex ${compact ? "min-h-[140px] p-2" : "min-h-[220px] p-3"} flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/55 text-xs`}
       >
         {messages.length === 0 ? (
           <div className="my-auto flex flex-col items-center justify-center gap-1.5 py-6 text-center text-slate-500">
@@ -153,7 +160,7 @@ export function ChatBox({
                   }`}
                 >
                   {msg.text !== '📎 Đã chia sẻ tệp: ' + msg.attachment?.fileName && msg.text}
-                  {msg.attachment && <SharedFileCard file={msg.attachment} />}
+                  {!hideAttachments && msg.attachment && <SharedFileCard file={msg.attachment} onPinToWhiteboard={onPinToWhiteboard} />}
                 </div>
               </div>
             );
@@ -169,7 +176,7 @@ export function ChatBox({
             <button
               key={emoji}
               type="button"
-              data-testid={`reaction-btn-${emoji}`}
+              data-testid={`${testIdPrefix}reaction-btn-${emoji}`}
               aria-label={t(`Thả cảm xúc ${emoji}`)}
               onClick={() => onSendReaction(emoji)}
               className="flex min-h-[44px] min-w-[40px] cursor-pointer touch-manipulation items-center justify-center rounded-lg text-base transition hover:scale-115 hover:bg-slate-800 active:scale-95 sm:min-h-[32px] sm:min-w-[32px]"
@@ -184,12 +191,12 @@ export function ChatBox({
       {sender.feedback}
       <form onSubmit={handleFormSubmit} className="flex items-center gap-2">
         {sender.picker}
-        <button type="button" data-testid="chat-attach-file-btn" aria-label={t('Gửi tệp cho cả phòng')}
+        <button type="button" data-testid={testIdPrefix + 'chat-attach-file-btn'} aria-label={t('Gửi tệp cho cả phòng')}
           className="grid size-11 shrink-0 place-items-center rounded-xl bg-slate-800 text-indigo-100 hover:bg-slate-700"
           disabled={sender.busy} onClick={sender.pick}><Paperclip size={18} /></button>
         <input
           type="text"
-          data-testid="chat-input"
+          data-testid={testIdPrefix + 'chat-input'}
           maxLength={1000}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -199,7 +206,7 @@ export function ChatBox({
         />
         <button
           type="submit"
-          data-testid="chat-send-btn"
+          data-testid={testIdPrefix + 'chat-send-btn'}
           disabled={!draft.trim()}
           aria-label={t('Gửi tin nhắn')}
           className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
