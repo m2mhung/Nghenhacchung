@@ -79,7 +79,11 @@ Khi hệ điều hành hỗ trợ MediaSession, có thể phát, tạm dừng, t
 - Trình duyệt di động thường thiếu `getDisplayMedia` để phát âm thanh từ tab cho phòng. iOS WebKit có thể treo kết nối WebRTC của âm thanh tab hoặc Voice Chat sau vài phút khoá sâu. Điều này cũng có thể làm chậm việc chuyển bài nếu máy chủ phòng P2P bị hệ điều hành treo.
 - Hệ điều hành có thể thu hồi Wake Lock khi ẩn trang hoặc tiết kiệm pin. Ứng dụng sẽ thử lấy lại khi trang hiện trở lại.
 
-## Bảng trắng tương tác & Họp nhóm (Collaborative Whiteboard — Milestone M9)
+## Bảng trắng tương tác & Họp nhóm (Collaborative Whiteboard — Milestone M10)
+
+- Trên máy tính, **Split-View** đặt bảng vẽ bên trái và cột chat bên phải. Bạn có thể gửi tin nhắn, thả cảm xúc và ghim tệp từ chat lên bảng. Kéo vạch phân cách để đổi độ rộng hoặc nhấp đúp để khôi phục kích thước ban đầu.
+- Khi thu gọn chat, nút chat hiện số tin chưa đọc. Chọn thông báo xem trước để mở lại cuộc trò chuyện. Trên màn hình dưới 1024 px, ngăn chat mặc định đóng và trượt lên trên bảng khi bạn chạm nút chat.
+- Thanh công cụ gọn trong **hai hàng**. Vào Voice và bật hoặc tắt mic ngay trên bảng mà không cần quay về phòng nghe.
 
 Mở **🎨 Bảng trắng** trong phòng nghe rồi chọn **📢 Chia sẻ cho cả phòng** để bảng tự mở trên máy của mọi người. Người tham gia có thể thu nhỏ bảng và mở lại từ thông báo trong phòng. Nhạc và Voice Chat vẫn tiếp tục chạy.
 
