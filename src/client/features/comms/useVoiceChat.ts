@@ -379,6 +379,7 @@ export function useVoiceChat(
   const [voiceDspMode, setVoiceDspMode] = useState<UseVoiceChatReturn['voiceDspMode']>('idle');
   const [voiceDspTelemetry, setVoiceDspTelemetry] = useState<VoiceDspTelemetry | null>(null);
   const dspRef = useRef<VoiceDspMicPipeline | null>(null);
+  const micGeneration = useRef(0);
   const pendingDsp = useRef(new Map<AbortController, Promise<VoiceDspMicPipeline>>());
   const toggleVoiceDsp = useCallback(() => {
     const next = !enabledRef.current;
@@ -993,6 +994,7 @@ export function useVoiceChat(
       peerRecoveryRef.current.clear();
       signalQueueRef.current.clear();
 
+      micGeneration.current++;
       const pending = Array.from(pendingDsp.current, ([controller, task]) => {
         controller.abort();
         return task.then(pipeline => pipeline.dispose());
@@ -1518,6 +1520,7 @@ export function useVoiceChat(
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       throw new Error('getUserMedia unavailable');
     }
+    const generation = micGeneration.current;
     const raw = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
@@ -1526,6 +1529,11 @@ export function useVoiceChat(
       },
       video: false,
     });
+    if (generation !== micGeneration.current) {
+      raw.getTracks().forEach(track => track.stop());
+      throw new DOMException('Microphone released', 'AbortError');
+    }
+    for (const track of raw.getAudioTracks()) track.enabled = !isMutedRef.current;
     const controller = new AbortController();
     controller.signal.onabort = () => raw.getTracks().forEach(track => track.stop());
     const task = createVoiceDspMicPipeline(raw, {
@@ -1540,7 +1548,7 @@ export function useVoiceChat(
     pendingDsp.current.set(controller, task);
     try {
       const pipeline = await task;
-      if (controller.signal.aborted) throw new Error('Microphone released');
+      if (controller.signal.aborted) throw new DOMException('Microphone released', 'AbortError');
       return pipeline;
     } finally {
       pendingDsp.current.delete(controller);
@@ -1728,6 +1736,7 @@ export function useVoiceChat(
       pipeline = await acquireUserMicStream();
       stream = pipeline.rawStream;
     } catch (err) {
+      if (err instanceof DOMException && err.message === 'Microphone released') return;
       isJoiningRef.current = false;
       setIsJoining(false);
       setErrorMessage(formatMicErrorMessage(err));

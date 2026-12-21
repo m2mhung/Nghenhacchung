@@ -662,6 +662,8 @@ export function CommsPanel(): React.ReactElement {
             isDeafened: voice.isDeafened, connectedCount: voice.connectedCount,
             speakingSocketIds: voice.speakingSocketIds,
             onJoinVoice: () => void voice.joinVoice(), onLeaveVoice: voice.leaveVoice,
+            voiceDspReductionDb: voice.voiceDspMode === 'wasm-worklet'
+              ? voice.voiceDspTelemetry?.reductionDb : undefined,
             voiceDspEnabled: voice.voiceDspEnabled, onToggleVoiceDsp: voice.toggleVoiceDsp,
             onToggleMute: voice.toggleMute, onToggleDeafen: voice.toggleDeafen,
           },

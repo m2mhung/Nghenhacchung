@@ -37,6 +37,7 @@ export async function createVoiceDspMicPipeline(rawStream: MediaStream, options:
   function dispose() {
     if (closing) return closing;
     if (node) {
+      node.onprocessorerror = null;
       node.port.onmessage = null;
       node.port.postMessage({ type: 'dispose' });
       node.port.close?.();
@@ -83,13 +84,20 @@ export async function createVoiceDspMicPipeline(rawStream: MediaStream, options:
         processorOptions: { wasmBytes, enabled },
       });
       mode = 'wasm-worklet';
+      const bypass = () => {
+        if (mode === 'passthrough-fallback') return;
+        mode = 'passthrough-fallback';
+        // Preserve the sender's track even if the processor permanently stops.
+        source!.disconnect();
+        node!.disconnect();
+        source!.connect(destination!);
+        options.onTelemetry?.({ mode, enabled, inputRms: 0, outputRms: 0,
+          noiseFloorDb: 0, gainDb: 0, reductionDb: 0 });
+      };
+      node.onprocessorerror = bypass;
       node.port.onmessage = ({ data }) => {
         if (data.type === 'telemetry') options.onTelemetry?.({ ...data, mode });
-        if (data.mode === 'fallback') {
-          mode = 'passthrough-fallback';
-          options.onTelemetry?.({ mode, enabled, inputRms: 0, outputRms: 0,
-            noiseFloorDb: 0, gainDb: 0, reductionDb: 0 });
-        }
+        if (data.mode === 'fallback') bypass();
       };
       source.connect(node);
       node.connect(destination);

@@ -124,6 +124,8 @@ it('shares live bypass across both controls, syncs mute and releases both tracks
     create(media, { ...options, AudioContextCtor, fetchFn: async () => new Response(bytes) }));
   vi.stubGlobal('RTCPeerConnection', vi.fn());
   vi.stubGlobal('navigator', { userAgent: 'jsdom', mediaDevices: { getUserMedia: async () => raw.media } });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   render(<Controls />);
   const toggle = screen.getByTestId('voice-dsp-toggle-btn');
   expect(toggle.textContent).toContain('Khử ồn & Cân bằng giọng');
