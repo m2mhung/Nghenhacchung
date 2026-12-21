@@ -526,34 +526,36 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
                 {t(categories[category])}
               </button>
             ))}
-            <button onClick={() => zoom(0.8)}>−</button>
-            <button data-testid="whiteboard-zoom-reset" onClick={() => setView(home)}>
-              {Math.round(v.zoom * 100)}%
-            </button>
-            <button onClick={() => zoom(1.25)}>+</button>
-            {b.pages.map((p, i) => (
+            <div className="wb-page-tools">
+              <button onClick={() => zoom(0.8)}>−</button>
+              <button data-testid="whiteboard-zoom-reset" onClick={() => setView(home)}>
+                {Math.round(v.zoom * 100)}%
+              </button>
+              <button onClick={() => zoom(1.25)}>+</button>
+              {b.pages.map((p, i) => (
+                <button
+                  key={p.id}
+                  aria-pressed={page === p}
+                  data-testid={'whiteboard-page-tab-' + i}
+                  disabled={!editable}
+                  onClick={() => r.selectWhiteboardPage?.(p.id)}
+                >
+                  {t('Trang')} {i + 1}
+                </button>
+              ))}
               <button
-                key={p.id}
-                aria-pressed={page === p}
-                data-testid={'whiteboard-page-tab-' + i}
-                disabled={!editable}
-                onClick={() => r.selectWhiteboardPage?.(p.id)}
+                data-testid="whiteboard-add-page-btn"
+                disabled={!editable || b.pages.length >= 10}
+                onClick={() => r.addWhiteboardPage?.()}
               >
-                {t('Trang')} {i + 1}
+                + {t('Thêm trang')}
               </button>
-            ))}
-            <button
-              data-testid="whiteboard-add-page-btn"
-              disabled={!editable || b.pages.length >= 10}
-              onClick={() => r.addWhiteboardPage?.()}
-            >
-              + {t('Thêm trang')}
-            </button>
-            {b.pages.length > 1 && (
-              <button disabled={!editable} onClick={() => r.deleteWhiteboardPage?.(pageId)}>
-                {t('Xoá trang hiện tại')}
-              </button>
-            )}
+              {b.pages.length > 1 && (
+                <button disabled={!editable} onClick={() => r.deleteWhiteboardPage?.(pageId)}>
+                  {t('Xoá trang hiện tại')}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       {chatOpen && <>

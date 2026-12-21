@@ -138,9 +138,9 @@ async function playing(p: Page) {
   await expect.poll(time).toBeGreaterThan(await time());
 }
 
-async function draw(p: Page, type: 'mouse' | 'touch' | 'pen' = 'mouse') {
+async function draw(p: Page, type: 'mouse' | 'touch' | 'pen' = 'mouse', startX?: number) {
   const box = (await board(p, 'canvas').boundingBox())!;
-  const x = box.x + box.width * (type === 'pen' ? 0.75 : 0.45);
+  const x = box.x + (startX ?? box.width * (type === 'pen' ? 0.75 : 0.45));
   const y = box.y + box.height * (type === 'pen' ? 0.35 : 0.6);
   if (type === 'mouse') {
     await p.mouse.move(x, y);
@@ -175,6 +175,102 @@ async function post(p: Page, category: 'idea' | 'question') {
   await board(p, 'sticky-submit').click();
   await expect(card(p, text)).toBeVisible();
 }
+
+async function checkBottomBar(page: Page) {
+  for (const id of ['add-sticky-idea', 'page-tab-0']) {
+    const control = board(page, 'modal').getByTestId('whiteboard-' + id);
+    await expect(control).toBeInViewport({ ratio: 1 });
+    const box = (await control.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  }
+}
+
+test('Split-View preserves ink across resizing, chat, file pins and Voice', async ({ browser, page: host }) => {
+  const guest = await browser.newPage({ viewport: { width: 375, height: 812 }, hasTouch: true });
+  const errors = await watch([host, guest]);
+  await host.goto(statefulBaseUrl);
+  await expect(host.getByText('Máy chủ đồng bộ sẵn sàng')).toBeVisible();
+  await host.getByTestId('nickname-input').fill('Minh');
+  await host.getByTestId('create-room-btn').click();
+  const room = (await host.getByTestId('active-room-id').innerText()).trim();
+  await join(guest, statefulBaseUrl + '/' + room, 'Lan');
+  const name = 'meeting.md';
+  await host.getByTestId('chat-file-input').setInputFiles({
+    name, mimeType: 'text/markdown', buffer: Buffer.from('# Meeting'),
+  });
+  await expect(guest.getByTestId('shared-file-card')).toHaveCount(1);
+  await host.getByTestId('open-whiteboard-header-btn').click();
+  await board(host, 'share-room-btn').click();
+  await checkBottomBar(host);
+  await checkBottomBar(guest);
+
+  const sidebar = board(host, 'chat-sidebar');
+  const canvas = board(host, 'canvas');
+  const divider = board(host, 'split-resizer');
+  await expect(divider).toHaveRole('separator');
+  const panes = async () => {
+    const left = (await canvas.boundingBox())!;
+    const split = (await divider.boundingBox())!;
+    const right = (await sidebar.boundingBox())!;
+    expect(left.x + left.width).toBeLessThanOrEqual(split.x);
+    expect(split.x + split.width).toBeLessThanOrEqual(right.x);
+    return { left, split, right };
+  };
+  const initial = await panes();
+  expect(initial.left.width).toBeGreaterThanOrEqual(850);
+  expect(initial.right.width).toBeGreaterThanOrEqual(280);
+  await board(host, 'color-4').click();
+  // Draw inside the part of the board visible on both screens.
+  await draw(host, 'mouse', 100);
+  await expectInk(guest, [244, 63, 94]);
+  const { x, y, width, height } = initial.split;
+  await host.mouse.move(x + width / 2, y + height / 2);
+  await host.mouse.down();
+  await host.mouse.move(x + width / 2 - 120, y + height / 2, { steps: 12 });
+  await host.mouse.up();
+  const resized = await panes();
+  expect(resized.right.width).toBeGreaterThanOrEqual(430);
+  expect(resized.left.width).toBeLessThan(initial.left.width);
+  await expectInk(host, [244, 63, 94]);
+  await divider.dblclick();
+  await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeCloseTo(336, 0);
+  await expectInk(host, [244, 63, 94]);
+
+  const drawer = board(guest, 'chat-sidebar');
+  await expect(drawer).toBeHidden();
+  expect((await board(guest, 'canvas').boundingBox())!.width).toBeGreaterThan(350);
+  await board(guest, 'chat-toggle-btn').tap();
+  await expect(drawer).toBeVisible();
+  expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await board(host, 'chat-input').fill('Lan xem sơ đồ nhé');
+  await board(host, 'chat-send-btn').click();
+  await expect(drawer.getByText('Lan xem sơ đồ nhé')).toBeVisible();
+  await host.screenshot({ path: 'test-results/m10-split.png' });
+  await board(host, 'chat-toggle-btn').click();
+  await expect(sidebar).toBeHidden();
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThan(1250);
+  await board(guest, 'chat-input').fill('Đã xem sơ đồ');
+  await board(guest, 'chat-send-btn').tap();
+  await expect(board(host, 'chat-unread-badge')).toHaveText('1');
+  const toast = board(host, 'chat-preview-toast');
+  await expect(toast).toContainText('Đã xem sơ đồ');
+  await toast.click();
+  await expect(sidebar).toBeVisible();
+  await expect(board(host, 'chat-unread-badge')).toHaveCount(0);
+  await sidebar.getByTestId('shared-file-pin-whiteboard-btn').click();
+  await expect(card(host, name)).toBeVisible();
+  await board(host, 'voice-join-btn').click();
+  const mic = board(host, 'voice-mute-btn');
+  await expect(mic).toBeVisible();
+  const active = await mic.getAttribute('aria-pressed');
+  await mic.click();
+  await expect(mic).toHaveAttribute('aria-pressed', String(active !== 'true'));
+  await board(host, 'voice-leave-btn').click();
+  await expect(board(host, 'voice-join-btn')).toBeVisible();
+  await guest.close();
+  expect(errors).toEqual([]);
+});
 
 test('Socket.IO shares files, ink and answered questions without stopping playback', async ({ browser, page: host }) => {
   const guest = await browser.newPage({ viewport: { width: 820, height: 1180 }, hasTouch: true });
