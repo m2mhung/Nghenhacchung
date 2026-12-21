@@ -688,6 +688,7 @@ export const EN: Record<string, string> = {
   'Thêm ghi chú': 'Add note',
   'Trò chuyện & Tương tác': 'Chat & reactions',
   'Ẩn Chat': 'Hide chat',
+  'Kéo để co giãn khung Bảng trắng và khung Chat': 'Drag to resize the whiteboard and chat panels',
   'Vào Voice': 'Join voice',
   'Loa': 'Speaker',
   'Đã ghim thẻ tệp lên Bảng trắng!': 'File pinned to the whiteboard!',

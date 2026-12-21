@@ -97,3 +97,55 @@ it('opens a mobile drawer with standalone socket fallback and dismisses it befor
   fireEvent.keyDown(window,{key:'Escape'});
   expect(close).toHaveBeenCalledOnce();
 });
+
+it('resizes with pointer capture, clamps, snaps closed and restores the preferred width', () => {
+  localStorage.setItem('nnc_wb_chat_width', 'invalid');
+  render(<WhiteboardModal open onClose={close}/>);
+  click('chat-toggle-btn');
+  const bar = get('split-resizer');
+  const sidebar = get('chat-sidebar');
+  expect(sidebar.style.width).toBe('336px');
+  const move = (clientX:number) => fireEvent.pointerMove(bar, { pointerId:1, clientX });
+  fireEvent.pointerDown(bar, { pointerId:1, clientX:800, button:0 });
+  move(700);
+  expect(sidebar.style.width).toBe('436px');
+  expect(localStorage.getItem('nnc_wb_chat_width')).toBe('436');
+  move(200);
+  expect(sidebar.style.width).toBe('640px');
+  fireEvent.pointerUp(bar, { pointerId:1 });
+  move(800);
+  expect(sidebar.style.width).toBe('640px');
+  fireEvent.pointerDown(bar, { pointerId:1, clientX:600, button:0 });
+  move(1090);
+  expect(sidebar.style.width).toBe('260px');
+  move(1091);
+  expect(screen.queryByTestId('whiteboard-chat-sidebar')).toBeNull();
+  click('chat-toggle-btn');
+  expect(get('chat-sidebar').style.width).toBe('640px');
+  expect(localStorage.getItem('nnc_wb_chat_width')).toBe('640');
+  localStorage.removeItem('nnc_wb_chat_width');
+});
+
+it('loads the saved width, adapts to the viewport and supports keyboard and double-click reset', () => {
+  localStorage.setItem('nnc_wb_chat_width', '560');
+  render(<WhiteboardModal open onClose={close}/>);
+  click('chat-toggle-btn');
+  const bar = get('split-resizer');
+  expect(bar.getAttribute('aria-valuenow')).toBe('560');
+  vi.stubGlobal('innerWidth', 1024);
+  fireEvent.resize(window);
+  expect(bar.getAttribute('aria-valuemax')).toBe('532');
+  expect(get('chat-sidebar').style.width).toBe('532px');
+  fireEvent.doubleClick(bar);
+  expect(localStorage.getItem('nnc_wb_chat_width')).toBe('336');
+  for (const [key, width] of [['ArrowLeft','360'], ['ArrowRight','336'], ['ArrowRight','312'], ['Enter','336']]) {
+    fireEvent.keyDown(bar, { key });
+    expect(bar.getAttribute('aria-valuenow')).toBe(width);
+    expect(localStorage.getItem('nnc_wb_chat_width')).toBe(width);
+  }
+  vi.stubGlobal('innerWidth', 375);
+  fireEvent.resize(window);
+  expect(screen.queryByTestId('whiteboard-split-resizer')).toBeNull();
+  expect(get('chat-sidebar').style.width).toBe('');
+  localStorage.removeItem('nnc_wb_chat_width');
+});

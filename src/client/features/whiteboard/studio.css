@@ -271,6 +271,25 @@
 .wb-main { flex-direction: column; }
 .wb-bottom { border-top: 1px solid #354056; border-bottom: 0; }
 .wb-divider { flex: none; height: 24px; border-left: 1px solid #425169; margin: 0 4px; }
+.wb-split { display: none; }
+@media (min-width: 1024px) {
+  .wb-split {
+    display: grid;
+    place-items: center;
+    flex: 0 0 10px;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+  }
+  .wb-split::before {
+    content: '';
+    width: 3px;
+    height: 36px;
+    border-radius: 3px;
+    background: #94a3b8;
+  }
+  .wb-split:is(:hover, :focus-visible, .is-resizing)::before { background: #38bdf8; }
+}
 .wb-chat-sidebar {
   position: relative;
   display: flex;

@@ -126,6 +126,19 @@ type Props = { comms?: WhiteboardCommsBridge; open: boolean; onClose: () => void
 export function WhiteboardModal({ open, onClose, comms }: Props) {
   return open ? createPortal(<Studio comms={comms} onClose={onClose} />, document.body) : null;
 }
+const DEFAULT_CHAT_SIDEBAR_WIDTH = 336;
+const MIN_CHAT_SIDEBAR_WIDTH = 260;
+const MAX_CHAT_SIDEBAR_WIDTH_CAP = 640;
+const CHAT_WIDTH_KEY = 'nnc_wb_chat_width';
+
+function readChatWidth() {
+  try {
+    const saved = localStorage.getItem(CHAT_WIDTH_KEY)?.trim();
+    if (saved && Number.isFinite(Number(saved))) return Math.round(Number(saved));
+  } catch { /* Storage may be disabled. */ }
+  return DEFAULT_CHAT_SIDEBAR_WIDTH;
+}
+
 function Studio({ onClose, comms }: Omit<Props, 'open'>) {
   const r = useRoom(),
     { room, userId } = r,
@@ -160,6 +173,26 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
   const pin = usePinFile(notify);
   const messages = comms?.messages ?? room?.messages ?? [];
   const { chatOpen, setChatOpen, unread, preview } = useBoardChat(messages, userId, r.socket?.id);
+  const [viewport, setViewport] = useState(window.innerWidth);
+  const [preferredWidth, setPreferredWidth] = useState(readChatWidth);
+  const [drag, setDrag] = useState<{ id: number; x: number; width: number } | null>(null);
+  const desktop = viewport >= 1024;
+  const maxSidebarWidth = Math.max(MIN_CHAT_SIDEBAR_WIDTH, Math.min(MAX_CHAT_SIDEBAR_WIDTH_CAP, Math.floor(viewport * .52)));
+  const clampWidth = (width: number) => Math.max(MIN_CHAT_SIDEBAR_WIDTH, Math.min(maxSidebarWidth, Math.round(width)));
+  const sidebarWidth = clampWidth(preferredWidth);
+  function resizeChat(width: number) {
+    const next = clampWidth(width);
+    setPreferredWidth(next);
+    try { localStorage.setItem(CHAT_WIDTH_KEY, String(next)); } catch { /* Keep resizing in memory. */ }
+  }
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  useEffect(() => {
+    if (!desktop || !chatOpen) setDrag(null);
+  }, [desktop, chatOpen]);
   // Only the visible chat owns file cards and the floating reaction overlay.
   const onSidebarChange = comms?.onSidebarChange;
   useEffect(() => {
@@ -525,7 +558,37 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         </div>
       {chatOpen && <>
         <div className="wb-backdrop" data-testid="whiteboard-chat-backdrop" onClick={() => setChatOpen(false)} />
+        {desktop && <div role="separator" tabIndex={0} aria-orientation="vertical"
+          data-testid="whiteboard-split-resizer" className={drag ? 'wb-split is-resizing' : 'wb-split'}
+          aria-label={t('Kéo để co giãn khung Bảng trắng và khung Chat')}
+          aria-valuemin={MIN_CHAT_SIDEBAR_WIDTH} aria-valuemax={maxSidebarWidth} aria-valuenow={sidebarWidth}
+          onPointerDown={e => {
+            if (drag || e.button !== 0) return;
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            setDrag({ id: e.pointerId, x: e.clientX, width: sidebarWidth });
+          }}
+          onPointerMove={e => {
+            if (!drag || drag.id !== e.pointerId) return;
+            const raw = drag.width + drag.x - e.clientX;
+            if (raw < 150) {
+              resizeChat(drag.width);
+              setChatOpen(false);
+            } else resizeChat(raw);
+          }}
+          onPointerUp={e => { if (drag?.id === e.pointerId) setDrag(null); }}
+          onPointerCancel={e => { if (drag?.id === e.pointerId) setDrag(null); }}
+          onLostPointerCapture={e => { if (drag?.id === e.pointerId) setDrag(null); }}
+          onDoubleClick={() => resizeChat(DEFAULT_CHAT_SIDEBAR_WIDTH)}
+          onKeyDown={e => {
+            if (e.key === 'ArrowLeft') resizeChat(sidebarWidth + 24);
+            else if (e.key === 'ArrowRight') resizeChat(sidebarWidth - 24);
+            else if (e.key === 'Enter') resizeChat(DEFAULT_CHAT_SIDEBAR_WIDTH);
+            else return;
+            e.preventDefault();
+            e.stopPropagation();
+          }} />}
         <aside className="wb-chat-sidebar" data-testid="whiteboard-chat-sidebar"
+          style={desktop ? { width: sidebarWidth } : undefined}
           onDrop={e => e.stopPropagation()} onPaste={e => e.stopPropagation()} onDragOver={e => e.stopPropagation()}>
           <header><b>💬 {t('Trò chuyện & Tương tác')}</b>
             <button data-testid="whiteboard-chat-collapse-btn" aria-label={t('Thu gọn')} onClick={() => setChatOpen(false)}>✕</button>
