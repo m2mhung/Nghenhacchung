@@ -9,6 +9,23 @@ import {
   cloneRoomMeetingNotes,
   createDefaultRoomMeetingNotes,
 } from '../shared/meetingMinutesEngine.js';
+import {
+  applyWhiteboardClearPage,
+  applyWhiteboardElementDelete,
+  applyWhiteboardElementUpsert,
+  applyWhiteboardPageAdd,
+  applyWhiteboardPageDelete,
+  applyWhiteboardPageSelect,
+  applyWhiteboardSetConfig,
+  applyWhiteboardStickyResolve,
+  applyWhiteboardStickyVote,
+  applyWhiteboardUndo,
+  cloneRoomWhiteboard,
+  createDefaultRoomWhiteboard,
+  formatWhiteboardShareSystemMessage,
+  sanitizeWhiteboardCursor,
+  type WhiteboardCaller,
+} from '../shared/whiteboardEngine.js';
 import type {
   ChatMessage,
   MeetingStartPayload,
@@ -23,8 +40,13 @@ import type {
   RoomMeetingNotesState,
   RoomSnapshot,
   RoomTheme,
+  RoomWhiteboardState,
   TrackItem,
   VoicePeerSummary,
+  WhiteboardCursorBroadcastPayload,
+  WhiteboardElement,
+  WhiteboardPage,
+  WhiteboardStickyElement,
 } from '../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../shared/types.js';
 
@@ -45,6 +67,7 @@ interface InternalRoom {
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
   meetingNotes: RoomMeetingNotesState;
+  whiteboard: RoomWhiteboardState;
 }
 
 function formatMmSs(sec: number): string {
@@ -189,6 +212,7 @@ export class RoomStore {
       messages: [],
       activeTabStreamerSocketId: null,
       meetingNotes: createDefaultRoomMeetingNotes(roomName),
+      whiteboard: createDefaultRoomWhiteboard(now),
     };
 
     this.rooms.set(roomId, room);
@@ -1212,6 +1236,327 @@ export class RoomStore {
     };
   }
 
+  private resolveWhiteboardCaller(
+    socketId: string
+  ): { room: InternalRoom; caller: WhiteboardCaller; participant: Participant } | null {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return null;
+    const participant = room.participants.get(socketId);
+    if (!participant) return null;
+    const role: ParticipantRole =
+      participant.role === 'host' || participant.role === 'dj' ? participant.role : 'member';
+    return {
+      room,
+      participant,
+      caller: {
+        userId: participant.userId,
+        nickname: participant.nickname,
+        role,
+      },
+    };
+  }
+
+  public upsertWhiteboardElement(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        element: WhiteboardElement;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardElementUpsert(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      element: res.element,
+    };
+  }
+
+  public deleteWhiteboardElement(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        removedElementId: string;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardElementDelete(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      removedElementId: res.removedElementId,
+    };
+  }
+
+  public voteWhiteboardSticky(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        element: WhiteboardStickyElement;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardStickyVote(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      element: res.element,
+    };
+  }
+
+  public resolveWhiteboardSticky(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        element: WhiteboardStickyElement;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardStickyResolve(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      element: res.element,
+    };
+  }
+
+  public undoWhiteboard(
+    socketId: string,
+    payload?: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        removedElementId: string;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardUndo(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      removedElementId: res.removedElementId,
+    };
+  }
+
+  public addWhiteboardPage(
+    socketId: string,
+    payload?: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        page: WhiteboardPage;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardPageAdd(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      page: res.page,
+    };
+  }
+
+  public selectWhiteboardPage(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardPageSelect(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+    };
+  }
+
+  public deleteWhiteboardPage(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardPageDelete(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+    };
+  }
+
+  public clearWhiteboardPage(
+    socketId: string,
+    payload?: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardClearPage(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+    };
+  }
+
+  public setWhiteboardConfig(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ):
+    | {
+        ok: true;
+        roomId: string;
+        whiteboard: RoomWhiteboardState;
+        systemMessage?: ChatMessage;
+      }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+
+    const res = applyWhiteboardSetConfig(ctx.room.whiteboard, ctx.caller, payload, nowMs);
+    if (!res.ok) return res;
+
+    ctx.room.whiteboard = res.whiteboard;
+    let systemMessage: ChatMessage | undefined;
+    if (res.shareTransition === 'started' || res.shareTransition === 'stopped') {
+      systemMessage = this.appendMessage(ctx.room, {
+        senderId: 'system',
+        senderName: 'Hệ thống',
+        text: formatWhiteboardShareSystemMessage(
+          res.shareTransition,
+          ctx.participant.nickname,
+          ctx.room.whiteboard.locked
+        ),
+        kind: 'system',
+      });
+    }
+
+    return {
+      ok: true,
+      roomId: ctx.room.roomId,
+      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
+      ...(systemMessage ? { systemMessage } : {}),
+    };
+  }
+
+  public buildWhiteboardCursor(
+    socketId: string,
+    payload: unknown,
+    nowMs = Date.now()
+  ): { roomId: string; cursor: WhiteboardCursorBroadcastPayload } | null {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return null;
+    const cursor = sanitizeWhiteboardCursor(
+      {
+        socketId: ctx.participant.socketId,
+        userId: ctx.participant.userId,
+        nickname: ctx.participant.nickname,
+      },
+      payload,
+      nowMs
+    );
+    if (!cursor) return null;
+    return {
+      roomId: ctx.room.roomId,
+      cursor,
+    };
+  }
+
   private advanceToNextInternal(room: InternalRoom, controllerName: string, actionLabel: string): void {
     const now = Date.now();
     if (room.queue.length > 0) {
@@ -1308,6 +1653,7 @@ export class RoomStore {
       messages: room.messages.map((m) => ({ ...m })),
       activeTabStreamerSocketId: room.activeTabStreamerSocketId,
       meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+      whiteboard: cloneRoomWhiteboard(room.whiteboard, now),
     };
   }
 }

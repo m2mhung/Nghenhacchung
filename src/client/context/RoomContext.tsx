@@ -28,8 +28,18 @@ import type {
   RoomSetControlModeAck,
   RoomSetRoleAck,
   RoomSnapshot,
+  RoomWhiteboardState,
   ServerToClientEvents,
   TrackItem,
+  WhiteboardActionAck,
+  WhiteboardCursorPayload,
+  WhiteboardElementDeletePayload,
+  WhiteboardElementUpsertPayload,
+  WhiteboardPageAddPayload,
+  WhiteboardSetConfigPayload,
+  WhiteboardStickyResolvePayload,
+  WhiteboardStickyVotePayload,
+  WhiteboardUndoPayload,
 } from '../../shared/types.js';
 import { computeFilteredClockSync } from '../features/player/syncMath.js';
 import {
@@ -84,6 +94,17 @@ export interface RoomContextValue {
   generateMeetingMinutes?: () => Promise<MeetingActionAck>;
   updateMeetingMinutes?: (patch: MeetingMinutesUpdatePayload) => Promise<MeetingActionAck>;
   clearMeetingNotes?: () => Promise<MeetingActionAck>;
+  upsertWhiteboardElement?: (payload: WhiteboardElementUpsertPayload) => Promise<WhiteboardActionAck>;
+  deleteWhiteboardElement?: (payload: WhiteboardElementDeletePayload) => Promise<WhiteboardActionAck>;
+  voteWhiteboardSticky?: (payload: WhiteboardStickyVotePayload) => Promise<WhiteboardActionAck>;
+  resolveWhiteboardSticky?: (payload: WhiteboardStickyResolvePayload) => Promise<WhiteboardActionAck>;
+  undoWhiteboard?: (payload?: WhiteboardUndoPayload) => Promise<WhiteboardActionAck>;
+  addWhiteboardPage?: (payload?: WhiteboardPageAddPayload) => Promise<WhiteboardActionAck>;
+  selectWhiteboardPage?: (pageId: string) => Promise<WhiteboardActionAck>;
+  deleteWhiteboardPage?: (pageId: string) => Promise<WhiteboardActionAck>;
+  clearWhiteboardPage?: (pageId?: string) => Promise<WhiteboardActionAck>;
+  setWhiteboardConfig?: (payload: WhiteboardSetConfigPayload) => Promise<WhiteboardActionAck>;
+  sendWhiteboardCursor?: (payload: WhiteboardCursorPayload) => void;
 }
 
 export const RoomContext = createContext<RoomContextValue | null>(null);
@@ -296,6 +317,10 @@ export function RoomProvider({
       setRoom((prev) => (prev ? { ...prev, meetingNotes } : prev));
     };
 
+    const handleWhiteboardUpdated = (whiteboard: RoomWhiteboardState) => {
+      setRoom((prev) => (prev ? { ...prev, whiteboard } : prev));
+    };
+
     sock.on('connect', handleConnect);
     sock.on('disconnect', handleDisconnect);
     sock.on('room:state', handleRoomState);
@@ -308,6 +333,7 @@ export function RoomProvider({
     sock.on('tab-audio:started', handleTabStarted);
     sock.on('tab-audio:stopped', handleTabStopped);
     sock.on('meeting:updated', handleMeetingUpdated);
+    sock.on('whiteboard:updated', handleWhiteboardUpdated);
 
     if (sock.connected) {
       handleConnect();
@@ -335,6 +361,7 @@ export function RoomProvider({
       sock.off('tab-audio:started', handleTabStarted);
       sock.off('tab-audio:stopped', handleTabStopped);
       sock.off('meeting:updated', handleMeetingUpdated);
+      sock.off('whiteboard:updated', handleWhiteboardUpdated);
       sock.disconnect();
     };
   }, [serverUrl, socketFactory, sendClockPing, userId]);
@@ -657,6 +684,184 @@ export function RoomProvider({
     });
   }, [socket]);
 
+  const upsertWhiteboardElement = useCallback(
+    (payload: WhiteboardElementUpsertPayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:element-upsert', payload, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const deleteWhiteboardElement = useCallback(
+    (payload: WhiteboardElementDeletePayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:element-delete', payload, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const voteWhiteboardSticky = useCallback(
+    (payload: WhiteboardStickyVotePayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:sticky-vote', payload, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const resolveWhiteboardSticky = useCallback(
+    (payload: WhiteboardStickyResolvePayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:sticky-resolve', payload, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const undoWhiteboard = useCallback(
+    (payload?: WhiteboardUndoPayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:undo', payload ?? {}, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const addWhiteboardPage = useCallback(
+    (payload?: WhiteboardPageAddPayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:page-add', payload ?? {}, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const selectWhiteboardPage = useCallback(
+    (pageId: string): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:page-select', { pageId }, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const deleteWhiteboardPage = useCallback(
+    (pageId: string): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:page-delete', { pageId }, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const clearWhiteboardPage = useCallback(
+    (pageId?: string): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:clear-page', pageId ? { pageId } : {}, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const setWhiteboardConfig = useCallback(
+    (payload: WhiteboardSetConfigPayload): Promise<WhiteboardActionAck> => {
+      if (!socket) {
+        return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
+      }
+      return new Promise((resolve) => {
+        socket.emit('whiteboard:set-config', payload, (ack: WhiteboardActionAck) => {
+          if (ack.ok && ack.whiteboard) {
+            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+          }
+          resolve(ack);
+        });
+      });
+    },
+    [socket]
+  );
+
+  const sendWhiteboardCursor = useCallback(
+    (payload: WhiteboardCursorPayload): void => {
+      if (!socket || !socket.connected) return;
+      socket.emit('whiteboard:cursor', payload);
+    },
+    [socket]
+  );
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.__nncSetRoomControlMode = (controlMode: RoomControlMode) =>
@@ -692,6 +897,17 @@ export function RoomProvider({
       generateMeetingMinutes,
       updateMeetingMinutes,
       clearMeetingNotes,
+      upsertWhiteboardElement,
+      deleteWhiteboardElement,
+      voteWhiteboardSticky,
+      resolveWhiteboardSticky,
+      undoWhiteboard,
+      addWhiteboardPage,
+      selectWhiteboardPage,
+      deleteWhiteboardPage,
+      clearWhiteboardPage,
+      setWhiteboardConfig,
+      sendWhiteboardCursor,
     }),
     [
       socket,
@@ -718,6 +934,17 @@ export function RoomProvider({
       generateMeetingMinutes,
       updateMeetingMinutes,
       clearMeetingNotes,
+      upsertWhiteboardElement,
+      deleteWhiteboardElement,
+      voteWhiteboardSticky,
+      resolveWhiteboardSticky,
+      undoWhiteboard,
+      addWhiteboardPage,
+      selectWhiteboardPage,
+      deleteWhiteboardPage,
+      clearWhiteboardPage,
+      setWhiteboardConfig,
+      sendWhiteboardCursor,
     ]
   );
 

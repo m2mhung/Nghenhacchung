@@ -9,6 +9,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import multer from 'multer';
 import { Server as SocketIOServer } from 'socket.io';
 import { buildMeetingActionAck } from '../shared/meetingMinutesEngine.js';
+import { buildWhiteboardActionAck } from '../shared/whiteboardEngine.js';
 import type {
   ClientToServerEvents,
   MeetingActionAck,
@@ -18,6 +19,7 @@ import type {
   VoiceSignalReceivePayload,
   VoiceSignalSendPayload,
   WebRTCSignalData,
+  WhiteboardActionAck,
 } from '../shared/types.js';
 import { type AudioProxyOptions, createAudioProxyHandler } from './audioProxy.js';
 import { ensureDemoTracks } from './demoTracks.js';
@@ -1011,6 +1013,141 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       }
       io.to(res.roomId).emit('meeting:updated', res.meetingNotes);
       ack?.(buildMeetingActionAck(res));
+    });
+
+    socket.on('whiteboard:element-upsert', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.upsertWhiteboardElement(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:element-delete', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.deleteWhiteboardElement(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:sticky-vote', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.voteWhiteboardSticky(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:sticky-resolve', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.resolveWhiteboardSticky(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:undo', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.undoWhiteboard(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:page-add', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.addWhiteboardPage(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:page-select', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.selectWhiteboardPage(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:page-delete', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.deleteWhiteboardPage(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:clear-page', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.clearWhiteboardPage(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:set-config', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.setWhiteboardConfig(socket.id, payload);
+      if (!res.ok) {
+        ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
+      if (res.systemMessage) {
+        io.to(res.roomId).emit('chat:message', res.systemMessage);
+      }
+      ack?.(buildWhiteboardActionAck(res));
+    });
+
+    socket.on('whiteboard:cursor', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<{ ok: boolean }>(arg1, arg2);
+      const payload = typeof arg1 === 'function' ? undefined : arg1;
+      const res = roomStore.buildWhiteboardCursor(socket.id, payload);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      socket.to(res.roomId).emit('whiteboard:cursor', res.cursor);
+      ack?.({ ok: true });
     });
 
     socket.on('disconnect', () => {
