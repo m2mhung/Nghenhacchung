@@ -201,6 +201,114 @@ export interface RoomMeetingNotesState {
   minutes: MeetingMinutesDocument;
 }
 
+export type WhiteboardTool =
+  | 'pen'
+  | 'highlighter'
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'ellipse'
+  | 'text'
+  | 'sticky'
+  | 'eraser'
+  | 'pan'
+  | 'laser';
+
+export type WhiteboardBackground = 'dark-grid' | 'light-grid' | 'plain-dark' | 'plain-light';
+export type WhiteboardStickyCategory = 'idea' | 'question' | 'opinion';
+
+export interface WhiteboardPoint {
+  x: number;
+  y: number;
+  /** Optional stylus/pen pressure in [0.05, 1.0]. */
+  p?: number;
+}
+
+export interface WhiteboardElementBase {
+  id: string;
+  authorId: string;
+  authorName: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WhiteboardStrokeElement extends WhiteboardElementBase {
+  kind: 'stroke';
+  mode: 'pen' | 'highlighter';
+  points: WhiteboardPoint[];
+  color: string;
+  width: number;
+  opacity: number;
+}
+
+export interface WhiteboardShapeElement extends WhiteboardElementBase {
+  kind: 'shape';
+  shape: 'line' | 'arrow' | 'rect' | 'ellipse';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  width: number;
+  fill?: string | null;
+}
+
+export interface WhiteboardTextElement extends WhiteboardElementBase {
+  kind: 'text';
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  fontSize: number;
+}
+
+export interface WhiteboardStickyElement extends WhiteboardElementBase {
+  kind: 'sticky';
+  category: WhiteboardStickyCategory;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color?: string;
+  /** List of participant userIds who upvoted (+1) this card. */
+  votes: string[];
+  /** Whether a question/topic has been answered/resolved. */
+  resolved: boolean;
+  /** Optional concise answer / resolution note. */
+  answer?: string;
+  answeredBy?: string;
+}
+
+export type WhiteboardElement =
+  | WhiteboardStrokeElement
+  | WhiteboardShapeElement
+  | WhiteboardTextElement
+  | WhiteboardStickyElement;
+
+export interface WhiteboardPage {
+  id: string;
+  title: string;
+  elements: WhiteboardElement[];
+  createdAt: number;
+}
+
+export interface RoomWhiteboardState {
+  activePageId: string;
+  pages: WhiteboardPage[];
+  background: WhiteboardBackground;
+  /** When true, the whiteboard is actively shared/presented to the whole room so every member sees it automatically. Default false. */
+  isShared: boolean;
+  sharedBy?: string | null;
+  sharedByUserId?: string | null;
+  sharedAt?: number | null;
+  /** When false (default), everyone in the room can draw & collaborate ("Cho phép mọi người cùng tham gia"). When true, only Host/DJ/active sharer can draw/edit (members can still view & upvote sticky cards). */
+  locked: boolean;
+  presenterName?: string | null;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
 export interface RoomSnapshot {
   roomId: string;
   name: string;
@@ -214,6 +322,7 @@ export interface RoomSnapshot {
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
   meetingNotes?: RoomMeetingNotesState;
+  whiteboard?: RoomWhiteboardState;
 }
 
 // REST API Contracts
@@ -487,6 +596,80 @@ export interface MeetingActionAck {
   error?: string;
 }
 
+export interface WhiteboardElementUpsertPayload {
+  pageId?: string;
+  element: WhiteboardElement;
+}
+
+export interface WhiteboardElementDeletePayload {
+  pageId?: string;
+  elementId: string;
+}
+
+export interface WhiteboardStickyVotePayload {
+  pageId?: string;
+  elementId: string;
+}
+
+export interface WhiteboardStickyResolvePayload {
+  pageId?: string;
+  elementId: string;
+  resolved: boolean;
+  answer?: string;
+}
+
+export interface WhiteboardUndoPayload {
+  pageId?: string;
+}
+
+export interface WhiteboardPageAddPayload {
+  title?: string;
+}
+
+export interface WhiteboardPageSelectPayload {
+  pageId: string;
+}
+
+export interface WhiteboardPageDeletePayload {
+  pageId: string;
+}
+
+export interface WhiteboardClearPagePayload {
+  pageId?: string;
+}
+
+export interface WhiteboardSetConfigPayload {
+  isShared?: boolean;
+  locked?: boolean;
+  background?: WhiteboardBackground;
+  presenterName?: string | null;
+}
+
+export interface WhiteboardCursorPayload {
+  pageId: string;
+  x: number;
+  y: number;
+  tool?: 'cursor' | 'laser' | 'pen';
+  isDrawing?: boolean;
+  pointerType?: 'mouse' | 'pen' | 'touch';
+  color?: string;
+}
+
+export interface WhiteboardCursorBroadcastPayload extends WhiteboardCursorPayload {
+  socketId: string;
+  userId: string;
+  nickname: string;
+  updatedAt: number;
+}
+
+export interface WhiteboardActionAck {
+  ok: boolean;
+  whiteboard?: RoomWhiteboardState;
+  element?: WhiteboardElement;
+  removedElementId?: string;
+  error?: string;
+}
+
 export interface ClientToServerEvents {
   'room:join': (payload: RoomJoinPayload, ack?: (res: RoomJoinAck) => void) => void;
   'room:leave': (ack?: (res: { ok: boolean }) => void) => void;
@@ -593,6 +776,51 @@ export interface ClientToServerEvents {
     payload: Record<string, never>,
     ack?: (res: MeetingActionAck) => void
   ) => void;
+
+  'whiteboard:element-upsert': (
+    payload: WhiteboardElementUpsertPayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:element-delete': (
+    payload: WhiteboardElementDeletePayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:sticky-vote': (
+    payload: WhiteboardStickyVotePayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:sticky-resolve': (
+    payload: WhiteboardStickyResolvePayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:undo': (
+    payload: WhiteboardUndoPayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:page-add': (
+    payload: WhiteboardPageAddPayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:page-select': (
+    payload: WhiteboardPageSelectPayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:page-delete': (
+    payload: WhiteboardPageDeletePayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:clear-page': (
+    payload: WhiteboardClearPagePayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:set-config': (
+    payload: WhiteboardSetConfigPayload,
+    ack?: (res: WhiteboardActionAck) => void
+  ) => void;
+  'whiteboard:cursor': (
+    payload: WhiteboardCursorPayload,
+    ack?: (res: { ok: boolean }) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -620,4 +848,6 @@ export interface ServerToClientEvents {
   'tab-audio:signal': (payload: VoiceSignalReceivePayload) => void;
 
   'meeting:updated': (meetingNotes: RoomMeetingNotesState) => void;
+  'whiteboard:updated': (whiteboard: RoomWhiteboardState) => void;
+  'whiteboard:cursor': (cursor: WhiteboardCursorBroadcastPayload) => void;
 }

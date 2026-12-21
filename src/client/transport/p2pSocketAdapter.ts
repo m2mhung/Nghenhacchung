@@ -11,6 +11,24 @@ import {
   cloneRoomMeetingNotes,
   createDefaultRoomMeetingNotes,
 } from '../../shared/meetingMinutesEngine.js';
+import {
+  applyWhiteboardClearPage,
+  applyWhiteboardElementDelete,
+  applyWhiteboardElementUpsert,
+  applyWhiteboardPageAdd,
+  applyWhiteboardPageDelete,
+  applyWhiteboardPageSelect,
+  applyWhiteboardSetConfig,
+  applyWhiteboardStickyResolve,
+  applyWhiteboardStickyVote,
+  applyWhiteboardUndo,
+  buildWhiteboardActionAck,
+  cloneRoomWhiteboard,
+  createDefaultRoomWhiteboard,
+  formatWhiteboardShareSystemMessage,
+  sanitizeWhiteboardCursor,
+  type WhiteboardCaller,
+} from '../../shared/whiteboardEngine.js';
 import type {
   ChatMessage,
   ChatReactPayload,
@@ -45,6 +63,7 @@ import type {
   RoomSetRoleAck,
   RoomSetRolePayload,
   RoomSnapshot,
+  RoomWhiteboardState,
   ServerToClientEvents,
   SyncPingPayload,
   SyncPongPayload,
@@ -55,6 +74,10 @@ import type {
   VoiceSignalSendPayload,
   VoiceStatePayload,
   WebRTCSignalData,
+  WhiteboardCursorBroadcastPayload,
+  WhiteboardElement,
+  WhiteboardPage,
+  WhiteboardStickyElement,
 } from '../../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../../shared/types.js';
 import {
@@ -467,6 +490,7 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
     messages: snap.messages.map((m) => ({ ...m })),
     activeTabStreamerSocketId: snap.activeTabStreamerSocketId,
     meetingNotes: cloneRoomMeetingNotes(snap.meetingNotes, snap.name),
+    whiteboard: cloneRoomWhiteboard(snap.whiteboard),
   };
 }
 
@@ -1970,9 +1994,10 @@ interface CoordinatorState {
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
   meetingNotes: RoomMeetingNotesState;
+  whiteboard: RoomWhiteboardState;
 }
 
-class P2PRoomCoordinator {
+export class P2PRoomCoordinator {
   private readonly state: CoordinatorState;
   private readonly nowFn: () => number;
 
@@ -2011,6 +2036,7 @@ class P2PRoomCoordinator {
         messages: seedSnapshot.messages.map((m) => ({ ...m })),
         activeTabStreamerSocketId: seedSnapshot.activeTabStreamerSocketId,
         meetingNotes: cloneRoomMeetingNotes(seedSnapshot.meetingNotes, seedSnapshot.name),
+        whiteboard: cloneRoomWhiteboard(seedSnapshot.whiteboard, now),
       };
     } else {
       const resolvedRoomName = roomName?.trim().slice(0, 80) || `Phòng nghe chung #${roomId}`;
@@ -2034,6 +2060,7 @@ class P2PRoomCoordinator {
         messages: [],
         activeTabStreamerSocketId: null,
         meetingNotes: createDefaultRoomMeetingNotes(resolvedRoomName),
+        whiteboard: createDefaultRoomWhiteboard(now),
       };
     }
   }
@@ -2054,6 +2081,7 @@ class P2PRoomCoordinator {
       messages: this.state.messages.map((m) => ({ ...m })),
       activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
       meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, this.nowFn()),
     };
   }
 
@@ -2853,6 +2881,244 @@ class P2PRoomCoordinator {
     };
   }
 
+  private resolveWhiteboardCaller(
+    socketId: string
+  ): { caller: WhiteboardCaller; participant: Participant } | null {
+    const participant = this.state.participants.get(socketId);
+    if (!participant) return null;
+    const role: ParticipantRole =
+      participant.role === 'host' || participant.role === 'dj' ? participant.role : 'member';
+    return {
+      participant,
+      caller: {
+        userId: participant.userId,
+        nickname: participant.nickname,
+        role,
+      },
+    };
+  }
+
+  public upsertWhiteboardElement(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; element: WhiteboardElement }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardElementUpsert(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      element: res.element,
+    };
+  }
+
+  public deleteWhiteboardElement(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; removedElementId: string }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardElementDelete(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      removedElementId: res.removedElementId,
+    };
+  }
+
+  public voteWhiteboardSticky(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; element: WhiteboardStickyElement }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardStickyVote(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      element: res.element,
+    };
+  }
+
+  public resolveWhiteboardSticky(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; element: WhiteboardStickyElement }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardStickyResolve(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      element: res.element,
+    };
+  }
+
+  public undoWhiteboard(
+    socketId: string,
+    payload?: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; removedElementId: string }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardUndo(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      removedElementId: res.removedElementId,
+    };
+  }
+
+  public addWhiteboardPage(
+    socketId: string,
+    payload?: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; page: WhiteboardPage }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardPageAdd(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      page: res.page,
+    };
+  }
+
+  public selectWhiteboardPage(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardPageSelect(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+    };
+  }
+
+  public deleteWhiteboardPage(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardPageDelete(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+    };
+  }
+
+  public clearWhiteboardPage(
+    socketId: string,
+    payload?: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardClearPage(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+    };
+  }
+
+  public setWhiteboardConfig(
+    socketId: string,
+    payload: unknown
+  ):
+    | { ok: true; whiteboard: RoomWhiteboardState; systemMessage?: ChatMessage }
+    | { ok: false; error: string } {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    const now = this.nowFn();
+    const res = applyWhiteboardSetConfig(this.state.whiteboard, ctx.caller, payload, now);
+    if (!res.ok) return res;
+    this.state.whiteboard = res.whiteboard;
+
+    let systemMessage: ChatMessage | undefined;
+    if (res.shareTransition === 'started' || res.shareTransition === 'stopped') {
+      systemMessage = this.appendMessage({
+        senderId: 'system',
+        senderName: 'Hệ thống',
+        text: formatWhiteboardShareSystemMessage(
+          res.shareTransition,
+          ctx.participant.nickname,
+          this.state.whiteboard.locked
+        ),
+        kind: 'system',
+      });
+    }
+
+    return {
+      ok: true,
+      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
+      ...(systemMessage ? { systemMessage } : {}),
+    };
+  }
+
+  public buildWhiteboardCursor(
+    socketId: string,
+    payload: unknown
+  ): { cursor: WhiteboardCursorBroadcastPayload } | null {
+    const ctx = this.resolveWhiteboardCaller(socketId);
+    if (!ctx) return null;
+    const cursor = sanitizeWhiteboardCursor(
+      {
+        socketId: ctx.participant.socketId,
+        userId: ctx.participant.userId,
+        nickname: ctx.participant.nickname,
+      },
+      payload,
+      this.nowFn()
+    );
+    if (!cursor) return null;
+    return { cursor };
+  }
+
   private advanceToNext(controllerName: string, actionLabel: string): void {
     const now = this.nowFn();
     if (this.state.queue.length > 0) {
@@ -3103,14 +3369,33 @@ export function createP2PSocketAdapter(
   const broadcastFromHost = (
     event: keyof ServerToClientEvents,
     payload: unknown,
-    options?: { excludeSocketId?: string; includeHost?: boolean }
+    options?: { excludeSocketId?: string; includeHost?: boolean; ephemeral?: boolean }
   ) => {
     if (!hostCoordinator) return;
+    const includeHost = options?.includeHost ?? options?.excludeSocketId !== socketId;
+
+    if (options?.ephemeral) {
+      if (includeHost) {
+        deliverServerEventLocally(event, payload);
+      }
+      const ephemeralMsg: P2PWireMessage = {
+        kind: 'server:event',
+        event,
+        payload,
+      };
+      for (const [guestSockId, conn] of guestConnectionsBySocketId.entries()) {
+        if (options.excludeSocketId && guestSockId === options.excludeSocketId) {
+          continue;
+        }
+        conn.send(ephemeralMsg);
+      }
+      return;
+    }
+
     const snap = hostCoordinator.getSnapshot();
     lastKnownSnapshot = cloneRoomSnapshot(snap);
     if (event === 'playback:updated') scheduleAutoAdvance(snap.playback);
 
-    const includeHost = options?.includeHost ?? options?.excludeSocketId !== socketId;
     if (includeHost) {
       deliverServerEventLocally(event, payload);
     }
@@ -3754,6 +4039,111 @@ export function createP2PSocketAdapter(
         return buildMeetingActionAck(res);
       }
 
+      case 'whiteboard:element-upsert': {
+        const res = hostCoordinator.upsertWhiteboardElement(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:element-delete': {
+        const res = hostCoordinator.deleteWhiteboardElement(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:sticky-vote': {
+        const res = hostCoordinator.voteWhiteboardSticky(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:sticky-resolve': {
+        const res = hostCoordinator.resolveWhiteboardSticky(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:undo': {
+        const res = hostCoordinator.undoWhiteboard(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:page-add': {
+        const res = hostCoordinator.addWhiteboardPage(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:page-select': {
+        const res = hostCoordinator.selectWhiteboardPage(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:page-delete': {
+        const res = hostCoordinator.deleteWhiteboardPage(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:clear-page': {
+        const res = hostCoordinator.clearWhiteboardPage(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:set-config': {
+        const res = hostCoordinator.setWhiteboardConfig(senderSocketId, args[0]);
+        if (!res.ok) {
+          return buildWhiteboardActionAck(res);
+        }
+        broadcastFromHost('whiteboard:updated', res.whiteboard);
+        if (res.systemMessage) {
+          broadcastFromHost('chat:message', res.systemMessage);
+        }
+        return buildWhiteboardActionAck(res);
+      }
+
+      case 'whiteboard:cursor': {
+        const res = hostCoordinator.buildWhiteboardCursor(senderSocketId, args[0]);
+        if (!res) {
+          return { ok: false };
+        }
+        broadcastFromHost('whiteboard:cursor', res.cursor, {
+          excludeSocketId: senderSocketId,
+          ephemeral: true,
+        });
+        return { ok: true };
+      }
+
       default:
         return { ok: false };
     }
@@ -3832,7 +4222,9 @@ export function createP2PSocketAdapter(
               response,
             } satisfies P2PWireMessage);
           }
-          syncReplicaToAllGuests();
+          if (msg.event !== 'whiteboard:cursor' && msg.event !== 'sync:ping') {
+            syncReplicaToAllGuests();
+          }
         });
       }
     });
@@ -4129,6 +4521,7 @@ export function createP2PSocketAdapter(
           messages: [],
           activeTabStreamerSocketId: null,
           meetingNotes: createDefaultRoomMeetingNotes(`Phòng nghe chung #${sanitizedRoomId}`),
+          whiteboard: createDefaultRoomWhiteboard(nowFn()),
         };
 
     const departedHostId =
@@ -4441,7 +4834,9 @@ export function createP2PSocketAdapter(
         void executeCoordinatorAction(socketId, event, serializableArgs).then((rawRes) => {
           const mappedAck = mapRpcAckForLocalClient(event, rawRes);
           maybeAck?.(mappedAck);
-          syncReplicaToAllGuests();
+          if (event !== 'whiteboard:cursor' && event !== 'sync:ping') {
+            syncReplicaToAllGuests();
+          }
         });
         return socketObj;
       }
