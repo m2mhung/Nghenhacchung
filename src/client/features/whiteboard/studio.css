@@ -233,3 +233,15 @@
     padding-block: 1px;
   }
 }
+.wb [data-testid='whiteboard-locked-banner'] {
+  padding: 6px 12px;
+  background: #263654;
+  font-size: 13px;
+}
+.wb-card input::placeholder {
+  color: #475569;
+  opacity: 1;
+}
+.wb-card button:disabled {
+  opacity: 1;
+}

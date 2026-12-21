@@ -75,6 +75,26 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+it('throttles live ink, cancels a streamed stroke on pinch and commits only finished ink', () => {
+  vi.useFakeTimers();
+  render(modal);
+  pointer('down', 1, 'touch');
+  pointer('move', 12, 'touch');
+  expect(upsert).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(85));
+  pointer('move', 20, 'touch');
+  pointer('move', 25, 'touch');
+  expect(upsert).toHaveBeenCalledTimes(1);
+  pointer('down', 45, 'touch', 2);
+  expect(remove).toHaveBeenCalledWith({ pageId: page.id, elementId: last().id });
+  pointer('up', 45, 'touch', 2);
+  pointer('up', 25, 'touch');
+  expect(upsert).toHaveBeenCalledTimes(1);
+  click('tool-highlighter');
+  pointer('down', 10);
+  pointer('up', 32);
+  expect(last()).toMatchObject({ mode: 'highlighter', opacity: 0.36 });
+});
 it('samples pressure, rejects palms and preserves mouse and two-finger gestures', () => {
   render(modal);
   pointer('down', 1, 'pen');

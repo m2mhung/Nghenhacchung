@@ -141,7 +141,13 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
     [editor, edit] = useState<Editor>(),
     [confirm, setConfirm] = useState(false),
     [toast, notify] = useState(''),
-    [penOnly, toggle] = useState(() => localStorage.getItem('nnc_wb_pen_only') === 'true');
+    [penOnly, toggle] = useState(() => {
+      try {
+        return localStorage.getItem('nnc_wb_pen_only') === 'true';
+      } catch {
+        return false;
+      }
+    });
   const stage = useRef<HTMLDivElement>(null),
     dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -291,7 +297,11 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
           aria-pressed={penOnly}
           onClick={() => {
             toggle(!penOnly);
-            localStorage.setItem('nnc_wb_pen_only', String(!penOnly));
+            try {
+              localStorage.setItem('nnc_wb_pen_only', String(!penOnly));
+            } catch {
+              /* Restricted storage still allows a session-only preference. */
+            }
           }}
         >
           ✍️ {t('Chỉ bút cảm ứng')}

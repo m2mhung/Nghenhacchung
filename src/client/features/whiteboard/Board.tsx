@@ -256,9 +256,14 @@ export function Board({
         const dist = (pt: Point) => Math.hypot(pt.x - other.x, pt.y - other.y);
         const zoom = clamp((v.zoom * dist(b)) / (dist(a) || 1)),
           k = zoom / v.zoom;
-        const x = other.x - rect.left,
-          y = other.y - rect.top;
-        setView({ zoom, x: x + (v.x - x) * k, y: y + (v.y - y) * k });
+        // Keep the board point under the old midpoint beneath the new midpoint.
+        const x = (other.x + a.x) / 2 - rect.left,
+          y = (other.y + a.y) / 2 - rect.top;
+        setView({
+          zoom,
+          x: x + (b.x - a.x) / 2 + (v.x - x) * k,
+          y: y + (b.y - a.y) / 2 + (v.y - y) * k,
+        });
         return;
       }
     }
@@ -289,7 +294,11 @@ export function Board({
         pressure: sample.pressure,
         pointerType: d.type,
       });
-      if (d.tool === 'eraser' && !final) erase(q);
+      if (
+        d.tool === 'eraser' &&
+        (!final || sample.clientX !== d.start.x || sample.clientY !== d.start.y)
+      )
+        erase(q);
       if (el?.kind === 'stroke') {
         const last = el.points[el.points.length - 1];
         if (last.x !== q.x || last.y !== q.y) el.points.push(q);
