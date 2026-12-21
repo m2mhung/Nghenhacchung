@@ -1,3 +1,4 @@
+import type { VoiceDspTelemetry } from './voiceDspPipeline.js';
 import React, { useEffect } from 'react';
 import {
   AlertCircle,
@@ -26,6 +27,10 @@ import { t } from '../../i18n/index.js';
 export interface VoiceChatBarProps {
   inVoice: boolean;
   isJoining: boolean;
+  voiceDspEnabled?: boolean;
+  voiceDspMode?: 'idle' | VoiceDspTelemetry['mode'];
+  voiceDspTelemetry?: VoiceDspTelemetry | null;
+  onToggleVoiceDsp?: () => void;
   isMuted: boolean;
   isDeafened: boolean;
   voiceVolume: number;
@@ -64,6 +69,7 @@ export interface VoiceChatBarProps {
 export function VoiceChatBar({
   inVoice,
   isJoining,
+  voiceDspEnabled, voiceDspMode, voiceDspTelemetry, onToggleVoiceDsp,
   isMuted,
   isDeafened,
   voiceVolume,
@@ -127,6 +133,22 @@ export function VoiceChatBar({
         data-testid="tab-audio-player"
         className="hidden"
       />
+
+      {onToggleVoiceDsp && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" data-testid="voice-dsp-toggle-btn" aria-pressed={voiceDspEnabled}
+            onClick={onToggleVoiceDsp}
+            className="rounded-lg border border-slate-700 px-2.5 py-2 font-medium text-slate-300 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/10 aria-pressed:text-teal-200">
+            ✨ {t('Khử ồn & Cân bằng giọng')}
+          </button>
+          {inVoice && <span data-testid="voice-dsp-status" className="text-slate-300 tabular-nums">
+            {!voiceDspEnabled ? t('Đã tắt khử ồn') : voiceDspMode !== 'wasm-worklet'
+              ? t('Mic gốc') : <>Rust WASM{voiceDspTelemetry && (
+                <> · {t('Khử ồn')} {Math.abs(voiceDspTelemetry.reductionDb).toFixed(0)} dB · AGC {voiceDspTelemetry.gainDb.toFixed(0)} dB</>
+              )}</>}
+          </span>}
+        </div>
+      )}
 
       {/* Primary Voice Join / Active Controls Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">

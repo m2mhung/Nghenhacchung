@@ -582,6 +582,10 @@ export function CommsPanel(): React.ReactElement {
 
       {/* WebRTC Voice Chat & Tab Audio Broadcast Controls */}
       <VoiceChatBar
+        voiceDspEnabled={voice.voiceDspEnabled}
+        voiceDspMode={voice.voiceDspMode}
+        voiceDspTelemetry={voice.voiceDspTelemetry}
+        onToggleVoiceDsp={voice.toggleVoiceDsp}
         inVoice={voice.inVoice}
         isJoining={voice.isJoining}
         isMuted={voice.isMuted}
@@ -658,6 +662,7 @@ export function CommsPanel(): React.ReactElement {
             isDeafened: voice.isDeafened, connectedCount: voice.connectedCount,
             speakingSocketIds: voice.speakingSocketIds,
             onJoinVoice: () => void voice.joinVoice(), onLeaveVoice: voice.leaveVoice,
+            voiceDspEnabled: voice.voiceDspEnabled, onToggleVoiceDsp: voice.toggleVoiceDsp,
             onToggleMute: voice.toggleMute, onToggleDeafen: voice.toggleDeafen,
           },
         }} />

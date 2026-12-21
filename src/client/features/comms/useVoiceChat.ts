@@ -1,3 +1,4 @@
+import { createVoiceDspMicPipeline, type VoiceDspMicPipeline, type VoiceDspTelemetry } from './voiceDspPipeline.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useRoom } from '../../context/RoomContext.js';
@@ -306,6 +307,10 @@ function resolveRecoveryOptions(options?: UseVoiceChatOptions): ResolvedVoiceRec
 }
 
 export interface UseVoiceChatReturn {
+  voiceDspEnabled: boolean;
+  voiceDspMode: 'idle' | VoiceDspTelemetry['mode'];
+  voiceDspTelemetry: VoiceDspTelemetry | null;
+  toggleVoiceDsp: () => void;
   inVoice: boolean;
   isJoining: boolean;
   isMuted: boolean;
@@ -366,6 +371,32 @@ export function useVoiceChat(
   const optionsRef = useRef<ResolvedVoiceRecoveryOptions>(resolveRecoveryOptions(options));
   optionsRef.current = resolveRecoveryOptions(options);
 
+  const [voiceDspEnabled, setVoiceDspEnabled] = useState(() => {
+    try { return localStorage.getItem('nnc_voice_dsp_enabled') !== 'false'; }
+    catch { return true; }
+  });
+  const enabledRef = useRef(voiceDspEnabled);
+  const [voiceDspMode, setVoiceDspMode] = useState<UseVoiceChatReturn['voiceDspMode']>('idle');
+  const [voiceDspTelemetry, setVoiceDspTelemetry] = useState<VoiceDspTelemetry | null>(null);
+  const dspRef = useRef<VoiceDspMicPipeline | null>(null);
+  const pendingDsp = useRef(new Map<AbortController, Promise<VoiceDspMicPipeline>>());
+  const toggleVoiceDsp = useCallback(() => {
+    const next = !enabledRef.current;
+    enabledRef.current = next;
+    setVoiceDspEnabled(next);
+    setVoiceDspTelemetry(null);
+    dspRef.current?.setEnabled(next);
+    try { localStorage.setItem('nnc_voice_dsp_enabled', String(next)); } catch { /* private mode */ }
+  }, []);
+  const installDsp = useCallback((pipeline: VoiceDspMicPipeline) => {
+    dspRef.current = pipeline;
+    pipeline.setEnabled(enabledRef.current);
+    pipeline.setMuted(isMutedRef.current);
+    setVoiceDspMode(pipeline.mode);
+    setVoiceDspTelemetry(null);
+  }, []);
+
+  // Keep the hardware stream for track-ended monitoring and recovery.
   const localStreamRef = useRef<MediaStream | null>(null);
   const localTrackCleanupsRef = useRef<Array<() => void>>([]);
   const micRecoveringRef = useRef<boolean>(false);
@@ -555,6 +586,8 @@ export function useVoiceChat(
 
   const stopAndReleaseLocalStream = useCallback(() => {
     detachLocalTrackListeners();
+    const closing = dspRef.current?.dispose();
+    dspRef.current = null;
     if (localStreamRef.current) {
       for (const track of localStreamRef.current.getTracks()) {
         try {
@@ -575,6 +608,7 @@ export function useVoiceChat(
       }
       localStreamRef.current = null;
     }
+    return closing;
   }, [detachLocalTrackListeners]);
 
   const detachAnalyser = useCallback((key: string) => {
@@ -959,7 +993,13 @@ export function useVoiceChat(
       peerRecoveryRef.current.clear();
       signalQueueRef.current.clear();
 
-      stopAndReleaseLocalStream();
+      const pending = Array.from(pendingDsp.current, ([controller, task]) => {
+        controller.abort();
+        return task.then(pipeline => pipeline.dispose());
+      });
+      const closing = stopAndReleaseLocalStream();
+      setVoiceDspMode('idle');
+      setVoiceDspTelemetry(null);
       const vadClosePromise = stopVadAndCloseAudioContext();
       resetDuckingImmediate();
       setPeerStatuses({});
@@ -969,7 +1009,7 @@ export function useVoiceChat(
 
       if (cleanupOptions?.recoverPlaybackAudio) {
         void recoverPlatformAudioAfterVoiceExit({
-          waitBeforeSettle: vadClosePromise,
+          waitBeforeSettle: closing || pending.length ? Promise.allSettled([closing, vadClosePromise, ...pending]) : vadClosePromise,
           isStillInVoice: () => inVoiceRef.current || isJoiningRef.current,
         });
       }
@@ -1041,7 +1081,7 @@ export function useVoiceChat(
 
       peersRef.current.set(peerSocketId, entry);
 
-      const localStream = localStreamRef.current;
+      const localStream = dspRef.current?.outboundStream ?? localStreamRef.current;
       if (localStream) {
         for (const track of localStream.getAudioTracks()) {
           if (track.readyState !== 'ended') {
@@ -1474,11 +1514,11 @@ export function useVoiceChat(
     [detachLocalTrackListeners]
   );
 
-  const acquireUserMicStream = useCallback(async (): Promise<MediaStream> => {
+  const acquireUserMicStream = useCallback(async (): Promise<VoiceDspMicPipeline> => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       throw new Error('getUserMedia unavailable');
     }
-    return navigator.mediaDevices.getUserMedia({
+    const raw = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -1486,6 +1526,25 @@ export function useVoiceChat(
       },
       video: false,
     });
+    const controller = new AbortController();
+    controller.signal.onabort = () => raw.getTracks().forEach(track => track.stop());
+    const task = createVoiceDspMicPipeline(raw, {
+      enabled: enabledRef.current,
+      signal: controller.signal,
+      onTelemetry: data => {
+        if (dspRef.current?.rawStream !== raw) return;
+        setVoiceDspMode(data.mode);
+        if (data.enabled === enabledRef.current) setVoiceDspTelemetry(data);
+      },
+    });
+    pendingDsp.current.set(controller, task);
+    try {
+      const pipeline = await task;
+      if (controller.signal.aborted) throw new Error('Microphone released');
+      return pipeline;
+    } finally {
+      pendingDsp.current.delete(controller);
+    }
   }, []);
 
   const recoverLocalMicrophone = useCallback(async (): Promise<boolean> => {
@@ -1501,8 +1560,10 @@ export function useVoiceChat(
       for (let attempt = 1; attempt <= maxTries; attempt++) {
         if (!inVoiceRef.current) return false;
         try {
-          const newStream = await acquireUserMicStream();
+          const pipeline = await acquireUserMicStream();
+          const newStream = pipeline.rawStream;
           if (!inVoiceRef.current) {
+            void pipeline.dispose();
             for (const t of newStream.getTracks()) {
               try {
                 t.stop();
@@ -1514,12 +1575,13 @@ export function useVoiceChat(
           }
 
           stopAndReleaseLocalStream();
+          installDsp(pipeline);
           localStreamRef.current = newStream;
           setPlatformAudioSessionType('play-and-record');
           attachLocalStreamTrackMonitors(newStream);
-          attachStreamToVad('local', newStream);
+          attachStreamToVad('local', pipeline.outboundStream);
 
-          const primaryTrack = newStream.getAudioTracks()[0] ?? null;
+          const primaryTrack = pipeline.outboundStream.getAudioTracks()[0] ?? null;
           if (primaryTrack) {
             for (const [peerId, entry] of peersRef.current.entries()) {
               if (entry.disposing) continue;
@@ -1533,11 +1595,11 @@ export function useVoiceChat(
                   await targetSender.replaceTrack(primaryTrack);
                   entry.audioSender = targetSender;
                 } catch {
-                  entry.audioSender = entry.pc.addTrack(primaryTrack, newStream);
+                  entry.audioSender = entry.pc.addTrack(primaryTrack, pipeline.outboundStream);
                   initiateOfferToPeer(peerId);
                 }
               } else {
-                entry.audioSender = entry.pc.addTrack(primaryTrack, newStream);
+                entry.audioSender = entry.pc.addTrack(primaryTrack, pipeline.outboundStream);
                 initiateOfferToPeer(peerId);
               }
             }
@@ -1566,6 +1628,7 @@ export function useVoiceChat(
       syncRecoveryUiState();
     }
   }, [
+    installDsp,
     acquireUserMicStream,
     attachLocalStreamTrackMonitors,
     attachStreamToVad,
@@ -1659,9 +1722,11 @@ export function useVoiceChat(
     isJoiningRef.current = true;
     setIsJoining(true);
 
+    let pipeline: VoiceDspMicPipeline;
     let stream: MediaStream;
     try {
-      stream = await acquireUserMicStream();
+      pipeline = await acquireUserMicStream();
+      stream = pipeline.rawStream;
     } catch (err) {
       isJoiningRef.current = false;
       setIsJoining(false);
@@ -1670,6 +1735,7 @@ export function useVoiceChat(
     }
 
     if (!isJoiningRef.current) {
+      void pipeline.dispose();
       for (const t of stream.getTracks()) {
         try {
           t.enabled = false;
@@ -1685,6 +1751,7 @@ export function useVoiceChat(
       return;
     }
 
+    installDsp(pipeline);
     localStreamRef.current = stream;
     attachLocalStreamTrackMonitors(stream);
     inVoiceRef.current = true;
@@ -1694,11 +1761,12 @@ export function useVoiceChat(
     setInVoice(true);
     syncRecoveryUiState();
 
-    attachStreamToVad('local', stream);
+    attachStreamToVad('local', pipeline.outboundStream);
     startVadLoop();
 
     announceVoiceJoinAndConnectPeers(false);
   }, [
+    installDsp,
     acquireUserMicStream,
     announceVoiceJoinAndConnectPeers,
     attachLocalStreamTrackMonitors,
@@ -1735,8 +1803,10 @@ export function useVoiceChat(
       // 2. Refresh dead or missing microphone stream while preserving mute/deafen/volume settings
       if (!hasLiveAudioTracks(localStreamRef.current)) {
         try {
-          const freshStream = await acquireUserMicStream();
+          const pipeline = await acquireUserMicStream();
+          const freshStream = pipeline.rawStream;
           if (!inVoiceRef.current) {
+            void pipeline.dispose();
             for (const t of freshStream.getTracks()) {
               try {
                 t.enabled = false;
@@ -1752,10 +1822,11 @@ export function useVoiceChat(
             return;
           }
           stopAndReleaseLocalStream();
+          installDsp(pipeline);
           localStreamRef.current = freshStream;
           setPlatformAudioSessionType('play-and-record');
           attachLocalStreamTrackMonitors(freshStream);
-          attachStreamToVad('local', freshStream);
+          attachStreamToVad('local', pipeline.outboundStream);
         } catch (err) {
           micRecoveryFailedRef.current = true;
           setErrorMessage(formatMicErrorMessage(err));
@@ -1766,7 +1837,7 @@ export function useVoiceChat(
         for (const track of localStreamRef.current.getAudioTracks()) {
           track.enabled = !isMutedRef.current;
         }
-        attachStreamToVad('local', localStreamRef.current);
+        attachStreamToVad('local', dspRef.current?.outboundStream ?? localStreamRef.current);
       }
 
       // 3. Reset all peer recovery incidents, close stale peer connections, and reset stuck ducking
@@ -1791,6 +1862,7 @@ export function useVoiceChat(
       syncRecoveryUiState();
     }
   }, [
+    installDsp,
     acquireUserMicStream,
     announceVoiceJoinAndConnectPeers,
     attachLocalStreamTrackMonitors,
@@ -1826,11 +1898,7 @@ export function useVoiceChat(
     isMutedRef.current = nextMuted;
     setIsMuted(nextMuted);
 
-    if (localStreamRef.current) {
-      for (const track of localStreamRef.current.getAudioTracks()) {
-        track.enabled = !nextMuted;
-      }
-    }
+    dspRef.current?.setMuted(nextMuted);
 
     if (inVoiceRef.current && socketRef.current) {
       socketRef.current.emit('voice:state', {
@@ -2346,6 +2414,7 @@ export function useVoiceChat(
   return {
     inVoice,
     isJoining,
+    voiceDspEnabled, voiceDspMode, voiceDspTelemetry, toggleVoiceDsp,
     isMuted,
     isDeafened,
     voiceVolume,

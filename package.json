@@ -5,6 +5,7 @@
   "description": "NgheNhacChung — Phòng nghe nhạc đồng bộ thời gian thực, chat & WebRTC voice chat",
   "type": "module",
   "scripts": {
+    "build:wasm": "node scripts/build-voice-dsp-wasm.mjs",
     "dev": "tsx watch src/server/index.ts --dev",
     "build": "tsc --noEmit && node scripts/copy-ort-wasm.mjs && vite build && node scripts/generate-static-demo-tracks.mjs",
     "start": "tsx src/server/index.ts",

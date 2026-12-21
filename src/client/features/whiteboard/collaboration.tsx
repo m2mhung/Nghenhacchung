@@ -24,6 +24,8 @@ export interface WhiteboardCommsBridge {
     speakingSocketIds: ReadonlySet<string>;
     onJoinVoice: () => void;
     onLeaveVoice: () => void;
+    voiceDspEnabled?: boolean;
+    onToggleVoiceDsp?: () => void;
     onToggleMute: () => void;
     onToggleDeafen: () => void;
   };
@@ -84,6 +86,9 @@ export function QuickVoice({voice, speaking}: {voice: NonNullable<WhiteboardComm
     <button data-testid="whiteboard-voice-mute-btn" aria-pressed={!voice.isMuted}
       className={voice.isMuted ? 'wb-muted' : speaking ? 'wb-speaking' : ''}
       onClick={voice.onToggleMute}>{voice.isMuted ? '🔇 ' + t('Tắt mic') : '🎙 Mic'}</button>
+    {voice.onToggleVoiceDsp && <button type="button" data-testid="whiteboard-voice-dsp-toggle-btn"
+      aria-pressed={voice.voiceDspEnabled} onClick={voice.onToggleVoiceDsp}
+      className={voice.voiceDspEnabled ? 'wb-speaking' : ''}>✨ {t('Khử ồn')}</button>}
     <button data-testid="whiteboard-voice-deafen-btn" aria-pressed={voice.isDeafened}
       onClick={voice.onToggleDeafen}>🎧 {t('Loa')}</button>
     <button data-testid="whiteboard-voice-leave-btn" onClick={voice.onLeaveVoice}>{t('Rời Voice')}</button>
