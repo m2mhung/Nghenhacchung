@@ -51,6 +51,11 @@
       "id": "M10",
       "name": "M10: Bố cục Bảng trắng Split-View tích hợp Chat, Điều khiển nhanh Voice và Thanh công cụ 2 tầng gọn",
       "due": "2026-12-23"
+    },
+    {
+      "id": "M11",
+      "name": "M11: Xử lý âm thanh thời gian thực Rust -> WebAssembly AudioWorklet (Khử ồn Mic và Cân bằng tiếng nói AGC)",
+      "due": "2026-12-24"
     }
   ],
   "autonomy": {
