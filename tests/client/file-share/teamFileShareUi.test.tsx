@@ -30,6 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   delete window.__nncResolveP2PFileUrl;
+  delete window.__nncResolveP2PAudioUrl;
 });
 
 it('sends from picker, drop and paste and displays a downloadable preview in chat', async () => {
@@ -62,6 +63,7 @@ it('rejects unsafe and oversized files locally', () => {
 it.each(['file', 'audio'])('waits for P2P %s chunks before enabling preview and download', kind => {
   let url: string | null = null;
   window.__nncResolveP2PFileUrl = () => url;
+  window.__nncResolveP2PAudioUrl = canonical => canonical;
   render(chat({ ...image, url: 'p2p-' + kind + '://r/photo.png' }));
   screen.getByText(/Đang đồng bộ P2P/);
   expect(screen.queryByTestId('shared-file-download-btn')).toBeNull();
