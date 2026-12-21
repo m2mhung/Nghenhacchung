@@ -805,7 +805,7 @@ export function App(): React.ReactElement {
             data-open={headerMenuOpen ? 'true' : 'false'}
             className={`${
               headerMenuOpen ? 'flex' : 'hidden'
-            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 sm:flex sm:w-auto sm:gap-2.5 sm:border-0 sm:pt-0 lg:gap-1.5`}
+            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 sm:flex sm:w-auto sm:gap-2.5 sm:border-0 sm:pt-0 lg:gap-1.5 xl:max-2xl:gap-1 xl:max-2xl:[&>button]:px-1 xl:max-2xl:[&>div>button]:px-1 xl:max-2xl:[&>div:first-child]:px-1`}
           >
             <div
               title={t('Số người đang trực tuyến trong phòng')}
@@ -903,18 +903,19 @@ export function App(): React.ReactElement {
             <button
               type="button"
               data-testid="copy-invite-btn"
+              title={t('Sao chép link mời')}
               onClick={handleCopyInviteLink}
-              className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500 sm:min-h-[36px]"
+              className="xl:max-2xl:w-9 xl:max-2xl:justify-center inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500 sm:min-h-[36px]"
             >
               {copiedToast ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-300" />
-                  <span>{t('Đã sao chép link mời!')}</span>
+                  <span className="xl:max-2xl:sr-only">{t('Đã sao chép link mời!')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  <span>{t('Sao chép link mời')}</span>
+                  <span className="xl:max-2xl:sr-only">{t('Sao chép link mời')}</span>
                 </>
               )}
             </button>
@@ -922,11 +923,12 @@ export function App(): React.ReactElement {
             <button
               type="button"
               data-testid="leave-room-btn"
+              title={t('Rời phòng')}
               onClick={handleLeaveRoom}
-              className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
+              className="xl:max-2xl:w-9 xl:max-2xl:justify-center inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>{t('Rời phòng')}</span>
+              <span className="xl:max-2xl:sr-only">{t('Rời phòng')}</span>
             </button>
           </div>
         </div>
