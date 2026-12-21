@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-
 import path from 'node:path';
 import { type BrowserContext, expect, type Page, test } from '@playwright/test';
 
@@ -48,7 +47,10 @@ test.beforeAll(async () => {
   const rootDir = process.cwd();
   const clientDistDir = path.resolve(rootDir, 'dist', 'client');
 
-  {
+  if (!fs.existsSync(path.join(clientDistDir, 'demo-tracks', 'dem-mua-sai-gon.wav')) ||
+      ['public/sw.js', 'src/client/features/whiteboard/WhiteboardModal.tsx',
+        'src/client/transport/p2pSocketAdapter.ts', 'src/client/transport/p2pFileShare.ts']
+        .some(file => fs.statSync(file).mtimeMs > (fs.statSync(path.join(clientDistDir, 'index.html'), { throwIfNoEntry: false })?.mtimeMs ?? 0))) {
     const buildCmd = process.platform === 'win32' ? 'cmd.exe' : 'npm';
     const buildArgs =
       process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run build'] : ['run', 'build'];
@@ -61,7 +63,9 @@ test.beforeAll(async () => {
     }
   }
 
-  ephemeralTempDir = fs.mkdtempSync(path.join(rootDir, 'nnc-whiteboard-e2e-'));
+  const output = path.join(rootDir, 'test-results');
+  fs.mkdirSync(output, { recursive: true });
+  ephemeralTempDir = fs.mkdtempSync(path.join(output, 'nnc-whiteboard-e2e-'));
 
   if (!statefulBaseUrl) {
     ephemeralStatefulServer = createAppServer({
@@ -197,7 +201,8 @@ test('Socket.IO shares files, ink and answered questions without stopping playba
     expect(res.headers()['x-content-type-options']).toBe('nosniff');
     expect((await res.body()).equals(file.buffer)).toBe(true);
   }
-  await expect(guest.getByTestId('shared-file-image-preview')).toHaveJSProperty('complete', true);
+  await expect.poll(() => guest.getByTestId('shared-file-image-preview')
+    .evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   const vault = guest.getByTestId('open-team-files-btn');
   await expect(vault).toContainText('2');
   await vault.click();
@@ -225,7 +230,7 @@ test('Socket.IO shares files, ink and answered questions without stopping playba
   await post(guest, 'question');
   await post(guest, 'idea');
   await count(host, 4);
-  await board(guest, 'sticky-card').filter({ hasText: question }).getByTestId('whiteboard-sticky-vote-btn').click();
+  await card(guest, question).getByTestId('whiteboard-sticky-vote-btn').click();
   const q = card(host, question);
   const vote = q.getByTestId('whiteboard-sticky-vote-btn');
   await expect(vote).toHaveText('👍 1');
@@ -305,6 +310,7 @@ test('Vercel P2P replays both pages and a chunked team PDF to a late peer', asyn
     await count(peer, 3);
     const link = peer.getByTestId('shared-file-card').filter({ hasText: name }).getByTestId('shared-file-download-btn');
     await expect(link).toHaveAttribute('href', /^blob:/);
+    const blobUrl = await link.getAttribute('href');
     const pending = peer.waitForEvent('download');
     await link.click();
     const download = await pending;
@@ -313,7 +319,7 @@ test('Vercel P2P replays both pages and a chunked team PDF to a late peer', asyn
     await peer.getByTestId('open-team-files-btn').click();
     const vault = peer.getByTestId('team-files-vault-modal');
     await expect(vault).toContainText(name);
-    await expect(vault.getByTestId('shared-file-download-btn')).toHaveAttribute('href', (await link.getAttribute('href'))!);
+    await expect(vault.getByTestId('shared-file-download-btn')).toHaveAttribute('href', blobUrl!);
     await peer.keyboard.press('Escape');
     await peer.getByTestId('open-whiteboard-header-btn').click();
     await expect(board(peer, 'page-tab-1')).toHaveAttribute('aria-pressed', 'true');
