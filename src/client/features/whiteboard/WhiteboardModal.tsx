@@ -160,6 +160,13 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
   const pin = usePinFile(notify);
   const messages = comms?.messages ?? room?.messages ?? [];
   const { chatOpen, setChatOpen, unread, preview } = useBoardChat(messages, userId, r.socket?.id);
+  // Only the visible chat owns file cards and the floating reaction overlay.
+  const onSidebarChange = comms?.onSidebarChange;
+  useEffect(() => {
+    if (!chatOpen || !onSidebarChange) return;
+    onSidebarChange(true);
+    return () => onSidebarChange(false);
+  }, [chatOpen, onSidebarChange]);
   const voice = comms?.voice;
   const speaking = voice?.speakingSocketIds.has('local') || !!(r.socket?.id && voice?.speakingSocketIds.has(r.socket.id));
   const stage = useRef<HTMLDivElement>(null),
@@ -436,86 +443,86 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         </button>
       </div>
       <div className="wb-body">
-      <div className="wb-main">
-      {!editable && (
-        <div data-testid="whiteboard-locked-banner">
-          {t('Đang ở chế độ xem thuyết trình — bạn vẫn có thể bình chọn 👍 các thẻ ý kiến')}
+        <div className="wb-main">
+          {!editable && (
+            <div data-testid="whiteboard-locked-banner">
+              {t('Đang ở chế độ xem thuyết trình — bạn vẫn có thể bình chọn 👍 các thẻ ý kiến')}
+            </div>
+          )}
+          <div className="wb-stage" ref={stage}>
+            <Board
+              key={pageId}
+              {...{ page, background: b.background, v, setView, tool, color, width, penOnly, editable }}
+              compose={(p) => edit({ ...p, category: tool === 'sticky' ? 'idea' : undefined })}
+            />
+            {page.elements.map(
+              (c) =>
+                c.kind === 'sticky' && (
+                  <Card key={c.id} card={c} {...{ pageId, v, editable, manage, edit }} />
+                ),
+            )}
+            {editor && editable && (
+              <Composer
+                key={editor.original?.id || editor.category || 'text'}
+                {...{ editor, v, pageId, color, close }}
+              />
+            )}
+            {toast && <div role="status">{toast}</div>}
+            {!chatOpen && preview && <button className="wb-preview" data-testid="whiteboard-chat-preview-toast" onClick={() => setChatOpen(true)}>
+              <span className="truncate">{preview.senderName}: {preview.text}</span>
+            </button>}
+          </div>
+          <div className="wb-row wb-bottom">
+            {(Object.keys(categories) as (keyof typeof categories)[]).map((category) => (
+              <button
+                key={category}
+                disabled={!editable}
+                data-testid={'whiteboard-add-sticky-' + category}
+                onClick={() => {
+                  const s = stage.current!,
+                    n = page.elements.filter((e) => e.kind === 'sticky').length;
+                  edit({
+                    category,
+                    x:
+                      (16 - v.x) / v.zoom +
+                      (n % Math.max(1, Math.floor(s.clientWidth / (280 * v.zoom)))) * 280,
+                    y: (16 - v.y) / v.zoom + (n % 4) * 26,
+                  });
+                }}
+              >
+                {t(categories[category])}
+              </button>
+            ))}
+            <button onClick={() => zoom(0.8)}>−</button>
+            <button data-testid="whiteboard-zoom-reset" onClick={() => setView(home)}>
+              {Math.round(v.zoom * 100)}%
+            </button>
+            <button onClick={() => zoom(1.25)}>+</button>
+            {b.pages.map((p, i) => (
+              <button
+                key={p.id}
+                aria-pressed={page === p}
+                data-testid={'whiteboard-page-tab-' + i}
+                disabled={!editable}
+                onClick={() => r.selectWhiteboardPage?.(p.id)}
+              >
+                {t('Trang')} {i + 1}
+              </button>
+            ))}
+            <button
+              data-testid="whiteboard-add-page-btn"
+              disabled={!editable || b.pages.length >= 10}
+              onClick={() => r.addWhiteboardPage?.()}
+            >
+              + {t('Thêm trang')}
+            </button>
+            {b.pages.length > 1 && (
+              <button disabled={!editable} onClick={() => r.deleteWhiteboardPage?.(pageId)}>
+                {t('Xoá trang hiện tại')}
+              </button>
+            )}
+          </div>
         </div>
-      )}
-      <div className="wb-stage" ref={stage}>
-        <Board
-          key={pageId}
-          {...{ page, background: b.background, v, setView, tool, color, width, penOnly, editable }}
-          compose={(p) => edit({ ...p, category: tool === 'sticky' ? 'idea' : undefined })}
-        />
-        {page.elements.map(
-          (c) =>
-            c.kind === 'sticky' && (
-              <Card key={c.id} card={c} {...{ pageId, v, editable, manage, edit }} />
-            ),
-        )}
-        {editor && editable && (
-          <Composer
-            key={editor.original?.id || editor.category || 'text'}
-            {...{ editor, v, pageId, color, close }}
-          />
-        )}
-        {toast && <div role="status">{toast}</div>}
-        {!chatOpen && preview && <button className="wb-preview" data-testid="whiteboard-chat-preview-toast" onClick={() => setChatOpen(true)}>
-          <span className="truncate">{preview.senderName}: {preview.text}</span>
-        </button>}
-      </div>
-      <div className="wb-row wb-bottom">
-        {(Object.keys(categories) as (keyof typeof categories)[]).map((category) => (
-          <button
-            key={category}
-            disabled={!editable}
-            data-testid={'whiteboard-add-sticky-' + category}
-            onClick={() => {
-              const s = stage.current!,
-                n = page.elements.filter((e) => e.kind === 'sticky').length;
-              edit({
-                category,
-                x:
-                  (16 - v.x) / v.zoom +
-                  (n % Math.max(1, Math.floor(s.clientWidth / (280 * v.zoom)))) * 280,
-                y: (16 - v.y) / v.zoom + (n % 4) * 26,
-              });
-            }}
-          >
-            {t(categories[category])}
-          </button>
-        ))}
-        <button onClick={() => zoom(0.8)}>−</button>
-        <button data-testid="whiteboard-zoom-reset" onClick={() => setView(home)}>
-          {Math.round(v.zoom * 100)}%
-        </button>
-        <button onClick={() => zoom(1.25)}>+</button>
-        {b.pages.map((p, i) => (
-          <button
-            key={p.id}
-            aria-pressed={page === p}
-            data-testid={'whiteboard-page-tab-' + i}
-            disabled={!editable}
-            onClick={() => r.selectWhiteboardPage?.(p.id)}
-          >
-            {t('Trang')} {i + 1}
-          </button>
-        ))}
-        <button
-          data-testid="whiteboard-add-page-btn"
-          disabled={!editable || b.pages.length >= 10}
-          onClick={() => r.addWhiteboardPage?.()}
-        >
-          + {t('Thêm trang')}
-        </button>
-        {b.pages.length > 1 && (
-          <button disabled={!editable} onClick={() => r.deleteWhiteboardPage?.(pageId)}>
-            {t('Xoá trang hiện tại')}
-          </button>
-        )}
-      </div>
-      </div>
       {chatOpen && <>
         <div className="wb-backdrop" data-testid="whiteboard-chat-backdrop" onClick={() => setChatOpen(false)} />
         <aside className="wb-chat-sidebar" data-testid="whiteboard-chat-sidebar"

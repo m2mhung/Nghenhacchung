@@ -9,6 +9,7 @@ import type { FloatingReactionBubble } from '../comms/ReactionOverlay.js';
 import { base } from './Board.js';
 
 export interface WhiteboardCommsBridge {
+  onSidebarChange?: (visible: boolean) => void;
   messages: ChatMessage[];
   floatingReactions?: FloatingReactionBubble[];
   onSendMessage: (text: string) => void;

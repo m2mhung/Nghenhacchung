@@ -22,6 +22,7 @@ function formatTimestampHHmm(epochMs: number): string {
 export interface ChatBoxProps {
   testIdPrefix?: string;
   compact?: boolean;
+  hideAttachments?: boolean;
   onPinToWhiteboard?: (file: SharedFileAttachment) => void;
   shareTeamFile?: SendFile;
   messages: ChatMessage[];
@@ -32,7 +33,7 @@ export interface ChatBoxProps {
 }
 
 export function ChatBox({
-  testIdPrefix = '', compact, onPinToWhiteboard,
+  testIdPrefix = '', compact, onPinToWhiteboard, hideAttachments,
   shareTeamFile,
   messages,
   currentUserId,
@@ -159,7 +160,7 @@ export function ChatBox({
                   }`}
                 >
                   {msg.text !== '📎 Đã chia sẻ tệp: ' + msg.attachment?.fileName && msg.text}
-                  {msg.attachment && <SharedFileCard file={msg.attachment} onPinToWhiteboard={onPinToWhiteboard} />}
+                  {!hideAttachments && msg.attachment && <SharedFileCard file={msg.attachment} onPinToWhiteboard={onPinToWhiteboard} />}
                 </div>
               </div>
             );
