@@ -47,10 +47,14 @@ test.beforeAll(async () => {
   const rootDir = process.cwd();
   const clientDistDir = path.resolve(rootDir, 'dist', 'client');
 
-  if (!fs.existsSync(path.join(clientDistDir, 'demo-tracks', 'dem-mua-sai-gon.wav')) ||
-      ['public/sw.js', 'src/client/features/whiteboard/WhiteboardModal.tsx',
-        'src/client/transport/p2pSocketAdapter.ts', 'src/client/transport/p2pFileShare.ts']
-        .some(file => fs.statSync(file).mtimeMs > (fs.statSync(path.join(clientDistDir, 'index.html'), { throwIfNoEntry: false })?.mtimeMs ?? 0))) {
+  const built = fs.statSync(path.join(clientDistDir, 'index.html'), { throwIfNoEntry: false });
+  const inputs = [
+    'public/sw.js', 'src/client/features/whiteboard/WhiteboardModal.tsx',
+    'src/client/features/whiteboard/Board.tsx', 'src/client/features/whiteboard/Cards.tsx',
+    'src/client/transport/p2pSocketAdapter.ts', 'src/client/transport/p2pFileShare.ts',
+  ];
+  if (!built || !fs.existsSync(path.join(clientDistDir, 'demo-tracks', 'dem-mua-sai-gon.wav')) ||
+      inputs.some(file => fs.statSync(file).mtimeMs > built.mtimeMs)) {
     const buildCmd = process.platform === 'win32' ? 'cmd.exe' : 'npm';
     const buildArgs =
       process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run build'] : ['run', 'build'];
@@ -136,8 +140,8 @@ async function playing(p: Page) {
 
 async function draw(p: Page, type: 'mouse' | 'touch' | 'pen' = 'mouse') {
   const box = (await board(p, 'canvas').boundingBox())!;
-  const x = box.x + box.width * 0.45;
-  const y = box.y + box.height * (type === 'mouse' ? 0.6 : 0.75);
+  const x = box.x + box.width * (type === 'pen' ? 0.75 : 0.45);
+  const y = box.y + box.height * (type === 'pen' ? 0.35 : 0.6);
   if (type === 'mouse') {
     await p.mouse.move(x, y);
     await p.mouse.down();
@@ -225,8 +229,12 @@ test('Socket.IO shares files, ink and answered questions without stopping playba
   await expect(board(guest, 'pen-only-toggle')).toHaveAttribute('aria-pressed', 'true');
   await draw(guest, 'touch');
   await count(guest, 1);
+  // Pen-only mode still allows touch panning. Align the two views before drawing.
+  await board(guest, 'zoom-reset').click();
+  await board(guest, 'color-4').click();
   await draw(guest, 'pen');
   await count(host, 2);
+  await expectInk(host, [244, 63, 94]);
   await post(guest, 'question');
   await post(guest, 'idea');
   await count(host, 4);
