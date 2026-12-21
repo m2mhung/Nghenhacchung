@@ -51,6 +51,7 @@ Create `e2e/rust-wasm-voice-dsp.spec.ts` (`0` `console.error`, `0` `pageerror`):
 - `tests/client/app/AppVersionBadge.test.tsx`
 - `tests/client/pwa/pwaInstallAndSw.test.tsx`
 - `README.md`
+- `src/client/features/whiteboard/collaboration.tsx` (polish `whiteboard-voice-dsp-toggle-btn`: remove `'wb-speaking'` opacity-pulse class so active `aria-pressed="true"` stays high-contrast mint `#74ebc8`/`#082c26`, and separate dB text with ` · ` so inline-flex never collapses `"Khử ồn0 dB"`)
 - (Minor E2E integration polish in `src/client/features/comms/*` or `public/assets/voice-dsp-worklet.js` is permitted if uncovered by Playwright and noted on the ticket).
 
 ## Acceptance Criteria & Verification Commands
