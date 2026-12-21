@@ -3172,7 +3172,8 @@ export class P2PRoomCoordinator {
     senderId: string;
     senderName: string;
     text: string;
-    attachment?: SharedFileAttachment; kind: 'user' | 'system';
+    attachment?: SharedFileAttachment;
+    kind: 'user' | 'system';
   }): ChatMessage {
     const msg: ChatMessage = {
       id: createUuid(),
@@ -4215,6 +4216,7 @@ export function createP2PSocketAdapter(
         msg.kind === 'file:request-all'
       ) {
         const senderSockId = socketIdByGuestConn.get(conn);
+        if (!senderSockId || (msg.kind === 'file:request-all' && msg.requesterSocketId !== senderSockId)) return;
         fileShare.handleProtocolMessage(msg);
         if (msg.kind !== 'file:request-all') {
           for (const [otherSockId, otherConn] of guestConnectionsBySocketId.entries()) {

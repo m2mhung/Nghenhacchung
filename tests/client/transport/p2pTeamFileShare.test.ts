@@ -42,6 +42,12 @@ it.each(['pdf', 'png', 'xlsx', 'txt'])('reassembles %s on live, late and promote
       urls.add(stored.blobUrl);
     }
     expect(urls.size).toBe(3);
+    // Exercise the explicit request-all path independently of join-time push.
+    late.getFileShareController().clearRoomFiles();
+    host.getFileShareController().handleProtocolMessage({ kind: 'file:request-all', requesterSocketId: 'late' });
+    await waitFor(() => expect(ready).toHaveBeenCalledTimes(4));
+    const replay = late.getFileShareController().getStoredFile(data.url)!;
+    expect(Buffer.from(replay.bytes).equals(Buffer.from(bytes))).toBe(true);
     host.disconnect();
     await waitFor(() => expect(guest.getRole()).toBe('host'), { timeout: 3000 });
     const newcomer = create('newcomer');

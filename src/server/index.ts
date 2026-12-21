@@ -169,6 +169,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   );
 
   const teamUpload = multer({
+    defParamCharset: 'utf8',
     storage: multer.diskStorage({
       destination: uploadsDir,
       filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname)),
@@ -176,9 +177,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     // Busboy signals the limit at equality. Validate the inclusive maximum below.
     limits: { fileSize: TEAM_FILE_MAX_BYTES + 1, files: 1 },
     fileFilter: (_req, file, cb) => {
-      const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const fileName = decoded.includes('�') ? file.originalname : decoded;
-      const meta = validateTeamFileMeta({ fileName, sizeBytes: 1 });
+      const meta = validateTeamFileMeta({ fileName: file.originalname, sizeBytes: 1 });
       if (!meta.ok) return cb(new Error(meta.error));
       file.originalname = meta.sanitizedFileName;
       cb(null, true);

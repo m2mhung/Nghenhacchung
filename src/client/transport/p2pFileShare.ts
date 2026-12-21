@@ -220,6 +220,7 @@ export class P2PFileShareController {
   }
 
   public async registerAndBroadcastSharedFile(file: File | Blob, explicitName?: string) {
+    const roomId = this.getActiveRoomId();
     const validated = validateTeamFileMeta({
       fileName: explicitName ?? (file as File).name, sizeBytes: file.size, mimeType: file.type,
     });
@@ -228,6 +229,9 @@ export class P2PFileShareController {
     const fileName = validated.sanitizedFileName;
     const slug = fileName.slice(0, -validated.ext.length).replace(/[^\w-]+/g, '-') + validated.ext;
     const bytes = await readBlobAsUint8Array(file);
+    if (this.destroyed || this.getActiveRoomId() !== roomId) {
+      return { ok: false, statusCode: 400, error: 'Đã rời phòng.' } as const;
+    }
     const stored = this.storeCompleteBytes({
       fileId, fileName, title: fileName, bytes, mimeType: validated.mimeType,
       canonicalUrl: P2P_SHARED_FILE_SCHEME + fileId + '/' + slug,
@@ -589,11 +593,16 @@ function ensureGlobalP2PFetchInterceptor(): void {
         const preferredSocketId = headers.get('x-nnc-socket-id');
         const controller = findControllerForUpload(roomId, preferredSocketId);
 
+        const team = uploadMatch[2].toLowerCase() === 'share-file';
+        if (team && (controller?.getActiveRoomId()?.toLowerCase() !== roomId.toLowerCase() ||
+            (preferredSocketId && controller?.getSocketId() !== preferredSocketId))) {
+          return Response.json({ ok: false, error: 'Chưa tham gia phòng.' }, { status: 400 });
+        }
         if (controller) {
           const body = init?.body;
           if (!body || typeof (body as FormData).get !== 'function') {
             return Response.json(
-              { ok: false, error: 'Vui lòng đính kèm tệp âm thanh ở trường "file".' },
+              { ok: false, error: team ? 'Vui lòng đính kèm tệp.' : 'Vui lòng đính kèm tệp âm thanh ở trường "file".' },
               { status: 400 }
             );
           }
@@ -601,14 +610,14 @@ function ensureGlobalP2PFetchInterceptor(): void {
           const fileEntry = (body as FormData).get('file');
           if (!fileEntry || typeof (fileEntry as Blob).size !== 'number') {
             return Response.json(
-              { ok: false, error: 'Vui lòng đính kèm tệp âm thanh ở trường "file".' },
+              { ok: false, error: team ? 'Vui lòng đính kèm tệp.' : 'Vui lòng đính kèm tệp âm thanh ở trường "file".' },
               { status: 400 }
             );
           }
 
           const explicitName =
             typeof (fileEntry as File).name === 'string' ? (fileEntry as File).name : undefined;
-          if (uploadMatch[2].toLowerCase() === 'share-file') {
+          if (team) {
             const result = await controller.registerAndBroadcastSharedFile(fileEntry as Blob, explicitName);
             if (!result.ok) return Response.json(result, { status: result.statusCode });
             const { canonicalUrl, fileName, mimeType, bytes } = result.file;
