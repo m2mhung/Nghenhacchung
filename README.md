@@ -93,6 +93,14 @@ Mở **🎨 Bảng trắng** trong phòng nghe rồi chọn **📢 Chia sẻ cho
 
 Cả bảng và tệp đều dùng được với Socket.IO và Vercel Serverless P2P. Ở chế độ P2P, trình duyệt truyền tệp qua WebRTC theo từng phần 64 KB. Người vào sau nhận lại các trang bảng và tệp từ máy chủ phòng đang kết nối.
 
+## Khử ồn mic và cân bằng tiếng nói theo thời gian thực (Rust → WebAssembly AudioWorklet — Milestone M11)
+
+Khi vào Voice, mic mặc định được xử lý ngay trên thiết bị trước khi gửi qua WebRTC. Bạn có thể bật hoặc tắt **Khử ồn** trong thanh Voice hoặc bảng trắng mà không cần rời cuộc gọi. Hai nút dùng chung trạng thái và trình duyệt ghi nhớ lựa chọn. Nhãn **Rust WASM** cho biết bộ xử lý đang hoạt động. Nếu trình duyệt không tải được AudioWorklet, cuộc gọi dùng mic gốc.
+
+Nhân Rust `#![no_std]` lọc tiếng trầm dưới 85 Hz, giảm nhiễu bằng bộ lọc Wiener thích ứng và tự cân bằng âm lượng (AGC) khi phát hiện giọng nói. Bộ giới hạn đầu ra (soft-knee limiter) giữ đỉnh ở −1 dBFS. WASM chạy đơn luồng trong AudioWorklet, không phát sinh chi phí xử lý trên máy chủ và không cần bật COOP/COEP nên không ảnh hưởng đến iframe YouTube hay SoundCloud.
+
+Chạy `npm run build:wasm` để biên dịch lại nhân Rust. Khi cài đặt, service worker `nnc-shell-v16` lưu sẵn `/assets/voice-dsp.wasm` và `/assets/voice-dsp-worklet.js`.
+
 ## 🚀 Cài đặt & Khởi chạy trên máy cục bộ
 
 ### Yêu cầu hệ thống

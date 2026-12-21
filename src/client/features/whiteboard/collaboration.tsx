@@ -88,11 +88,10 @@ export function QuickVoice({voice, speaking}: {voice: NonNullable<WhiteboardComm
       className={voice.isMuted ? 'wb-muted' : speaking ? 'wb-speaking' : ''}
       onClick={voice.onToggleMute}>{voice.isMuted ? '🔇 ' + t('Tắt mic') : '🎙 Mic'}</button>
     {voice.onToggleVoiceDsp && <button type="button" data-testid="whiteboard-voice-dsp-toggle-btn"
-      aria-pressed={voice.voiceDspEnabled} onClick={voice.onToggleVoiceDsp}
-      className={voice.voiceDspEnabled ? 'wb-speaking' : ''}>
+      aria-pressed={voice.voiceDspEnabled} onClick={voice.onToggleVoiceDsp}>
       ✨ {t('Khử ồn')}
       {voice.voiceDspEnabled && voice.voiceDspReductionDb != null &&
-        <span className="tabular-nums"> {Math.abs(voice.voiceDspReductionDb).toFixed(0)} dB</span>}
+        <span className="tabular-nums"> · {Math.abs(voice.voiceDspReductionDb).toFixed(0)} dB</span>}
     </button>}
     <button data-testid="whiteboard-voice-deafen-btn" aria-pressed={voice.isDeafened}
       onClick={voice.onToggleDeafen}>🎧 {t('Loa')}</button>

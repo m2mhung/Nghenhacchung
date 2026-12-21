@@ -1,8 +1,10 @@
 /* NgheNhacChung Safe App-Shell Service Worker */
-const CACHE_NAME = 'nnc-shell-v15';
+const CACHE_NAME = 'nnc-shell-v16';
 const CACHE_PREFIX = 'nnc-shell-';
 
 const PRECACHE_SHELL_URLS = [
+  '/assets/voice-dsp.wasm',
+  '/assets/voice-dsp-worklet.js',
   '/',
   '/index.html',
   '/manifest.webmanifest',

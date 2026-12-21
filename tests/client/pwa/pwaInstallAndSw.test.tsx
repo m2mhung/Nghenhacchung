@@ -627,12 +627,14 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
     it('precaches built entrypoints and nested JavaScript chunks on first install', async () => {
       const assets: Record<string, string> = {
         '/index.html': '<script type="module" src="/assets/app-hash.js"></script>',
+        '/assets/voice-dsp.wasm': 'wasm',
+        '/assets/voice-dsp-worklet.js': 'registerProcessor',
         '/assets/app-hash.js': 'import("./nested-hash.js");',
         '/assets/nested-hash.js': 'import "./app-hash.js";',
       };
       const harness = createServiceWorkerHarness(async (url) => makeMockResponse(assets[url] ?? ''));
       await harness.triggerInstall();
-      const cached = harness.cacheStore.get('nnc-shell-v15');
+      const cached = harness.cacheStore.get('nnc-shell-v16');
       for (const url of Object.keys(assets)) expect(cached?.has(new URL(url, 'https://nghenhacchung.app').href)).toBe(true);
       expect(harness.networkFetchSpy.mock.calls.filter(([url]) => url === '/assets/app-hash.js')).toHaveLength(1);
     });
@@ -643,19 +645,21 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       harness.cacheStore.set('nnc-shell-v6', new Map());
       harness.cacheStore.set('nnc-shell-v7', new Map());
       harness.cacheStore.set('nnc-shell-v14', new Map());
+      harness.cacheStore.set('nnc-shell-v15', new Map());
       harness.cacheStore.set('transformers-cache', new Map());
 
       await harness.triggerInstall();
       expect(harness.skipWaitingSpy).toHaveBeenCalledTimes(1);
-      expect(harness.cacheStore.has('nnc-shell-v15')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v16')).toBe(true);
 
       await harness.triggerActivate();
       expect(harness.cacheStore.has('nnc-shell-v0-legacy')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v6')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v7')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v14')).toBe(false);
+      expect(harness.cacheStore.has('nnc-shell-v15')).toBe(false);
       expect(harness.cacheStore.has('transformers-cache')).toBe(true);
-      expect(harness.cacheStore.has('nnc-shell-v15')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v16')).toBe(true);
       expect(harness.clientsClaimSpy).toHaveBeenCalledTimes(1);
     });
 
