@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Disc3, Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
+import { WhiteboardRoom } from '../whiteboard/index.js';
 import {
   getParticipantRoleLabelVi,
   resolveEffectiveParticipantRole,
@@ -642,6 +643,7 @@ export function CommsPanel(): React.ReactElement {
         }
       />
 
+      <WhiteboardRoom key={room?.roomId} />
       <MeetingMinutesModal
         open={meetingModalOpen}
         initialTab={meetingModalTab}

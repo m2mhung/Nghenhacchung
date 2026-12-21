@@ -1,0 +1,80 @@
+import {useState,useEffect,useRef} from 'react'
+import {createPortal} from 'react-dom'
+import {Pencil,Highlighter,Minus,MoveUpRight,Square,Circle,Type,StickyNote,Eraser,Hand,Pointer} from 'lucide-react'
+import {canEditWhiteboard,createDefaultRoomWhiteboard,formatWhiteboardIdeasForMeetingNotes} from '../../../shared/whiteboardEngine.js'
+import {useRoom} from '../../context/RoomContext.js'
+import {t} from '../../i18n/index.js'
+import {Board,tools,type Tool} from './Board.js'
+import {Card,Composer,type Editor} from './Cards.js'
+import {categories,clamp,home,exportWhiteboardPageToPngDataUrl} from './whiteboardCanvasRenderer.js'
+import './studio.css'
+const icons={pen:Pencil,highlighter:Highlighter,line:Minus,arrow:MoveUpRight,rect:Square,ellipse:Circle,text:Type,sticky:StickyNote,eraser:Eraser,pan:Hand,laser:Pointer}
+const colors=['#f8fafc','#fbbf24','#38bdf8','#34d399','#f43f5e','#a78bfa','#fb923c','#0f172a']
+export const OPEN_WHITEBOARD_MODAL_EVENT='nnc:open-whiteboard-modal'
+export function WhiteboardLaunchButton({header=false,onClick}:{header?:boolean,onClick?:()=>void}){
+ const {room}=useRoom(),b=room?.whiteboard,count=b?.pages.reduce((s,p)=>s+p.elements.length,0)||0
+ return <button className="wb-launch" data-testid={header?'open-whiteboard-header-btn':'open-whiteboard-comms-btn'} onClick={()=>{onClick?.();window.dispatchEvent(new Event(OPEN_WHITEBOARD_MODAL_EVENT))}}>🎨 {t('Bảng trắng')}{!header&&count>0&&' · '+count}{!header&&b&&(b.presenterName||b.isShared||count&&Date.now()-b.updatedAt<15000)?<i/>:null}</button>
+}
+export function WhiteboardRoom(){
+ const {room}=useRoom(),b=room?.whiteboard
+ const [open,setOpen]=useState(()=>new URLSearchParams(location.search).get('board')==='1')
+ useEffect(()=>{const show=()=>setOpen(true);window.addEventListener(OPEN_WHITEBOARD_MODAL_EVENT,show);return ()=>window.removeEventListener(OPEN_WHITEBOARD_MODAL_EVENT,show)},[])
+ useEffect(()=>{if(b?.isShared)setOpen(true)},[b?.isShared,b?.sharedAt])
+ return <><WhiteboardLaunchButton/>{!open&&b?.isShared&&createPortal(<button className="wb-launch wb-live" data-testid="whiteboard-live-shared-banner" onClick={()=>setOpen(true)}>🎨 {b.sharedBy} {t('đang chia sẻ Bảng trắng tương tác — Nhấn để mở & cùng trao đổi')}</button>,document.body)}
+ <WhiteboardModal open={open} onClose={()=>setOpen(false)}/></>
+}
+type Props={open:boolean,onClose:()=>void}
+export function WhiteboardModal({open,onClose}:Props){return open?createPortal(<Studio onClose={onClose}/>,document.body):null}
+function Studio({onClose}:Pick<Props,'onClose'>){
+ const r=useRoom(),{room,userId}=r,b=room?.whiteboard??createDefaultRoomWhiteboard(),page=b.pages.find(p=>p.id===b.activePageId)??b.pages[0],pageId=page.id
+ const members=room?.participants??[],role=members.find(m=>m.userId===userId||m.socketId===r.socket?.id)?.role??'member'
+ const manage=role==='host'||role==='dj',control=manage||(b.isShared&&b.sharedByUserId===userId),editable=canEditWhiteboard(b,role,userId).ok
+ const [tool,setTool]=useState<Tool>('pen'),[color,setColor]=useState(colors[b.background.includes('light')?7:0]),[width,setWidth]=useState(4),[v,setView]=useState(home),[editor,edit]=useState<Editor>(),[confirm,setConfirm]=useState(false),[toast,notify]=useState(''),[penOnly,toggle]=useState(()=>localStorage.getItem('nnc_wb_pen_only')==='true')
+ const stage=useRef<HTMLDivElement>(null),dialog=useRef<HTMLDivElement>(null)
+ useEffect(()=>{const prev=document.activeElement as HTMLElement,body=document.body,overflow=body.style.overflow
+ body.style.overflow='hidden';dialog.current?.focus()
+ return ()=>{body.style.overflow=overflow;prev?.focus()}},[])
+ useEffect(()=>{edit(undefined);setConfirm(false);setView(home)},[pageId])
+ useEffect(()=>{if(toast){const id=setTimeout(()=>notify(''),3200);return ()=>clearTimeout(id)}},[toast])
+ useEffect(()=>{
+ function key(e:KeyboardEvent){
+ if(e.key==='Escape'){e.stopPropagation();if(editor)edit(undefined);else onClose()}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&editable&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement)){e.preventDefault();void r.undoWhiteboard?.({pageId})}
+ if(e.key==='Tab'){const nodes=dialog.current?.querySelectorAll<HTMLElement>('button:enabled,input,select,textarea');if(nodes?.length){const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}}}
+ window.addEventListener('keydown',key,true);return ()=>window.removeEventListener('keydown',key,true)})
+ function zoom(k:number){const z=clamp(v.zoom*k),s=stage.current!;setView({zoom:z,x:v.x*k+(1-k)*s.clientWidth/2,y:v.y*k+(1-k)*s.clientHeight/2})}
+ const close=()=>edit(undefined)
+ const statuses=[[members.some(m=>m.inVoice),'Trò chuyện thoại'],[room?.meetingNotes?.isRecording,'Ghi biên bản'],[room?.playback?.isPlaying,'Nhạc']] as const
+ return <div role="dialog" aria-modal="true" aria-label={t('Bảng trắng tương tác')} tabIndex={-1} ref={dialog} className="wb" data-testid="whiteboard-modal">
+ <div className="wb-top"><div><b>🎨 {t('Bảng trắng tương tác')}</b><small>#{room?.roomId} · {members.length} {t('trực tuyến')} {statuses.map(([on,label])=><span key={label} title={t(label)}>{on?' ● ':' ○ '}{t(label)}</span>)}</small></div>
+ <button className="wb-primary" disabled={b.isShared&&!control} data-testid="whiteboard-share-room-btn" onClick={()=>r.setWhiteboardConfig?.({isShared:!b.isShared})}>{t(b.isShared?'🟢 Đang chia sẻ · Dừng':'📢 Chia sẻ cho cả phòng')}</button>
+ <button data-testid="whiteboard-close-btn" onClick={onClose}>✕ {t(b.isShared?'Thu nhỏ':'Đóng')}</button></div>
+ <div className="wb-row">
+ <button data-testid="whiteboard-copy-link-btn" onClick={async()=>{try{await navigator.clipboard.writeText(location.origin+'/'+encodeURIComponent(room!.roomId)+'?board=1');notify(t('Đã sao chép link mời vào thẳng Bảng trắng!'))}catch{notify(t('Không thể sao chép'))}}}>🔗 {t('Link mời Bảng trắng')}</button>
+ <button data-testid="whiteboard-lock-toggle" disabled={!control} aria-pressed={!b.locked} onClick={()=>r.setWhiteboardConfig?.({locked:!b.locked})}>{t(b.locked?'🔒 Chỉ người chia sẻ vẽ':'🤝 Cho phép cùng vẽ & trao đổi')}</button>
+ <button data-testid="whiteboard-pen-only-toggle" aria-pressed={penOnly} onClick={()=>{toggle(!penOnly);localStorage.setItem('nnc_wb_pen_only',String(!penOnly))}}>✍️ {t('Chỉ bút cảm ứng')}</button>
+ <button data-testid="whiteboard-bg-toggle" disabled={!editable} onClick={()=>{const light=b.background.includes('light');setColor(colors[light?0:7]);void r.setWhiteboardConfig?.({background:light?'dark-grid':'light-grid'})}}>{t(b.background.includes('light')?'Lưới tối':'Lưới sáng')}</button>
+ <button data-testid="whiteboard-export-png-btn" onClick={()=>{const a=document.createElement('a');a.download='bang-trang-'+room?.roomId+'-trang-'+(b.pages.indexOf(page)+1)+'.png';a.href=exportWhiteboardPageToPngDataUrl(page,b.background);a.click()}}>📷 {t('Lưu ảnh PNG')}</button>
+ <button data-testid="whiteboard-push-to-minutes-btn" disabled={!b.pages.some(p=>p.elements.some(e=>e.kind==='sticky'))} onClick={async()=>{const ack=await r.addMeetingTranscriptEntry?.({text:formatWhiteboardIdeasForMeetingNotes(b),source:'manual'});notify(t(ack?.ok?'Đã đẩy thẻ ý tưởng & hỏi đáp sang Biên bản họp!':'Không thể lưu biên bản'))}}>📋 {t('Đẩy sang Biên bản')}</button>
+ <button disabled={!editable} data-testid="whiteboard-clear-btn" onClick={()=>{if(confirm)void r.clearWhiteboardPage?.(pageId);setConfirm(!confirm)}}>{t(confirm?'Xác nhận xoá?':'Xoá trang')}</button></div>
+ {!editable&&<div data-testid="whiteboard-locked-banner">{t('Đang ở chế độ xem thuyết trình — bạn vẫn có thể bình chọn 👍 các thẻ ý kiến')}</div>}
+ <div className="wb-row">
+ {(Object.keys(tools) as Tool[]).map(k=>{const Icon=icons[k];return <button key={k} title={t(tools[k])} aria-label={t(tools[k])} aria-pressed={tool===k} disabled={!editable&&k!=='pan'&&k!=='laser'} data-testid={'whiteboard-tool-'+k} onClick={()=>{setTool(k);close()}}><Icon size={19}/></button>})}
+ <button disabled={!editable} data-testid="whiteboard-undo-btn" onClick={()=>r.undoWhiteboard?.({pageId})}>↩ {t('Hoàn tác')}</button>
+ {colors.map((c,i)=><button key={c} data-testid={'whiteboard-color-'+i} aria-label={c} aria-pressed={color===c} onClick={()=>setColor(c)}><i style={{background:c}}/></button>)}
+ {[2,4,8,14].map(n=><button key={n} data-testid={'whiteboard-width-'+n} aria-label={n+' px'} aria-pressed={width===n} onClick={()=>setWidth(n)}><i style={{height:n,width:n}}/></button>)}</div>
+ <div className="wb-stage" ref={stage}>
+ <Board key={pageId} {...{page,background:b.background,v,setView,tool,color,width,penOnly,editable}} compose={p=>edit({...p,category:tool==='sticky'?'idea':undefined})}/>
+ {page.elements.map(c=>c.kind==='sticky'&&<Card key={c.id} card={c} {...{pageId,v,editable,manage,edit}}/>)}
+ {editor&&editable&&<Composer key={editor.original?.id||editor.category||'text'} {...{editor,v,pageId,color,close}}/>}
+ {toast&&<div role="status">{toast}</div>}</div>
+ <div className="wb-row">
+ {(Object.keys(categories) as (keyof typeof categories)[]).map(category=><button key={category} disabled={!editable} data-testid={'whiteboard-add-sticky-'+category} onClick={()=>{
+ const s=stage.current!,n=page.elements.filter(e=>e.kind==='sticky').length
+ edit({category,x:(16-v.x)/v.zoom+(n%Math.max(1,Math.floor(s.clientWidth/(280*v.zoom))))*280,y:(16-v.y)/v.zoom+(n%4)*26})}}>{t(categories[category])}</button>)}
+ <button onClick={()=>zoom(.8)}>−</button><button data-testid="whiteboard-zoom-reset" onClick={()=>setView(home)}>{Math.round(v.zoom*100)}%</button><button onClick={()=>zoom(1.25)}>+</button>
+ {b.pages.map((p,i)=><button key={p.id} aria-pressed={page===p} data-testid={'whiteboard-page-tab-'+i} disabled={!editable} onClick={()=>r.selectWhiteboardPage?.(p.id)}>{t('Trang')} {i+1}</button>)}
+ <button data-testid="whiteboard-add-page-btn" disabled={!editable||b.pages.length>=10} onClick={()=>r.addWhiteboardPage?.()}>+ {t('Thêm trang')}</button>
+ {b.pages.length>1&&<button disabled={!editable} onClick={()=>r.deleteWhiteboardPage?.(pageId)}>{t('Xoá trang hiện tại')}</button>}
+ </div></div>
+}
