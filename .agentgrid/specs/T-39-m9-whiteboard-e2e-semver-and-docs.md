@@ -11,7 +11,9 @@ Create `e2e/collaborative-whiteboard.spec.ts` (following the exact `VERIFY_UI_BA
 1. **Scenario 1 — Multi-Device Collaborative Drawing (Mouse + Stylus/Pen + Palm Guard), Sticky Q&A/Ideas & Uninterrupted Audio (`Socket.IO`)**:
    - Desktop Host (`1280x800`, `"Minh"`) creates a room and starts playing a demo WAV track; Tablet/Mobile Guest (`820x1180` or `390x844`, `"Lan"`) joins the same room.
    - Verify audio playback is actively advancing (`currentTime > 0`) on Host & Guest.
-   - Host clicks `open-whiteboard-header-btn` (or `open-whiteboard-comms-btn`) to open `whiteboard-modal` (`role="dialog" aria-modal="true"`); Guest opens `whiteboard-modal` on mobile/tablet without pausing or unmounting background audio!
+   - **Room-Wide Board Share ("Chia sẻ bảng mọi người đều thấy") & Allowing Participation**:
+     - Host opens Whiteboard (`open-whiteboard-header-btn` or `open-whiteboard-comms-btn`) and clicks `whiteboard-share-room-btn` (`📢 Chia sẻ cho cả phòng`) -> verify Guest's browser **automatically opens `whiteboard-modal` (`role="dialog" aria-modal="true"`)** without Guest having clicked anything, while background audio continues uninterrupted on both!
+     - Guest clicks `whiteboard-close-btn` to minimize temporarily -> verify `whiteboard-live-shared-banner` appears in Guest's room workspace -> Guest clicks it to re-open the shared Whiteboard!
    - **Mouse + Stylus (`pointerType: 'pen'`) Drawing & Palm-Rejection**:
      - Host draws a freehand stroke with mouse on `whiteboard-canvas` -> verify stroke element syncs in real time to Guest's board state.
      - Guest enables `whiteboard-pen-only-toggle` (`Chỉ bút cảm ứng`), dispatches a `'touch'` drag on `whiteboard-canvas` (verify NO stray stroke is added — palm rejected!), then dispatches a `'pen'` stylus stroke with variable `pressure` (`0.3` -> `0.85`) -> verify the stylus stroke is drawn and synced to Host!

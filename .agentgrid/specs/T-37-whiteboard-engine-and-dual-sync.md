@@ -119,7 +119,12 @@ export interface RoomWhiteboardState {
   activePageId: string;
   pages: WhiteboardPage[];
   background: WhiteboardBackground;
-  /** When true, only Host/DJ can draw/edit/clear/switch pages (members can still view & upvote sticky cards). Default false. */
+  /** When true, the whiteboard is actively shared/presented to the whole room so every member sees it automatically. Default false. */
+  isShared: boolean;
+  sharedBy?: string | null;
+  sharedByUserId?: string | null;
+  sharedAt?: number | null;
+  /** When false (default), everyone in the room can draw & collaborate ("Cho phép mọi người cùng tham gia"). When true, only Host/DJ/active sharer can draw/edit (members can still view & upvote sticky cards). */
   locked: boolean;
   presenterName?: string | null;
   updatedAt: number;
@@ -138,7 +143,7 @@ export interface RoomWhiteboardState {
   - `WhiteboardPageSelectPayload { pageId: string }`
   - `WhiteboardPageDeletePayload { pageId: string }`
   - `WhiteboardClearPagePayload { pageId?: string }`
-  - `WhiteboardSetConfigPayload { locked?: boolean; background?: WhiteboardBackground; presenterName?: string | null }`
+  - `WhiteboardSetConfigPayload { isShared?: boolean; locked?: boolean; background?: WhiteboardBackground; presenterName?: string | null }`
   - `WhiteboardCursorPayload { pageId: string; x: number; y: number; tool?: 'cursor' | 'laser' | 'pen'; isDrawing?: boolean; pointerType?: 'mouse' | 'pen' | 'touch'; color?: string }`
   - `WhiteboardCursorBroadcastPayload extends WhiteboardCursorPayload { socketId: string; userId: string; nickname: string; updatedAt: number }`
   - `WhiteboardActionAck { ok: boolean; whiteboard?: RoomWhiteboardState; element?: WhiteboardElement; removedElementId?: string; error?: string }`
@@ -173,8 +178,8 @@ Create `src/shared/whiteboardEngine.ts` (isomorphic TypeScript safe in both Node
 
 2. **Defaults, Cloning & Point Simplification**:
    - `createDefaultWhiteboardPage(index?: number, nowMs?: number): WhiteboardPage` (default `id: 'page-1'`, `title: 'Trang 1'`).
-   - `createDefaultRoomWhiteboard(nowMs?: number): RoomWhiteboardState` (1 initial page `'page-1'` titled `'Trang 1'`, `activePageId: 'page-1'`, `background: 'dark-grid'`, `locked: false`, `presenterName: null`).
-   - `cloneRoomWhiteboard(state?: RoomWhiteboardState | null, nowMs?: number): RoomWhiteboardState` (deep clones pages, elements, points, and votes; normalizes missing/malformed state safely to defaults).
+   - `createDefaultRoomWhiteboard(nowMs?: number): RoomWhiteboardState` (1 initial page `'page-1'` titled `'Trang 1'`, `activePageId: 'page-1'`, `background: 'dark-grid'`, `isShared: false`, `sharedBy: null`, `sharedByUserId: null`, `sharedAt: null`, `locked: false`, `presenterName: null`).
+   - `cloneRoomWhiteboard(state?: RoomWhiteboardState | null, nowMs?: number): RoomWhiteboardState` (deep clones pages, elements, points, and votes; normalizes missing/malformed state safely to defaults, including `isShared: Boolean(state?.isShared)`).
    - `simplifyStrokePoints(points: WhiteboardPoint[], minDist = 1.2, maxPoints = MAX_POINTS_PER_STROKE): WhiteboardPoint[]`:
      - Filters non-finite points, clamps `x` and `y` to `[WHITEBOARD_COORD_MIN, WHITEBOARD_COORD_MAX]` rounded to 1 decimal (`Math.round(v * 10) / 10`), clamps optional `p` to `[0.05, 1]` rounded to 2 decimals.
      - Drops consecutive points closer than `minDist` (always preserving the first and last point; single-dot taps with 1 point are preserved so dots render!).
@@ -182,9 +187,9 @@ Create `src/shared/whiteboardEngine.ts` (isomorphic TypeScript safe in both Node
 
 3. **Permissions (`canEditWhiteboard`)**:
    - `export interface WhiteboardCaller { userId: string; nickname: string; role: ParticipantRole }`
-   - `canEditWhiteboard(state: RoomWhiteboardState, role: ParticipantRole): { ok: true } | { ok: false; error: string }`:
-     - When `!state.locked`: returns `{ ok: true }` for `'host'`, `'dj'`, and `'member'`.
-     - When `state.locked`: returns `{ ok: true }` for `'host'` and `'dj'`, and `{ ok: false, error: 'Bảng trắng đang khoá — chỉ Chủ phòng hoặc DJ mới được vẽ và chỉnh sửa.' }` for `'member'`.
+   - `canEditWhiteboard(state: RoomWhiteboardState, role: ParticipantRole, callerUserId?: string): { ok: true } | { ok: false; error: string }`:
+     - When `!state.locked`: returns `{ ok: true }` for `'host'`, `'dj'`, and `'member'` (everyone can draw & exchange ideas directly on the shared board!).
+     - When `state.locked`: returns `{ ok: true }` for `'host'`, `'dj'`, AND the active board sharer (`Boolean(callerUserId && state.isShared && state.sharedByUserId === callerUserId)`), and `{ ok: false, error: 'Bảng trắng đang khoá — chỉ Chủ phòng, DJ hoặc người chia sẻ mới được vẽ và chỉnh sửa.' }` for other `'member'` participants.
 
 4. **Authoritative Reducers** (used identically by `RoomStore` and `P2PRoomCoordinator`):
    - `applyWhiteboardElementUpsert(current, caller: WhiteboardCaller, payload: unknown, nowMs?: number)`:
@@ -225,9 +230,16 @@ Create `src/shared/whiteboardEngine.ts` (isomorphic TypeScript safe in both Node
    - `applyWhiteboardClearPage(current, caller: WhiteboardCaller, payload?: unknown, nowMs?: number)`:
      - Checks `canEditWhiteboard(current, caller.role)`. Clears `elements = []` on target page.
    - `applyWhiteboardSetConfig(current, caller: WhiteboardCaller, payload: unknown, nowMs?: number)`:
-     - If `payload.locked !== undefined` and `payload.locked !== current.locked`: requires `caller.role === 'host' || caller.role === 'dj'` (otherwise `{ ok: false, error: 'Chỉ Chủ phòng hoặc DJ mới được khoá/mở khoá bảng trắng.' }`).
-     - If `payload.background !== undefined`: checks `canEditWhiteboard` (using new lock state if unlocking), validates `background` in `'dark-grid' | 'light-grid' | 'plain-dark' | 'plain-light'`.
+     - **Room-Wide Share (`payload.isShared`)**:
+       - When `payload.isShared === true`: allowed when `!current.locked` (any participant in an open meeting can share the board to everyone!) OR when `caller.role === 'host' || caller.role === 'dj'` OR `current.sharedByUserId === caller.userId`. Sets `isShared = true`, `sharedBy = caller.nickname`, `sharedByUserId = caller.userId`, `sharedAt = nowMs` (always updated when starting a share or taking over share so teammates' UI auto-opens the shared board), and defaults `presenterName = caller.nickname` if not specified.
+       - When `payload.isShared === false`: allowed for `caller.role === 'host' || caller.role === 'dj'` OR the active sharer (`current.sharedByUserId === caller.userId`), returning `{ ok: false, error: 'Chỉ Chủ phòng, DJ hoặc người đang chia sẻ mới được dừng chia sẻ bảng trắng.' }` otherwise. Clears `isShared = false`, `sharedBy = null`, `sharedByUserId = null`, `sharedAt = null`, `presenterName = null`.
+     - **Allow Others to Collaborate (`payload.locked`)**:
+       - If `payload.locked !== undefined` and `payload.locked !== current.locked`: allowed for `caller.role === 'host' || caller.role === 'dj'` OR the active sharer (`Boolean(nextIsShared && nextSharedByUserId === caller.userId)`), returning `{ ok: false, error: 'Chỉ Chủ phòng, DJ hoặc người đang chia sẻ mới được đổi quyền tham gia vẽ trên bảng trắng.' }` otherwise.
+     - If `payload.background !== undefined`: checks `canEditWhiteboard` (using new lock/share state), validates `background` in `'dark-grid' | 'light-grid' | 'plain-dark' | 'plain-light'`.
      - If `payload.presenterName !== undefined`: checks `canEditWhiteboard`, sets `presenterName`.
+     - Also returns `shareTransition?: 'started' | 'stopped' | null` so `RoomStore` and `P2PRoomCoordinator` can broadcast a room `system` `ChatMessage`:
+       - On `'started'`: if `!next.locked`, `"🎨 <nickname> đang chia sẻ Bảng trắng tương tác — mọi người đều thấy và có thể cùng tham gia vẽ, trao đổi ngay trên bảng!"`; if `next.locked`, `"🎨 <nickname> đang chia sẻ Bảng trắng tương tác cho cả phòng cùng xem."`
+       - On `'stopped'`: `"📋 <nickname> đã kết thúc phiên chia sẻ Bảng trắng."`
    - `sanitizeWhiteboardCursor(caller: { socketId: string; userId: string; nickname: string }, payload: unknown, nowMs?: number): WhiteboardCursorBroadcastPayload | null`:
      - Validates finite `x, y` clamped to `[WHITEBOARD_COORD_MIN, WHITEBOARD_COORD_MAX]`, `pageId` non-empty string, `tool` in `'cursor' | 'laser' | 'pen'`, optional `pointerType` in `'mouse' | 'pen' | 'touch'`, optional `isDrawing`, sanitized `color`. Returns `null` if malformed.
    - `formatWhiteboardIdeasForMeetingNotes(state: RoomWhiteboardState): string`:
