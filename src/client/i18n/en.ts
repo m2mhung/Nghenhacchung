@@ -686,4 +686,9 @@ export const EN: Record<string, string> = {
   '✍️ Ghi chú': '✍️ Note',
   '🎙 Giọng nói': '🎙 Speech',
   'Thêm ghi chú': 'Add note',
+  'Trò chuyện & Tương tác': 'Chat & reactions',
+  'Ẩn Chat': 'Hide chat',
+  'Vào Voice': 'Join voice',
+  'Loa': 'Speaker',
+  'Đã ghim thẻ tệp lên Bảng trắng!': 'File pinned to the whiteboard!',
 };

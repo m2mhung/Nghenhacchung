@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Disc3, Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
+import { usePinFile } from '../whiteboard/collaboration.js';
 import { WhiteboardRoom } from '../whiteboard/index.js';
 import { VaultButton } from '../file-share/TeamFilesVaultModal.js';
 import {
@@ -53,6 +54,7 @@ export function CommsPanel(): React.ReactElement {
     clearMeetingNotes,
     shareTeamFile,
   } = useRoom();
+  const pinFile = usePinFile();
   const { isSleeping } = useSleepTimer();
 
   const voice = useVoiceChat();
@@ -646,7 +648,17 @@ export function CommsPanel(): React.ReactElement {
       />
 
       <div className="flex flex-wrap gap-2">
-        <WhiteboardRoom key={room?.roomId} />
+        <WhiteboardRoom key={room?.roomId} comms={{
+          messages: mergedMessages, floatingReactions, shareTeamFile,
+          onSendMessage: handleSendMessage, onSendReaction: handleSendReaction,
+          voice: {
+            inVoice: voice.inVoice, isJoining: voice.isJoining, isMuted: voice.isMuted,
+            isDeafened: voice.isDeafened, connectedCount: voice.connectedCount,
+            speakingSocketIds: voice.speakingSocketIds,
+            onJoinVoice: () => void voice.joinVoice(), onLeaveVoice: voice.leaveVoice,
+            onToggleMute: voice.toggleMute, onToggleDeafen: voice.toggleDeafen,
+          },
+        }} />
         <VaultButton key={'files-' + room?.roomId} />
       </div>
       <MeetingMinutesModal
@@ -676,6 +688,7 @@ export function CommsPanel(): React.ReactElement {
 
       {/* Real-Time Text Chat & Quick Reactions */}
       <ChatBox
+        onPinToWhiteboard={pinFile}
         shareTeamFile={shareTeamFile}
         messages={mergedMessages}
         currentUserId={userId}

@@ -1,3 +1,7 @@
+import { ChatBox } from '../comms/ChatBox.js';
+import { ReactionOverlay } from '../comms/ReactionOverlay.js';
+import { QuickVoice, useBoardChat, usePinFile, type WhiteboardCommsBridge } from './collaboration.js';
+export type { WhiteboardCommsBridge } from './collaboration.js';
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -87,7 +91,7 @@ export function WhiteboardLaunchButton({
     </button>
   );
 }
-export function WhiteboardRoom() {
+export function WhiteboardRoom({ comms }: Pick<Props, 'comms'>) {
   const { room } = useRoom(),
     b = room?.whiteboard;
   const [open, setOpen] = useState(() => new URLSearchParams(location.search).get('board') === '1');
@@ -114,15 +118,15 @@ export function WhiteboardRoom() {
           </button>,
           document.body,
         )}
-      <WhiteboardModal open={open} onClose={() => setOpen(false)} />
+      <WhiteboardModal comms={comms} open={open} onClose={() => setOpen(false)} />
     </>
   );
 }
-type Props = { open: boolean; onClose: () => void };
-export function WhiteboardModal({ open, onClose }: Props) {
-  return open ? createPortal(<Studio onClose={onClose} />, document.body) : null;
+type Props = { comms?: WhiteboardCommsBridge; open: boolean; onClose: () => void };
+export function WhiteboardModal({ open, onClose, comms }: Props) {
+  return open ? createPortal(<Studio comms={comms} onClose={onClose} />, document.body) : null;
 }
-function Studio({ onClose }: Pick<Props, 'onClose'>) {
+function Studio({ onClose, comms }: Omit<Props, 'open'>) {
   const r = useRoom(),
     { room, userId } = r,
     b = room?.whiteboard ?? createDefaultRoomWhiteboard(),
@@ -153,6 +157,11 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
         return false;
       }
     });
+  const pin = usePinFile(notify);
+  const messages = comms?.messages ?? room?.messages ?? [];
+  const { chatOpen, setChatOpen, unread, preview } = useBoardChat(messages, userId, r.socket?.id);
+  const voice = comms?.voice;
+  const speaking = voice?.speakingSocketIds.has('local') || !!(r.socket?.id && voice?.speakingSocketIds.has(r.socket.id));
   const stage = useRef<HTMLDivElement>(null),
     dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -192,6 +201,7 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
       if (e.key === 'Escape') {
         e.stopPropagation();
         if (editor) edit(undefined);
+        else if (chatOpen && window.innerWidth < 1024) setChatOpen(false);
         else onClose();
       }
       if (
@@ -252,13 +262,13 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
     >
       <div className="wb-top">
         <div>
-          <b>🎨 {t('Bảng trắng tương tác')}</b>
+          <b>🎨 {t('Bảng trắng')}</b>
           <small>
             #{room?.roomId} · {members.length} {t('trực tuyến')}{' '}
             {statuses.map(([on, label]) => (
               <span key={label} title={t(label)}>
                 {on ? ' ● ' : ' ○ '}
-                {t(label)}
+
               </span>
             ))}
           </small>
@@ -271,15 +281,14 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
         >
           {t(b.isShared ? '🟢 Đang chia sẻ · Dừng' : '📢 Chia sẻ cho cả phòng')}
         </button>
-        <button data-testid="whiteboard-close-btn" onClick={onClose}>
-          ✕ {t(b.isShared ? 'Thu nhỏ' : 'Đóng')}
+        <button
+          data-testid="whiteboard-lock-toggle"
+          disabled={!control}
+          aria-pressed={!b.locked}
+          onClick={() => r.setWhiteboardConfig?.({ locked: !b.locked })}
+        >
+          {t(b.locked ? '🔒 Chỉ người chia sẻ vẽ' : '🤝 Cho phép cùng vẽ & trao đổi')}
         </button>
-      </div>
-      {sender.feedback}
-      <div className="wb-row">
-        {sender.picker}
-        <button data-testid="whiteboard-send-file-btn" disabled={sender.busy} onClick={sender.pick}>📎 {t('Gửi file')}</button>
-        <VaultButton board />
         <button
           data-testid="whiteboard-copy-link-btn"
           onClick={async () => {
@@ -295,86 +304,17 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
         >
           🔗 {t('Link mời Bảng trắng')}
         </button>
-        <button
-          data-testid="whiteboard-lock-toggle"
-          disabled={!control}
-          aria-pressed={!b.locked}
-          onClick={() => r.setWhiteboardConfig?.({ locked: !b.locked })}
-        >
-          {t(b.locked ? '🔒 Chỉ người chia sẻ vẽ' : '🤝 Cho phép cùng vẽ & trao đổi')}
+
+        {voice && <QuickVoice voice={voice} speaking={speaking} />}
+        <button data-testid="whiteboard-chat-toggle-btn" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+          💬 {chatOpen ? t('Ẩn Chat') : 'Chat'}
+          {!chatOpen && unread > 0 && <span data-testid="whiteboard-chat-unread-badge">{unread > 99 ? '99+' : unread}</span>}
         </button>
-        <button
-          data-testid="whiteboard-pen-only-toggle"
-          aria-pressed={penOnly}
-          onClick={() => {
-            toggle(!penOnly);
-            try {
-              localStorage.setItem('nnc_wb_pen_only', String(!penOnly));
-            } catch {
-              /* Restricted storage still allows a session-only preference. */
-            }
-          }}
-        >
-          ✍️ {t('Chỉ bút cảm ứng')}
-        </button>
-        <button
-          data-testid="whiteboard-bg-toggle"
-          disabled={!editable}
-          onClick={() => {
-            const light = b.background.includes('light');
-            setColor(colors[light ? 0 : 7]);
-            void r.setWhiteboardConfig?.({ background: light ? 'dark-grid' : 'light-grid' });
-          }}
-        >
-          {t(b.background.includes('light') ? 'Lưới tối' : 'Lưới sáng')}
-        </button>
-        <button
-          data-testid="whiteboard-export-png-btn"
-          onClick={() => {
-            const a = document.createElement('a');
-            a.download =
-              'bang-trang-' + room?.roomId + '-trang-' + (b.pages.indexOf(page) + 1) + '.png';
-            a.href = exportWhiteboardPageToPngDataUrl(page, b.background);
-            a.click();
-          }}
-        >
-          📷 {t('Lưu ảnh PNG')}
-        </button>
-        <button
-          data-testid="whiteboard-push-to-minutes-btn"
-          disabled={!b.pages.some((p) => p.elements.some((e) => e.kind === 'sticky'))}
-          onClick={async () => {
-            const ack = await r.addMeetingTranscriptEntry?.({
-              text: formatWhiteboardIdeasForMeetingNotes(b),
-              source: 'manual',
-            });
-            notify(
-              t(
-                ack?.ok
-                  ? 'Đã đẩy thẻ ý tưởng & hỏi đáp sang Biên bản họp!'
-                  : 'Không thể lưu biên bản',
-              ),
-            );
-          }}
-        >
-          📋 {t('Đẩy sang Biên bản')}
-        </button>
-        <button
-          disabled={!editable}
-          data-testid="whiteboard-clear-btn"
-          onClick={() => {
-            if (confirm) void r.clearWhiteboardPage?.(pageId);
-            setConfirm(!confirm);
-          }}
-        >
-          {t(confirm ? 'Xác nhận xoá?' : 'Xoá trang')}
+        <button data-testid="whiteboard-close-btn" onClick={onClose}>
+          ✕ {t(b.isShared ? 'Thu nhỏ' : 'Đóng')}
         </button>
       </div>
-      {!editable && (
-        <div data-testid="whiteboard-locked-banner">
-          {t('Đang ở chế độ xem thuyết trình — bạn vẫn có thể bình chọn 👍 các thẻ ý kiến')}
-        </div>
-      )}
+      {sender.feedback}
       <div className="wb-row">
         {(Object.keys(tools) as Tool[]).map((k) => {
           const Icon = icons[k];
@@ -424,7 +364,84 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
             <i style={{ height: n, width: n }} />
           </button>
         ))}
+        <span className="wb-divider" />
+        <button
+          data-testid="whiteboard-pen-only-toggle"
+          aria-pressed={penOnly}
+          onClick={() => {
+            toggle(!penOnly);
+            try {
+              localStorage.setItem('nnc_wb_pen_only', String(!penOnly));
+            } catch {
+              /* Restricted storage still allows a session-only preference. */
+            }
+          }}
+        >
+          ✍️ {t('Chỉ bút cảm ứng')}
+        </button>
+        <button
+          data-testid="whiteboard-bg-toggle"
+          disabled={!editable}
+          onClick={() => {
+            const light = b.background.includes('light');
+            setColor(colors[light ? 0 : 7]);
+            void r.setWhiteboardConfig?.({ background: light ? 'dark-grid' : 'light-grid' });
+          }}
+        >
+          {t(b.background.includes('light') ? 'Lưới tối' : 'Lưới sáng')}
+        </button>
+        {sender.picker}
+        <button data-testid="whiteboard-send-file-btn" disabled={sender.busy} onClick={sender.pick}>📎 {t('Gửi file')}</button>
+        <VaultButton board />
+        <button
+          data-testid="whiteboard-export-png-btn"
+          onClick={() => {
+            const a = document.createElement('a');
+            a.download =
+              'bang-trang-' + room?.roomId + '-trang-' + (b.pages.indexOf(page) + 1) + '.png';
+            a.href = exportWhiteboardPageToPngDataUrl(page, b.background);
+            a.click();
+          }}
+        >
+          📷 {t('Lưu ảnh PNG')}
+        </button>
+        <button
+          data-testid="whiteboard-push-to-minutes-btn"
+          disabled={!b.pages.some((p) => p.elements.some((e) => e.kind === 'sticky'))}
+          onClick={async () => {
+            const ack = await r.addMeetingTranscriptEntry?.({
+              text: formatWhiteboardIdeasForMeetingNotes(b),
+              source: 'manual',
+            });
+            notify(
+              t(
+                ack?.ok
+                  ? 'Đã đẩy thẻ ý tưởng & hỏi đáp sang Biên bản họp!'
+                  : 'Không thể lưu biên bản',
+              ),
+            );
+          }}
+        >
+          📋 {t('Đẩy sang Biên bản')}
+        </button>
+        <button
+          disabled={!editable}
+          data-testid="whiteboard-clear-btn"
+          onClick={() => {
+            if (confirm) void r.clearWhiteboardPage?.(pageId);
+            setConfirm(!confirm);
+          }}
+        >
+          {t(confirm ? 'Xác nhận xoá?' : 'Xoá trang')}
+        </button>
       </div>
+      <div className="wb-body">
+      <div className="wb-main">
+      {!editable && (
+        <div data-testid="whiteboard-locked-banner">
+          {t('Đang ở chế độ xem thuyết trình — bạn vẫn có thể bình chọn 👍 các thẻ ý kiến')}
+        </div>
+      )}
       <div className="wb-stage" ref={stage}>
         <Board
           key={pageId}
@@ -444,8 +461,11 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
           />
         )}
         {toast && <div role="status">{toast}</div>}
+        {!chatOpen && preview && <button className="wb-preview" data-testid="whiteboard-chat-preview-toast" onClick={() => setChatOpen(true)}>
+          <span className="truncate">{preview.senderName}: {preview.text}</span>
+        </button>}
       </div>
-      <div className="wb-row">
+      <div className="wb-row wb-bottom">
         {(Object.keys(categories) as (keyof typeof categories)[]).map((category) => (
           <button
             key={category}
@@ -494,6 +514,27 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
             {t('Xoá trang hiện tại')}
           </button>
         )}
+      </div>
+      </div>
+      {chatOpen && <>
+        <div className="wb-backdrop" data-testid="whiteboard-chat-backdrop" onClick={() => setChatOpen(false)} />
+        <aside className="wb-chat-sidebar" data-testid="whiteboard-chat-sidebar"
+          onDrop={e => e.stopPropagation()} onPaste={e => e.stopPropagation()} onDragOver={e => e.stopPropagation()}>
+          <header><b>💬 {t('Trò chuyện & Tương tác')}</b>
+            <button data-testid="whiteboard-chat-collapse-btn" aria-label={t('Thu gọn')} onClick={() => setChatOpen(false)}>✕</button>
+          </header>
+          <div className="wb-members">
+            {voice?.inVoice && <span>🎙 {voice.connectedCount + 1}</span>}
+            {members.map(m => <span key={m.socketId || m.userId} className={(m.userId === userId ? speaking : voice?.speakingSocketIds.has(m.socketId)) ? 'wb-speaking' : ''}>{m.inVoice ? '🎙 ' : '● '}{m.nickname}</span>)}
+          </div>
+          <ReactionOverlay reactions={comms?.floatingReactions ?? []} />
+          <ChatBox compact testIdPrefix="whiteboard-" messages={messages} currentUserId={userId}
+            currentSocketId={r.socket?.id} shareTeamFile={comms?.shareTeamFile ?? r.shareTeamFile}
+            onPinToWhiteboard={editable ? pin : undefined}
+            onSendMessage={comms?.onSendMessage ?? (text => r.socket?.emit('chat:send', { text }))}
+            onSendReaction={comms?.onSendReaction ?? (emoji => r.socket?.emit('chat:react', { emoji }))} />
+        </aside>
+      </>}
       </div>
     </div>
   );
