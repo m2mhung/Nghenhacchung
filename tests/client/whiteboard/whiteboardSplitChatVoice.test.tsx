@@ -101,7 +101,6 @@ it('opens a mobile drawer with standalone socket fallback and dismisses it befor
 it('resizes with pointer capture, clamps, snaps closed and restores the preferred width', () => {
   localStorage.setItem('nnc_wb_chat_width', 'invalid');
   render(<WhiteboardModal open onClose={close}/>);
-  click('chat-toggle-btn');
   const bar = get('split-resizer');
   const sidebar = get('chat-sidebar');
   expect(sidebar.style.width).toBe('336px');
@@ -129,7 +128,6 @@ it('resizes with pointer capture, clamps, snaps closed and restores the preferre
 it('loads the saved width, adapts to the viewport and supports keyboard and double-click reset', () => {
   localStorage.setItem('nnc_wb_chat_width', '560');
   render(<WhiteboardModal open onClose={close}/>);
-  click('chat-toggle-btn');
   const bar = get('split-resizer');
   expect(bar.getAttribute('aria-valuenow')).toBe('560');
   vi.stubGlobal('innerWidth', 1024);
