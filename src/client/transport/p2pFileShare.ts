@@ -1,3 +1,4 @@
+import { validateTeamFileMeta } from '../../shared/teamFileValidation.js';
 import type {
   P2PFileChunkMessage,
   P2PFileCompleteMessage,
@@ -5,6 +6,8 @@ import type {
   P2PFileProtocolMessage,
 } from './types.js';
 
+export const P2P_SHARED_FILE_SCHEME = 'p2p-file://';
+export const P2P_FILE_READY_EVENT = 'nnc:p2p-file-ready';
 export const P2P_AUDIO_SCHEME = 'p2p-audio://';
 export const P2P_FILE_CHUNK_BYTES = 64 * 1024; // 64 KB chunks
 export const P2P_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB cap
@@ -23,6 +26,7 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
 
 declare global {
   interface Window {
+    __nncResolveP2PFileUrl?: (url: string) => string | null | undefined;
     __nncResolveP2PAudioUrl?: (url: string) => string | null | undefined;
   }
 }
@@ -215,6 +219,23 @@ export class P2PFileShareController {
     return Array.from(this.filesByCanonicalUrl.values());
   }
 
+  public async registerAndBroadcastSharedFile(file: File | Blob, explicitName?: string) {
+    const validated = validateTeamFileMeta({
+      fileName: explicitName ?? (file as File).name, sizeBytes: file.size, mimeType: file.type,
+    });
+    if (!validated.ok) return validated;
+    const fileId = Date.now().toString(36) + '-' + randomShortHex(8);
+    const fileName = validated.sanitizedFileName;
+    const slug = fileName.slice(0, -validated.ext.length).replace(/[^\w-]+/g, '-') + validated.ext;
+    const bytes = await readBlobAsUint8Array(file);
+    const stored = this.storeCompleteBytes({
+      fileId, fileName, title: fileName, bytes, mimeType: validated.mimeType,
+      canonicalUrl: P2P_SHARED_FILE_SCHEME + fileId + '/' + slug,
+    });
+    this.transmitStoredFile(stored);
+    return { ok: true, file: stored, validated } as const;
+  }
+
   public async registerAndBroadcastFile(
     file: File | Blob,
     explicitName?: string
@@ -337,6 +358,15 @@ export class P2PFileShareController {
     }
 
     if (msg.kind === 'file:meta') {
+      if (typeof msg.canonicalUrl !== 'string' || !Number.isSafeInteger(msg.totalBytes) ||
+          msg.totalChunks !== Math.ceil(msg.totalBytes / P2P_FILE_CHUNK_BYTES)) return;
+      if (msg.canonicalUrl.startsWith(P2P_SHARED_FILE_SCHEME)) {
+        const meta = validateTeamFileMeta({ fileName: msg.fileName, sizeBytes: msg.totalBytes });
+        if (!meta.ok || meta.mimeType !== msg.mimeType || meta.sanitizedFileName !== msg.fileName ||
+            !msg.canonicalUrl.endsWith(meta.ext)) return;
+      } else if (!msg.canonicalUrl.startsWith(P2P_AUDIO_SCHEME) || !/^audio\//i.test(msg.mimeType)) {
+        return;
+      }
       if (msg.totalBytes > P2P_MAX_UPLOAD_BYTES || msg.totalBytes < 0 || msg.totalChunks < 1) {
         return;
       }
@@ -414,7 +444,10 @@ export class P2PFileShareController {
     const copyBytes = new Uint8Array(copyBuffer);
     copyBytes.set(params.bytes);
 
-    const blob = new Blob([copyBuffer], { type: params.mimeType });
+    // A blob URL inherits our origin. Never open active document formats inline.
+    const blobType = ['image/svg+xml', 'application/xml'].includes(params.mimeType)
+      ? 'application/octet-stream' : params.mimeType;
+    const blob = new Blob([copyBuffer], { type: blobType });
     const { blobUrl, revokable } = createBlobUrlSafe(blob, params.fileId);
 
     const stored: StoredP2PAudioFile = {
@@ -431,6 +464,12 @@ export class P2PFileShareController {
 
     this.filesByCanonicalUrl.set(params.canonicalUrl, stored);
     this.canonicalByBlobUrl.set(blobUrl, params.canonicalUrl);
+    if (typeof window !== 'undefined') {
+      const { canonicalUrl, blobUrl, fileName, mimeType, bytes } = stored;
+      window.dispatchEvent(new CustomEvent(P2P_FILE_READY_EVENT, {
+        detail: { canonicalUrl, blobUrl, fileName, mimeType, sizeBytes: bytes.byteLength },
+      }));
+    }
     return stored;
   }
 
@@ -510,6 +549,10 @@ function ensureGlobalP2PFetchInterceptor(): void {
   if (typeof globalThis.fetch !== 'function') return;
 
   if (typeof window !== 'undefined') {
+    window.__nncResolveP2PFileUrl = (url) => {
+      const result = resolveAcrossControllers(url);
+      return result === url && /^p2p-(file|audio):/.test(url) ? null : result;
+    };
     window.__nncResolveP2PAudioUrl = resolveAcrossControllers;
   }
 
@@ -539,7 +582,7 @@ function ensureGlobalP2PFetchInterceptor(): void {
         pathname = rawUrl;
       }
 
-      const uploadMatch = /^\/api\/rooms\/([^/]+)\/upload\/?$/i.exec(pathname);
+      const uploadMatch = /^\/api\/rooms\/([^/]+)\/(upload|share-file)\/?$/i.exec(pathname);
       if (uploadMatch) {
         const roomId = decodeURIComponent(uploadMatch[1]);
         const headers = new Headers(init?.headers);
@@ -565,6 +608,15 @@ function ensureGlobalP2PFetchInterceptor(): void {
 
           const explicitName =
             typeof (fileEntry as File).name === 'string' ? (fileEntry as File).name : undefined;
+          if (uploadMatch[2].toLowerCase() === 'share-file') {
+            const result = await controller.registerAndBroadcastSharedFile(fileEntry as Blob, explicitName);
+            if (!result.ok) return Response.json(result, { status: result.statusCode });
+            const { canonicalUrl, fileName, mimeType, bytes } = result.file;
+            return Response.json({
+              ok: true, url: canonicalUrl, fileName, mimeType, sizeBytes: bytes.byteLength,
+              fileKind: result.validated.fileKind,
+            }, { status: 201 });
+          }
           const result = await controller.registerAndBroadcastFile(fileEntry as Blob, explicitName);
           if (!result.ok) {
             return Response.json({ ok: false, error: result.error }, { status: result.statusCode });

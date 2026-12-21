@@ -1,3 +1,4 @@
+import type { FileShareSendAck, ShareTeamFileResponse, ServerToClientEvents as RoomEvents } from '../../shared/types.js';
 import React, {
   createContext,
   useCallback,
@@ -70,6 +71,7 @@ export interface RoomContextValue {
   rttMs: number;
   audioDuckingFactor: number;
   setAudioDuckingFactor: (factor: number) => void;
+  shareTeamFile?: (file: File, comment?: string) => Promise<FileShareSendAck>;
   joinRoom: (
     targetRoomId: string,
     displayNickname: string
@@ -294,9 +296,15 @@ export function RoomProvider({
       setRoom((prev) => (prev ? { ...prev, playback } : prev));
     };
 
+    const handleFileShared: RoomEvents['file:shared'] = ({ message, sharedFiles }) => {
+      handleChatMessage(message);
+      setRoom(prev => prev && prev.roomId === message.roomId ? { ...prev, sharedFiles } : prev);
+    };
+
     const handleChatMessage = (msg: ChatMessage) => {
       setRoom((prev) => {
         if (!prev) return prev;
+        if (prev.roomId !== msg.roomId) return prev;
         if (prev.messages.some((m) => m.id === msg.id)) return prev;
         const nextMessages = [...prev.messages, msg].slice(-100);
         return { ...prev, messages: nextMessages };
@@ -329,6 +337,7 @@ export function RoomProvider({
     sock.on('room:theme', handleRoomTheme);
     sock.on('queue:updated', handleQueueUpdated);
     sock.on('playback:updated', handlePlaybackUpdated);
+    sock.on('file:shared', handleFileShared);
     sock.on('chat:message', handleChatMessage);
     sock.on('tab-audio:started', handleTabStarted);
     sock.on('tab-audio:stopped', handleTabStopped);
@@ -357,6 +366,7 @@ export function RoomProvider({
       sock.off('room:theme', handleRoomTheme);
       sock.off('queue:updated', handleQueueUpdated);
       sock.off('playback:updated', handlePlaybackUpdated);
+      sock.off('file:shared', handleFileShared);
       sock.off('chat:message', handleChatMessage);
       sock.off('tab-audio:started', handleTabStarted);
       sock.off('tab-audio:stopped', handleTabStopped);
@@ -385,6 +395,34 @@ export function RoomProvider({
       // ignore URL replace errors in synthetic test environments
     }
   }, []);
+
+  const shareTeamFile = useCallback(async (file: File, comment?: string): Promise<FileShareSendAck> => {
+    const activeRoomId = activeJoinRef.current?.roomId;
+    if (!socket?.connected || !activeRoomId) return { ok: false, error: 'Chưa tham gia phòng.' };
+    const senderId = socket.id;
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const response = await fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/share-file', {
+        method: 'POST', headers: { 'x-nnc-socket-id': senderId ?? '' }, body,
+      });
+      const data: ShareTeamFileResponse = await response.json();
+      const { url, fileName, mimeType, sizeBytes, fileKind } = data;
+      if (!response.ok || !data.ok || !url || !fileName || !mimeType || !sizeBytes ||
+          !socket.connected || senderId !== socket.id || activeJoinRef.current?.roomId !== activeRoomId) {
+        return { ok: false, error: data.error ?? 'Không thể chia sẻ tệp.' };
+      }
+      return new Promise(resolve => {
+        const timer = setTimeout(() => resolve({ ok: false, error: 'Hết thời gian chờ.' }), 15000);
+        socket.emit('file:share', { url, fileName, mimeType, sizeBytes, fileKind, comment }, ack => {
+          clearTimeout(timer);
+          resolve(ack);
+        });
+      });
+    } catch {
+      return { ok: false, error: 'Không thể tải tệp lên.' };
+    }
+  }, [socket]);
 
   const joinRoom = useCallback(
     async (
@@ -884,6 +922,7 @@ export function RoomProvider({
       rttMs,
       audioDuckingFactor: audioDuckingFactorState,
       setAudioDuckingFactor,
+      shareTeamFile,
       joinRoom,
       createRoom,
       leaveRoom,
@@ -921,6 +960,7 @@ export function RoomProvider({
       rttMs,
       audioDuckingFactorState,
       setAudioDuckingFactor,
+      shareTeamFile,
       joinRoom,
       createRoom,
       leaveRoom,

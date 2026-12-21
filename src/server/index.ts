@@ -1,3 +1,4 @@
+import { TEAM_FILE_MAX_BYTES, validateTeamFileMeta } from '../shared/teamFileValidation.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -150,6 +151,14 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
   // Uploaded local audio files with HTTP Range support
   app.use(
     '/uploads',
+    (req, res, next) => {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.query.download === '1' || !/\.(png|jpe?g|gif|webp|bmp|pdf|mp3|wav|m4a|ogg|aac|flac|opus|weba|mp4|webm|mov)$/i.test(req.path)) {
+        res.setHeader('Content-Disposition', 'attachment');
+      }
+      next();
+    },
     express.static(uploadsDir, {
       acceptRanges: true,
       setHeaders: (res) => {
@@ -158,6 +167,43 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       },
     })
   );
+
+  const teamUpload = multer({
+    storage: multer.diskStorage({
+      destination: uploadsDir,
+      filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname)),
+    }),
+    // Busboy signals the limit at equality. Validate the inclusive maximum below.
+    limits: { fileSize: TEAM_FILE_MAX_BYTES + 1, files: 1 },
+    fileFilter: (_req, file, cb) => {
+      const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      const fileName = decoded.includes('�') ? file.originalname : decoded;
+      const meta = validateTeamFileMeta({ fileName, sizeBytes: 1 });
+      if (!meta.ok) return cb(new Error(meta.error));
+      file.originalname = meta.sanitizedFileName;
+      cb(null, true);
+    },
+  }).single('file');
+
+  app.post('/api/rooms/:roomId/share-file', (req, res) => {
+    teamUpload(req, res, (err) => {
+      if (err || !req.file) {
+        const large = err?.code === 'LIMIT_FILE_SIZE';
+        return res.status(large ? 413 : 400).json({
+          ok: false, error: large ? 'Tệp vượt quá dung lượng tối đa 25MB.' : 'Tệp không hợp lệ.',
+        });
+      }
+      const meta = validateTeamFileMeta({ fileName: req.file.originalname, sizeBytes: req.file.size });
+      if (!meta.ok) {
+        fs.unlink(req.file.path, () => {});
+        return res.status(meta.statusCode).json({ ok: false, error: meta.error });
+      }
+      return res.status(201).json({
+        ok: true, url: '/uploads/' + req.file.filename, fileName: meta.sanitizedFileName,
+        mimeType: meta.mimeType, sizeBytes: req.file.size, fileKind: meta.fileKind,
+      });
+    });
+  });
 
   // Configure multer for local audio uploads (max 30MB)
   const storage = multer.diskStorage({
@@ -742,6 +788,15 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       }
       socket.to(roomId).emit('library:sync', payload);
       ack?.({ ok: true });
+    });
+
+    socket.on('file:share', (payload, ack) => {
+      const res = roomStore.shareFile(socket.id, payload);
+      if (!res) return ack?.({ ok: false, error: 'Không thể chia sẻ tệp.' });
+      const { file, message, sharedFiles } = res;
+      io.to(res.roomId).emit('chat:message', message);
+      io.to(res.roomId).emit('file:shared', { file, message, sharedFiles });
+      ack?.({ ok: true, file, message, sharedFiles });
     });
 
     socket.on('chat:send', (payload, ack) => {

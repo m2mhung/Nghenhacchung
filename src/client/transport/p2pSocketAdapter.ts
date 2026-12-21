@@ -1,3 +1,5 @@
+import { cloneChatMessage, makeTeamShare, MAX_ROOM_SHARED_FILES } from '../../shared/teamFileValidation.js';
+import type { SharedFileAttachment } from '../../shared/types.js';
 import { canonicalSoundCloudUrl, isReservedSoundCloudPath, SOUNDCLOUD_HOSTS, SOUNDCLOUD_ROUTE_ERROR } from '../../shared/soundCloudLinks.js';
 import type { TypedClientSocket } from '../context/RoomContext.js';
 import {
@@ -487,7 +489,8 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
       anchorTimestampMs: snap.playback.anchorTimestampMs ?? snap.playback.updatedAtServerMs,
       currentTrack: snap.playback.currentTrack ? { ...snap.playback.currentTrack } : null,
     },
-    messages: snap.messages.map((m) => ({ ...m })),
+    sharedFiles: (snap.sharedFiles ?? []).map(file => ({ ...file })),
+    messages: snap.messages.map(cloneChatMessage),
     activeTabStreamerSocketId: snap.activeTabStreamerSocketId,
     meetingNotes: cloneRoomMeetingNotes(snap.meetingNotes, snap.name),
     whiteboard: cloneRoomWhiteboard(snap.whiteboard),
@@ -1991,6 +1994,7 @@ interface CoordinatorState {
   participants: Map<string, Participant>;
   queue: RoomSnapshot['queue'];
   playback: PlaybackState;
+  sharedFiles: SharedFileAttachment[];
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
   meetingNotes: RoomMeetingNotesState;
@@ -2033,7 +2037,8 @@ export class P2PRoomCoordinator {
             ? { ...seedSnapshot.playback.currentTrack }
             : null,
         },
-        messages: seedSnapshot.messages.map((m) => ({ ...m })),
+        sharedFiles: (seedSnapshot.sharedFiles ?? []).map(file => ({ ...file })),
+        messages: seedSnapshot.messages.map(cloneChatMessage),
         activeTabStreamerSocketId: seedSnapshot.activeTabStreamerSocketId,
         meetingNotes: cloneRoomMeetingNotes(seedSnapshot.meetingNotes, seedSnapshot.name),
         whiteboard: cloneRoomWhiteboard(seedSnapshot.whiteboard, now),
@@ -2057,6 +2062,7 @@ export class P2PRoomCoordinator {
           anchorPositionSec: 0,
           anchorTimestampMs: now,
         },
+        sharedFiles: [],
         messages: [],
         activeTabStreamerSocketId: null,
         meetingNotes: createDefaultRoomMeetingNotes(resolvedRoomName),
@@ -2078,7 +2084,8 @@ export class P2PRoomCoordinator {
       participants,
       queue: this.state.queue.map((t) => ({ ...t })),
       playback: this.clonePlayback(),
-      messages: this.state.messages.map((m) => ({ ...m })),
+      sharedFiles: (this.state.sharedFiles ?? []).map(file => ({ ...file })),
+      messages: this.state.messages.map(cloneChatMessage),
       activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
       meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
       whiteboard: cloneRoomWhiteboard(this.state.whiteboard, this.nowFn()),
@@ -2544,6 +2551,22 @@ export class P2PRoomCoordinator {
       playback: this.clonePlayback(),
       queue: this.state.queue.map((t) => ({ ...t })),
     };
+  }
+
+  public shareFile(socketId: string, payload: unknown) {
+    const room = this.state;
+    const participant = room?.participants.get(socketId);
+    if (!room || !participant) return null;
+    const share = makeTeamShare(payload, participant, createUuid(), this.nowFn());
+    if (!share) return null;
+    const { file, text } = share;
+    room.sharedFiles.push(file);
+    if (room.sharedFiles.length > MAX_ROOM_SHARED_FILES) room.sharedFiles.shift();
+    const message = this.appendMessage({
+      senderId: participant.userId, senderName: participant.nickname, kind: 'user',
+      text: text.slice(0, MAX_CHAT_TEXT_LENGTH), attachment: file,
+    });
+    return { roomId: room.roomId, file: { ...file }, message, sharedFiles: room.sharedFiles.map(item => ({ ...item })) };
   }
 
   public addChatMessage(socketId: string, rawText: string): ChatMessage | null {
@@ -3149,7 +3172,7 @@ export class P2PRoomCoordinator {
     senderId: string;
     senderName: string;
     text: string;
-    kind: 'user' | 'system';
+    attachment?: SharedFileAttachment; kind: 'user' | 'system';
   }): ChatMessage {
     const msg: ChatMessage = {
       id: createUuid(),
@@ -3159,12 +3182,13 @@ export class P2PRoomCoordinator {
       text: input.text,
       createdAt: this.nowFn(),
       kind: input.kind,
+      ...(input.attachment && { attachment: input.attachment }),
     };
     this.state.messages.push(msg);
     if (this.state.messages.length > MAX_CHAT_HISTORY) {
       this.state.messages.splice(0, this.state.messages.length - MAX_CHAT_HISTORY);
     }
-    return { ...msg };
+    return cloneChatMessage(msg);
   }
 
   private getParticipantsList(): Participant[] {
@@ -3776,6 +3800,15 @@ export function createP2PSocketAdapter(
           excludeSocketId: senderSocketId,
         });
         return { ok: true };
+      }
+
+      case 'file:share': {
+        const res = hostCoordinator.shareFile(senderSocketId, args[0]);
+        if (!res) return { ok: false, error: 'Không thể chia sẻ tệp.' };
+        const { file, message, sharedFiles } = res;
+        broadcastFromHost('chat:message', message);
+        broadcastFromHost('file:shared', { file, message, sharedFiles });
+        return { ok: true, file, message, sharedFiles };
       }
 
       case 'chat:send': {

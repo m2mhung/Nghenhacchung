@@ -138,7 +138,49 @@ export interface Participant {
   isSharingTabAudio: boolean;
 }
 
+export type SharedFileKind = 'image' | 'document' | 'spreadsheet' | 'presentation' | 'archive' | 'audio' | 'video' | 'code-text';
+
+export interface SharedFileAttachment {
+  id: string;
+  url: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  fileKind: SharedFileKind;
+  uploadedBy: string;
+  uploadedByUserId: string;
+  uploadedAt: number;
+}
+
+export interface ShareTeamFileResponse {
+  ok: boolean;
+  url?: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  fileKind?: SharedFileKind;
+  error?: string;
+}
+
+export interface FileShareSendPayload {
+  url: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  fileKind?: SharedFileKind;
+  comment?: string;
+}
+
+export interface FileShareSendAck {
+  ok: boolean;
+  file?: SharedFileAttachment;
+  message?: ChatMessage;
+  sharedFiles?: SharedFileAttachment[];
+  error?: string;
+}
+
 export interface ChatMessage {
+  attachment?: SharedFileAttachment;
   id: string;
   roomId: string;
   senderId: string;
@@ -319,6 +361,7 @@ export interface RoomSnapshot {
   participants: Participant[];
   queue: TrackItem[];
   playback: PlaybackState;
+  sharedFiles?: SharedFileAttachment[];
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
   meetingNotes?: RoomMeetingNotesState;
@@ -730,6 +773,7 @@ export interface ClientToServerEvents {
 
   'library:sync': (payload: unknown, ack?: (res: { ok: boolean }) => void) => void;
 
+  'file:share': (payload: FileShareSendPayload, ack?: (res: FileShareSendAck) => void) => void;
   'chat:send': (payload: ChatSendPayload, ack?: (res: ChatSendAck) => void) => void;
   'chat:react': (payload: ChatReactPayload, ack?: (res: { ok: boolean; reaction?: ReactionEvent }) => void) => void;
 
@@ -834,6 +878,7 @@ export interface ServerToClientEvents {
   'playback:updated': (playback: PlaybackState) => void;
   'library:sync': (payload: unknown) => void;
 
+  'file:shared': (payload: { file: SharedFileAttachment; sharedFiles: SharedFileAttachment[]; message: ChatMessage }) => void;
   'chat:message': (message: ChatMessage) => void;
   'chat:reaction': (reaction: ReactionEvent) => void;
 

@@ -1,3 +1,5 @@
+import { cloneChatMessage, makeTeamShare, MAX_ROOM_SHARED_FILES } from '../shared/teamFileValidation.js';
+import type { SharedFileAttachment } from '../shared/types.js';
 import crypto from 'node:crypto';
 import {
   applyMeetingClear,
@@ -64,6 +66,7 @@ interface InternalRoom {
   participants: Map<string, Participant>;
   queue: TrackItem[];
   playback: PlaybackState;
+  sharedFiles: SharedFileAttachment[];
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
   meetingNotes: RoomMeetingNotesState;
@@ -209,6 +212,7 @@ export class RoomStore {
         anchorPositionSec: 0,
         anchorTimestampMs: now,
       },
+      sharedFiles: [],
       messages: [],
       activeTabStreamerSocketId: null,
       meetingNotes: createDefaultRoomMeetingNotes(roomName),
@@ -786,6 +790,22 @@ export class RoomStore {
       playback: this.clonePlayback(room.playback),
       queue: room.queue.map((t) => ({ ...t })),
     };
+  }
+
+  public shareFile(socketId: string, payload: unknown) {
+    const room = this.getRoomForSocket(socketId);
+    const participant = room?.participants.get(socketId);
+    if (!room || !participant) return null;
+    const share = makeTeamShare(payload, participant, crypto.randomUUID(), Date.now());
+    if (!share) return null;
+    const { file, text } = share;
+    room.sharedFiles.push(file);
+    if (room.sharedFiles.length > MAX_ROOM_SHARED_FILES) room.sharedFiles.shift();
+    const message = this.appendMessage(room, {
+      senderId: participant.userId, senderName: participant.nickname, kind: 'user',
+      text: text.slice(0, MAX_CHAT_TEXT_LENGTH), attachment: file,
+    });
+    return { roomId: room.roomId, file: { ...file }, message, sharedFiles: room.sharedFiles.map(item => ({ ...item })) };
   }
 
   public addChatMessage(
@@ -1593,7 +1613,7 @@ export class RoomStore {
 
   private appendMessage(
     room: InternalRoom,
-    input: { senderId: string; senderName: string; text: string; kind: 'user' | 'system' }
+    input: { senderId: string; senderName: string; text: string; attachment?: SharedFileAttachment; kind: 'user' | 'system' }
   ): ChatMessage {
     const message: ChatMessage = {
       id: crypto.randomUUID(),
@@ -1603,12 +1623,13 @@ export class RoomStore {
       text: input.text,
       createdAt: Date.now(),
       kind: input.kind,
+      ...(input.attachment && { attachment: input.attachment }),
     };
     room.messages.push(message);
     if (room.messages.length > MAX_CHAT_HISTORY) {
       room.messages.splice(0, room.messages.length - MAX_CHAT_HISTORY);
     }
-    return { ...message };
+    return cloneChatMessage(message);
   }
 
   private getParticipantsList(room: InternalRoom): Participant[] {
@@ -1650,7 +1671,8 @@ export class RoomStore {
       participants,
       queue: room.queue.map((t) => ({ ...t })),
       playback: livePlayback,
-      messages: room.messages.map((m) => ({ ...m })),
+      sharedFiles: (room.sharedFiles ?? []).map(file => ({ ...file })),
+      messages: room.messages.map(cloneChatMessage),
       activeTabStreamerSocketId: room.activeTabStreamerSocketId,
       meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
       whiteboard: cloneRoomWhiteboard(room.whiteboard, now),
