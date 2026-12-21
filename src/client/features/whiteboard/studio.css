@@ -270,6 +270,17 @@
 }
 .wb-main { flex-direction: column; }
 .wb-bottom { border-top: 1px solid #354056; border-bottom: 0; }
+.wb-page-tools { display: contents; }
+@media (max-width: 680px) {
+  .wb-bottom { flex-wrap: wrap; }
+  .wb-page-tools {
+    display: flex;
+    gap: inherit;
+    flex: 0 0 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
 .wb-divider { flex: none; height: 24px; border-left: 1px solid #425169; margin: 0 4px; }
 .wb-split { display: none; }
 @media (min-width: 1024px) {

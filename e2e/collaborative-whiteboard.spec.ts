@@ -138,9 +138,9 @@ async function playing(p: Page) {
   await expect.poll(time).toBeGreaterThan(await time());
 }
 
-async function draw(p: Page, type: 'mouse' | 'touch' | 'pen' = 'mouse') {
+async function draw(p: Page, type: 'mouse' | 'touch' | 'pen' = 'mouse', startX?: number) {
   const box = (await board(p, 'canvas').boundingBox())!;
-  const x = box.x + box.width * (type === 'pen' ? 0.75 : 0.45);
+  const x = box.x + (startX ?? box.width * (type === 'pen' ? 0.75 : 0.45));
   const y = box.y + box.height * (type === 'pen' ? 0.35 : 0.6);
   if (type === 'mouse') {
     await p.mouse.move(x, y);
@@ -221,7 +221,8 @@ test('Split-View preserves ink across resizing, chat, file pins and Voice', asyn
   expect(initial.left.width).toBeGreaterThanOrEqual(850);
   expect(initial.right.width).toBeGreaterThanOrEqual(280);
   await board(host, 'color-4').click();
-  await draw(host);
+  // Draw inside the part of the board visible on both screens.
+  await draw(host, 'mouse', 100);
   await expectInk(guest, [244, 63, 94]);
   const { x, y, width, height } = initial.split;
   await host.mouse.move(x + width / 2, y + height / 2);
