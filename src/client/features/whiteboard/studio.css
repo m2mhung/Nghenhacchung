@@ -1,0 +1,247 @@
+.wb-launch,
+.wb button,
+.wb select,
+.wb input,
+.wb textarea {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 7px 11px;
+  background: #243044;
+  color: #f8fafc;
+  border: 1px solid #425169;
+  border-radius: 10px;
+  font: 600 13px/1.35 system-ui;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wb-launch {
+  background: #193c39;
+  color: #bcffdf;
+  border-color: #337568;
+  flex-shrink: 0;
+}
+.wb-launch i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #72ffba;
+  margin-left: 6px;
+  animation: wb-pulse 1.6s infinite alternate;
+}
+@keyframes wb-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
+.wb-live {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  white-space: normal;
+  width: min(96%, 600px);
+}
+.wb {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  flex-direction: column;
+  background: #121b2b;
+  color: #f8fafc;
+  font: 14px/1.4 system-ui;
+  outline: none;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+.wb-row,
+.wb-top {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 5px 12px;
+  border-bottom: 1px solid #354056;
+  flex: none;
+}
+.wb-top > div {
+  margin-right: auto;
+}
+.wb-top b {
+  font-size: 18px;
+}
+.wb small {
+  display: block;
+  font-size: 12px;
+  color: #c7d3e6;
+}
+.wb button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+}
+.wb button:hover,
+.wb-launch:hover {
+  border-color: #6ee7be;
+}
+.wb button[aria-pressed='true'],
+.wb button.wb-primary {
+  color: #082c26;
+  background: #74ebc8;
+  border-color: #74ebc8;
+}
+.wb button:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.wb button i {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px #8191a7;
+}
+.wb-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+}
+.wb canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.wb-input,
+.wb-remote,
+.wb [role='status'] {
+  position: absolute;
+  pointer-events: none;
+  background: #243044;
+  padding: 5px 10px;
+  border-radius: 7px;
+  z-index: 5;
+}
+.wb-input {
+  right: 8px;
+  bottom: 8px;
+}
+.wb-remote {
+  background: #563ca0;
+}
+.wb-remote i {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: crimson;
+  box-shadow: 0 0 12px #ff355a;
+}
+.wb [role='status'] {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.wb-card,
+.wb-editor {
+  position: absolute;
+  padding: 12px;
+  border-radius: 12px;
+  box-shadow: 0 6px 20px #0003;
+  transform-origin: 0 0;
+  overflow-wrap: anywhere;
+  color: #111827;
+}
+.wb-card strong {
+  display: block;
+  line-height: 44px;
+  user-select: none;
+}
+.wb-card small {
+  color: #374151;
+}
+.wb-copy {
+  white-space: pre-wrap;
+  max-height: 110px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.wb-card button,
+.wb-card input {
+  background: #ffffffad;
+  color: #111827;
+  border: 1px solid #11182740;
+  margin: 2px;
+  padding: 6px;
+}
+.wb-card form {
+  display: flex;
+}
+.wb-card input {
+  width: 0;
+  flex: 1;
+}
+.wb-editor {
+  background: #1b2639;
+  z-index: 4;
+  width: min(292px, 98%);
+  max-height: 98%;
+  overflow: auto;
+}
+.wb-editor textarea,
+.wb-editor select {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  white-space: pre-wrap;
+  cursor: text;
+}
+@media (max-width: 680px) {
+  .wb-top {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .wb-top > div {
+    width: 100%;
+  }
+  .wb-top b {
+    font-size: 15px;
+  }
+  .wb-top small {
+    font-size: 10px;
+  }
+  .wb-row,
+  .wb-top {
+    padding: 3px 5px;
+    scrollbar-width: none;
+  }
+  .wb-card input,
+  .wb-editor textarea {
+    font-size: 16px;
+  }
+}
+@media (max-height: 500px) {
+  .wb-top > div {
+    display: none;
+  }
+  .wb-row,
+  .wb-top {
+    padding-block: 1px;
+  }
+}
+.wb [data-testid='whiteboard-locked-banner'] {
+  padding: 6px 12px;
+  background: #263654;
+  font-size: 13px;
+}
+.wb-card input::placeholder {
+  color: #475569;
+  opacity: 1;
+}
+.wb-card button:disabled {
+  opacity: 1;
+}

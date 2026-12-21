@@ -23,6 +23,7 @@ import {
   resolveEffectiveParticipantRole,
 } from './features/player/syncMath';
 import { CommsPanel } from './features/comms/CommsPanel';
+import { WhiteboardLaunchButton } from './features/whiteboard/index.js';
 import { StandaloneOfflineNotesHost } from './features/meeting-notes/StandaloneOfflineNotesHost.js';
 import { OPEN_MEETING_MINUTES_MODAL_EVENT } from './features/meeting-notes';
 import { InstallAppControl } from './features/pwa';
@@ -890,6 +891,7 @@ export function App(): React.ReactElement {
               onToggleAllowMembers={setRoomThemeAllowMembers}
             />
 
+            <WhiteboardLaunchButton header onClick={() => setHeaderMenuOpen(false)} />
             <SleepTimerControl currentTrack={room.playback?.currentTrack ?? null} />
 
             <WakeLockControl key={activeRoomId} />
