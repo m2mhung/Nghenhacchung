@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Crown, Disc3, Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
 import { WhiteboardRoom } from '../whiteboard/index.js';
+import { VaultButton } from '../file-share/TeamFilesVaultModal.js';
 import {
   getParticipantRoleLabelVi,
   resolveEffectiveParticipantRole,
@@ -50,6 +51,7 @@ export function CommsPanel(): React.ReactElement {
     generateMeetingMinutes,
     updateMeetingMinutes,
     clearMeetingNotes,
+    shareTeamFile,
   } = useRoom();
   const { isSleeping } = useSleepTimer();
 
@@ -643,7 +645,10 @@ export function CommsPanel(): React.ReactElement {
         }
       />
 
-      <WhiteboardRoom key={room?.roomId} />
+      <div className="flex flex-wrap gap-2">
+        <WhiteboardRoom key={room?.roomId} />
+        <VaultButton key={'files-' + room?.roomId} />
+      </div>
       <MeetingMinutesModal
         open={meetingModalOpen}
         initialTab={meetingModalTab}
@@ -671,6 +676,7 @@ export function CommsPanel(): React.ReactElement {
 
       {/* Real-Time Text Chat & Quick Reactions */}
       <ChatBox
+        shareTeamFile={shareTeamFile}
         messages={mergedMessages}
         currentUserId={userId}
         currentSocketId={mySocketId}

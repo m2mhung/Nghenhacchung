@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MessageSquare, Send } from 'lucide-react';
+import { MessageSquare, Paperclip, Send } from 'lucide-react';
+import { SharedFileCard } from '../file-share/SharedFileCard.js';
+import { useFileSender, type SendFile } from '../file-share/useFileSender.js';
 import type { ChatMessage } from '../../../shared/types.js';
 
 import { t } from '../../i18n/index.js';
@@ -18,6 +20,7 @@ function formatTimestampHHmm(epochMs: number): string {
 }
 
 export interface ChatBoxProps {
+  shareTeamFile?: SendFile;
   messages: ChatMessage[];
   currentUserId: string;
   currentSocketId?: string;
@@ -26,6 +29,7 @@ export interface ChatBoxProps {
 }
 
 export function ChatBox({
+  shareTeamFile,
   messages,
   currentUserId,
   currentSocketId,
@@ -33,6 +37,11 @@ export function ChatBox({
   onSendReaction,
 }: ChatBoxProps): React.ReactElement {
   const [draft, setDraft] = useState<string>('');
+  const sender = useFileSender('chat', shareTeamFile && (async file => {
+    const ack = await shareTeamFile(file, draft.trim() || undefined);
+    if (ack.ok) setDraft(current => current === draft ? '' : current);
+    return ack;
+  }));
   const listRef = useRef<HTMLDivElement | null>(null);
   const needsScrollOnRevealRef = useRef<boolean>(true);
 
@@ -88,7 +97,7 @@ export function ChatBox({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div {...sender.events} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {/* Scrollable Chat History */}
       <div
         ref={listRef}
@@ -143,7 +152,8 @@ export function ChatBox({
                       : 'rounded-bl-sm border border-slate-800 bg-slate-900 text-slate-100'
                   }`}
                 >
-                  {msg.text}
+                  {msg.text !== '📎 Đã chia sẻ tệp: ' + msg.attachment?.fileName && msg.text}
+                  {msg.attachment && <SharedFileCard file={msg.attachment} />}
                 </div>
               </div>
             );
@@ -171,7 +181,12 @@ export function ChatBox({
       </div>
 
       {/* Chat Input Form */}
+      {sender.feedback}
       <form onSubmit={handleFormSubmit} className="flex items-center gap-2">
+        {sender.picker}
+        <button type="button" data-testid="chat-attach-file-btn" aria-label={t('Gửi tệp cho cả phòng')}
+          className="grid size-11 shrink-0 place-items-center rounded-xl bg-slate-800 text-indigo-100 hover:bg-slate-700"
+          disabled={sender.busy} onClick={sender.pick}><Paperclip size={18} /></button>
         <input
           type="text"
           data-testid="chat-input"

@@ -19,6 +19,8 @@ import {
   formatWhiteboardIdeasForMeetingNotes,
 } from '../../../shared/whiteboardEngine.js';
 import { useRoom } from '../../context/RoomContext.js';
+import { VaultButton } from '../file-share/TeamFilesVaultModal.js';
+import { useFileSender } from '../file-share/useFileSender.js';
 import { resolveEffectiveParticipantRole } from '../player/syncMath.js';
 import { t } from '../../i18n/index.js';
 import { Board, tools, type Tool } from './Board.js';
@@ -124,6 +126,7 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
     b = room?.whiteboard ?? createDefaultRoomWhiteboard(),
     page = b.pages.find((p) => p.id === b.activePageId) ?? b.pages[0],
     pageId = page.id;
+  const sender = useFileSender('whiteboard', r.shareTeamFile);
   const members = room?.participants ?? [],
     role = resolveEffectiveParticipantRole(
       room,
@@ -183,6 +186,7 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
   }, [toast]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (document.querySelector('dialog[open][data-testid="team-files-vault-modal"]')) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         if (editor) edit(undefined);
@@ -242,6 +246,7 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
       ref={dialog}
       className="wb"
       data-testid="whiteboard-modal"
+      {...sender.events}
     >
       <div className="wb-top">
         <div>
@@ -268,7 +273,11 @@ function Studio({ onClose }: Pick<Props, 'onClose'>) {
           ✕ {t(b.isShared ? 'Thu nhỏ' : 'Đóng')}
         </button>
       </div>
+      {sender.feedback}
       <div className="wb-row">
+        {sender.picker}
+        <button data-testid="whiteboard-send-file-btn" disabled={sender.busy} onClick={sender.pick}>📎 {t('Gửi file')}</button>
+        <VaultButton board />
         <button
           data-testid="whiteboard-copy-link-btn"
           onClick={async () => {
