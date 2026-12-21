@@ -94,3 +94,238 @@ test.afterAll(async () => {
     ephemeralTempDir = null;
   }
 });
+
+const question = 'Làm sao chốt kiến trúc P2P cho buổi họp?';
+const idea = 'Dùng bảng trắng vẽ sơ đồ luồng trực tiếp';
+const answer = 'Đã có đồng bộ WebRTC DataChannel 2 chiều';
+const board = (p: Page, id: string) => p.getByTestId('whiteboard-' + id);
+const card = (p: Page, text: string) => board(p, 'sticky-card').filter({ hasText: text });
+const count = (p: Page, n: number) =>
+  expect(p.getByTestId('open-whiteboard-comms-btn')).toContainText('· ' + n);
+
+async function watch(pages: Page[], p2p = false) {
+  const errors: string[] = [];
+  for (const page of pages) {
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('pageerror', e => errors.push(e.message));
+    if (p2p) page.on('request', req => {
+      if (req.url().includes('/socket.io')) errors.push(req.url());
+    });
+  }
+  if (p2p) await wireStatelessWebRtcSignalRelay(pages.map(p => p.context()), () => pages);
+  return errors;
+}
+
+async function join(p: Page, url: string, name: string) {
+  await p.goto(url);
+  await expect(p.getByTestId('invited-room-code')).toBeVisible();
+  await p.getByTestId('nickname-input').fill(name);
+  await p.getByTestId('join-room-submit').click();
+  await expect(p.getByTestId('active-room-id')).toBeVisible();
+}
+
+async function playing(p: Page) {
+  const audio = p.getByTestId('html5-audio-element');
+  const time = () => audio.evaluate((a: HTMLAudioElement) => a.paused ? 0 : a.currentTime);
+  await expect.poll(time).toBeGreaterThan(await time());
+}
+
+async function draw(p: Page, type: 'mouse' | 'touch' | 'pen' = 'mouse') {
+  const box = (await board(p, 'canvas').boundingBox())!;
+  const x = box.x + box.width * 0.45;
+  const y = box.y + box.height * (type === 'mouse' ? 0.6 : 0.75);
+  if (type === 'mouse') {
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + 140, y - 60, { steps: 10 });
+    await p.mouse.up();
+    return;
+  }
+  // Native input keeps pointer capture and coalesced events working in Chromium.
+  const session = await p.context().newCDPSession(p);
+  if (type === 'touch') {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 60, y }] });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } else {
+    const pen = { pointerType: 'pen', button: 'left', buttons: 1, x, y } as const;
+    await session.send('Input.dispatchMouseEvent', { ...pen, type: 'mousePressed', force: 0.3 });
+    for (let i = 1; i <= 10; i++) {
+      await session.send('Input.dispatchMouseEvent', { ...pen, type: 'mouseMoved',
+        x: x + i * 12, y: y - i * 5, force: 0.3 + i * 0.055 });
+    }
+    await session.send('Input.dispatchMouseEvent', { ...pen, type: 'mouseReleased',
+      x: x + 120, y: y - 50, buttons: 0 });
+  }
+  await session.detach();
+}
+
+async function post(p: Page, category: 'idea' | 'question') {
+  await board(p, 'add-sticky-' + category).click();
+  const text = category === 'idea' ? idea : question;
+  await board(p, 'sticky-input').fill(text);
+  await board(p, 'sticky-submit').click();
+  await expect(card(p, text)).toBeVisible();
+}
+
+test('Socket.IO shares files, ink and answered questions without stopping playback', async ({ browser, page: host }) => {
+  const guest = await browser.newPage({ viewport: { width: 820, height: 1180 }, hasTouch: true });
+  const errors = await watch([host, guest]);
+  await host.goto(statefulBaseUrl);
+  await expect(host.getByText('Máy chủ đồng bộ sẵn sàng')).toBeVisible();
+  await host.getByTestId('nickname-input').fill('Minh');
+  await host.getByTestId('create-room-btn').click();
+  const room = (await host.getByTestId('active-room-id').innerText()).trim();
+  await host.getByTestId('music-url-input').fill(statefulBaseUrl + '/demo-tracks/dem-mua-sai-gon.wav');
+  await host.getByTestId('play-now-btn').click();
+  await playing(host);
+  await join(guest, statefulBaseUrl + '/' + room, 'Lan');
+  await playing(guest);
+  if (await guest.getByTestId('mobile-tab-comms').isVisible()) await guest.getByTestId('mobile-tab-comms').click();
+
+  const files = [
+    { name: 'ke-hoach-hop-nhom.md', mimeType: 'text/markdown', buffer: Buffer.from('# Kế hoạch họp') },
+    { name: 'so-do-kien-truc.png', mimeType: 'image/png', buffer: await host.getByTestId('now-playing-title').screenshot() },
+  ];
+  for (const file of files) {
+    await host.getByTestId('chat-file-input').setInputFiles(file);
+    const item = guest.getByTestId('shared-file-card').filter({ hasText: file.name });
+    await expect(item).toBeVisible();
+    const href = await item.getByTestId('shared-file-download-btn').getAttribute('href');
+    const res = await guest.request.get(new URL(href!, guest.url()).href);
+    expect(res.status()).toBe(200);
+    expect(res.headers()['x-content-type-options']).toBe('nosniff');
+    expect((await res.body()).equals(file.buffer)).toBe(true);
+  }
+  await expect(guest.getByTestId('shared-file-image-preview')).toHaveJSProperty('complete', true);
+  const vault = guest.getByTestId('open-team-files-btn');
+  await expect(vault).toContainText('2');
+  await vault.click();
+  await expect(guest.getByTestId('team-files-vault-modal').getByTestId('shared-file-card')).toHaveCount(2);
+  await guest.keyboard.press('Escape');
+
+  await host.getByTestId('open-whiteboard-header-btn').click();
+  await board(host, 'share-room-btn').click();
+  const modal = board(guest, 'modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toHaveAttribute('role', 'dialog');
+  await expect(modal).toHaveAttribute('aria-modal', 'true');
+  await Promise.all([playing(host), playing(guest)]);
+  await board(guest, 'close-btn').click();
+  await board(guest, 'live-shared-banner').click();
+  await expect(modal).toBeVisible();
+  await draw(host);
+  await count(guest, 1);
+  await board(guest, 'pen-only-toggle').click();
+  await expect(board(guest, 'pen-only-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await draw(guest, 'touch');
+  await count(guest, 1);
+  await draw(guest, 'pen');
+  await count(host, 2);
+  await post(guest, 'question');
+  await post(guest, 'idea');
+  await count(host, 4);
+  await board(guest, 'sticky-card').filter({ hasText: question }).getByTestId('whiteboard-sticky-vote-btn').click();
+  const q = card(host, question);
+  const vote = q.getByTestId('whiteboard-sticky-vote-btn');
+  await expect(vote).toHaveText('👍 1');
+  await vote.click();
+  await expect(vote).toHaveText('👍 2');
+  await q.getByTestId('whiteboard-sticky-answer-input').fill(answer);
+  await q.getByTestId('whiteboard-sticky-answer-save').click();
+  await expect(card(guest, question)).toContainText('Đã giải đáp');
+  await expect(card(guest, question)).toContainText(answer);
+  await expect(card(host, idea)).toBeVisible();
+  await host.screenshot({ path: path.join(process.env.VERIFY_UI_OUTPUT_DIR ?? 'test-results', 'm9-whiteboard.png') });
+  await board(host, 'push-to-minutes-btn').click();
+  await board(host, 'close-btn').click();
+  await host.getByTestId('meeting-open-modal-btn').click();
+  await host.getByTestId('meeting-tab-transcript').click();
+  for (const text of [question, idea, answer]) await expect(host.getByTestId('transcript-entry-item')).toContainText(text);
+  await host.getByTestId('meeting-modal-close-btn').click();
+  await host.getByTestId('open-whiteboard-header-btn').click();
+  await board(host, 'lock-toggle').click();
+  await expect(board(guest, 'locked-banner')).toBeVisible();
+  await expect(board(guest, 'tool-eraser')).toBeDisabled();
+  await card(guest, idea).getByTestId('whiteboard-sticky-vote-btn').click();
+  await expect(card(host, idea)).toContainText('👍 1');
+  const pending = host.waitForEvent('download');
+  await board(host, 'export-png-btn').click();
+  const png = await pending;
+  expect(png.suggestedFilename()).toMatch(/\.png$/);
+  const bytes = fs.readFileSync(await png.path());
+  expect(bytes.length).toBeGreaterThan(1024);
+  expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  await Promise.all([playing(host), playing(guest)]);
+  await guest.close();
+  expect(errors).toEqual([]);
+});
+
+// Look for the selected tool colour on the actual rendered page, independent of grid lines.
+async function expectInk(p: Page, rgb: number[]) {
+  await expect.poll(() => board(p, 'canvas').evaluate((canvas: HTMLCanvasElement, color) => {
+    const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+    let matches = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === color[0] && pixels[i + 1] === color[1] && pixels[i + 2] === color[2]) matches++;
+    }
+    return matches;
+  }, rgb)).toBeGreaterThan(20);
+}
+
+test('Vercel P2P replays both pages and a chunked team PDF to a late peer', async ({ browser, page: host }) => {
+  const guest = await browser.newPage();
+  const late = await browser.newPage();
+  const errors = await watch([host, guest, late], true);
+  const created = await host.request.post(serverlessBaseUrl + '/api/rooms', { data: { nickname: 'Minh' } });
+  expect(created.status()).toBe(201);
+  const url = serverlessBaseUrl + '/' + (await created.json()).roomId + '?transport=p2p-local';
+  await join(host, url, 'Minh');
+  await join(guest, url, 'Hùng');
+  await expect(host.getByTestId('online-count')).toHaveText('2');
+  await host.getByTestId('open-whiteboard-header-btn').click();
+  await board(host, 'tool-arrow').click();
+  await board(host, 'color-4').click();
+  await draw(host);
+  await post(host, 'idea');
+  await board(host, 'add-page-btn').click();
+  await expect(board(host, 'page-tab-1')).toHaveAttribute('aria-pressed', 'true');
+  await board(host, 'tool-pen').click();
+  await board(host, 'color-2').click();
+  await draw(host);
+  await count(host, 3);
+  await board(host, 'close-btn').click();
+
+  const name = 'tai-lieu-thiet-ke.pdf';
+  const buffer = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(80 * 1024, '0123456789abc'), Buffer.from('\n%%EOF')]);
+  await host.getByTestId('chat-file-input').setInputFiles({ name, mimeType: 'application/pdf', buffer });
+
+  for (const peer of [guest, late]) {
+    if (peer === late) await join(late, url, 'Mai');
+    await count(peer, 3);
+    const link = peer.getByTestId('shared-file-card').filter({ hasText: name }).getByTestId('shared-file-download-btn');
+    await expect(link).toHaveAttribute('href', /^blob:/);
+    const pending = peer.waitForEvent('download');
+    await link.click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toBe(name);
+    expect(fs.readFileSync(await download.path()).equals(buffer)).toBe(true);
+    await peer.getByTestId('open-team-files-btn').click();
+    const vault = peer.getByTestId('team-files-vault-modal');
+    await expect(vault).toContainText(name);
+    await expect(vault.getByTestId('shared-file-download-btn')).toHaveAttribute('href', (await link.getAttribute('href'))!);
+    await peer.keyboard.press('Escape');
+    await peer.getByTestId('open-whiteboard-header-btn').click();
+    await expect(board(peer, 'page-tab-1')).toHaveAttribute('aria-pressed', 'true');
+    await expectInk(peer, [56, 189, 248]);
+    await board(peer, 'page-tab-0').click();
+    await expect(card(peer, idea)).toBeVisible();
+    await expectInk(peer, [244, 63, 94]);
+    // The active page is room-wide. Restore page two before Mai joins.
+    await board(peer, 'page-tab-1').click();
+    await expectInk(peer, [56, 189, 248]);
+  }
+  await late.close();
+  await guest.close();
+  expect(errors).toEqual([]);
+});

@@ -79,6 +79,16 @@ Khi hệ điều hành hỗ trợ MediaSession, có thể phát, tạm dừng, t
 - Trình duyệt di động thường thiếu `getDisplayMedia` để phát âm thanh từ tab cho phòng. iOS WebKit có thể treo kết nối WebRTC của âm thanh tab hoặc Voice Chat sau vài phút khoá sâu. Điều này cũng có thể làm chậm việc chuyển bài nếu máy chủ phòng P2P bị hệ điều hành treo.
 - Hệ điều hành có thể thu hồi Wake Lock khi ẩn trang hoặc tiết kiệm pin. Ứng dụng sẽ thử lấy lại khi trang hiện trở lại.
 
+## Bảng trắng tương tác & Họp nhóm (Collaborative Whiteboard — Milestone M9)
+
+Mở **🎨 Bảng trắng** trong phòng nghe rồi chọn **📢 Chia sẻ cho cả phòng** để bảng tự mở trên máy của mọi người. Người tham gia có thể thu nhỏ bảng và mở lại từ thông báo trong phòng. Nhạc và Voice Chat vẫn tiếp tục chạy.
+
+- Vẽ bằng chuột, ngón tay hoặc bút cảm ứng có nhận lực nhấn. Bật **Chỉ bút cảm ứng** để tì tay lên màn hình mà không tạo nét thừa. Dùng hình khối, mũi tên và bút laser để trình bày sơ đồ trên nhiều trang, rồi lưu từng trang dưới dạng PNG.
+- Thêm thẻ **💡 Ý tưởng**, **❓ Thắc mắc** hoặc **💬 Ý kiến**. Cả nhóm có thể bình chọn ngay cả khi người chia sẻ khoá bảng. Nhập câu trả lời, lưu để đánh dấu **Đã giải đáp**, rồi chọn **Đẩy sang Biên bản** để lưu nội dung vào bản chép lời.
+- Gửi tài liệu hoặc ảnh tối đa **25 MB mỗi tệp** bằng nút 📎 trong chat hoặc trên bảng. Xem trước ảnh trong chat, mở **📁 Kho file** để lọc, tải về hoặc ghim tài liệu lên bảng.
+
+Cả bảng và tệp đều dùng được với Socket.IO và Vercel Serverless P2P. Ở chế độ P2P, trình duyệt truyền tệp qua WebRTC theo từng phần 64 KB. Người vào sau nhận lại các trang bảng và tệp từ máy chủ phòng đang kết nối.
+
 ## 🚀 Cài đặt & Khởi chạy trên máy cục bộ
 
 ### Yêu cầu hệ thống
