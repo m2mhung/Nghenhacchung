@@ -20,6 +20,13 @@
   border-color: #337568;
   flex-shrink: 0;
 }
+@media (min-width: 640px) {
+  .wb-launch-header {
+    min-height: 36px;
+    min-width: 36px;
+    padding: 6px 8px;
+  }
+}
 .wb-launch i {
   display: inline-block;
   width: 8px;

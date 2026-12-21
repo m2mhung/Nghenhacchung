@@ -270,6 +270,19 @@ test('Socket.IO shares files, ink and answered questions without stopping playba
   expect(bytes.length).toBeGreaterThan(1024);
   expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
   await Promise.all([playing(host), playing(guest)]);
+  await board(host, 'close-btn').click();
+  for (const width of [375, 390, 430, 768, 1280, 1536]) {
+    await host.setViewportSize({ width, height: 800 });
+    const launch = host.getByTestId('open-whiteboard-header-btn');
+    if (width < 640) await host.getByTestId('header-menu-btn').click();
+    await expect(launch).toHaveAccessibleName('Bảng trắng');
+    await expect(launch).toHaveAttribute('title', 'Bảng trắng');
+    await expect(launch.getByText('Bảng trắng')).toBeVisible({ visible: width < 640 || width >= 1536 });
+    if (width >= 640) await expect(launch).toHaveCSS('height', '36px');
+    await launch.click();
+    await expect(board(host, 'modal')).toBeVisible();
+    await board(host, 'close-btn').click();
+  }
   await guest.close();
   expect(errors).toEqual([]);
 });

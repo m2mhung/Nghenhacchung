@@ -68,14 +68,16 @@ export function WhiteboardLaunchButton({
     count = b?.pages.reduce((s, p) => s + p.elements.length, 0) || 0;
   return (
     <button
-      className="wb-launch"
+      className={header ? 'wb-launch wb-launch-header' : 'wb-launch'}
+      aria-label={header ? t('Bảng trắng') : undefined}
+      title={header ? t('Bảng trắng') : undefined}
       data-testid={header ? 'open-whiteboard-header-btn' : 'open-whiteboard-comms-btn'}
       onClick={() => {
         onClick?.();
         window.dispatchEvent(new Event(OPEN_WHITEBOARD_MODAL_EVENT));
       }}
     >
-      🎨 {t('Bảng trắng')}
+      🎨 <span className={header ? 'sm:hidden 2xl:inline' : undefined}>{t('Bảng trắng')}</span>
       {!header && count > 0 && ' · ' + count}
       {!header &&
       b &&
