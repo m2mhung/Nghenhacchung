@@ -20,7 +20,7 @@ export function VideoControls({ video: v, board }: Props) {
   const share = t(sharing ? 'Dừng chia sẻ' : 'Chia sẻ màn hình');
   const detail = v.screenMode === 'detail';
   return <>
-    <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto" onClickCapture={() => dismiss(null)}>
+    <span className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto" onClickCapture={() => dismiss(null)}>
       <button className={pill} data-testid={board ? 'whiteboard-toggle-camera-btn' : 'toggle-camera-btn'}
         aria-label="Camera" aria-pressed={camera} onClick={() => void v.toggleCamera()}>
         📷{!board && ' Camera'} {v.activeCameraCount > 0 && <strong>{v.activeCameraCount}</strong>}
@@ -36,10 +36,10 @@ export function VideoControls({ video: v, board }: Props) {
         onClick={() => v.setScreenShareMode(detail ? 'motion' : 'detail')}>
         {detail ? '📄 ' + t('Rõ chữ (15fps)') : '🎬 ' + t('Mượt (30fps)')}
       </button>}
-    </div>
-    {v.error && dismissed !== v.error && <div role="alert" className="flex items-center justify-between gap-2 text-xs text-rose-300" data-testid="video-error-banner">
+    </span>
+    {v.error && dismissed !== v.error && <span role="alert" className="flex items-center justify-between gap-2 text-xs text-rose-300" data-testid="video-error-banner">
       {t(v.error)} <button aria-label={t('Đóng')} onClick={() => dismiss(v.error)}>×</button>
-    </div>}
+    </span>}
   </>;
 }
 

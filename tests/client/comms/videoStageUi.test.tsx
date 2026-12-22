@@ -3,6 +3,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { VideoControls, VideoStageDock, type StudioVideo } from '../../../src/client/features/comms/VideoStageDock';
 
+import { WhiteboardModal } from '../../../src/client/features/whiteboard';
+import { createDefaultRoomWhiteboard } from '../../../src/shared/whiteboardEngine';
+
+const room = { roomId: 'studio', participants: [{ userId: 'u', socketId: 'me', nickname: 'Lan', role: 'host' }],
+  whiteboard: createDefaultRoomWhiteboard() };
+const socket = { id: 'me', emit: vi.fn(), on: vi.fn(), off: vi.fn() };
+vi.mock('../../../src/client/context/RoomContext.js', () => ({
+  useRoom: () => ({ room, socket, userId: 'u', nickname: 'Lan' }),
+}));
+
 const get = screen.getByTestId;
 const click = (id: string) => fireEvent.click(get(id));
 const camera = { socketId: 'me', nickname: 'Lan', updatedAt: 1, facingMode: 'user' as const };
@@ -88,4 +98,21 @@ it('keeps remote screen viewing available without broadcast support in both work
   expect(v.toggleCamera).toHaveBeenCalledOnce();
   expect(screen.queryByTestId('whiteboard-toggle-screen-btn')).toBeNull();
   click('video-collapse-btn'); get('video-collapsed-bar');
+});
+
+it('keeps the drawing canvas and split chat mounted while sharing and collapsing', () => {
+  vi.stubGlobal('innerWidth', 1536);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    new Proxy({}, { get: () => vi.fn() }) as CanvasRenderingContext2D);
+  const video = fixture();
+  render(<WhiteboardModal open onClose={vi.fn()} comms={{
+    video, messages: [], onSendMessage: vi.fn(), onSendReaction: vi.fn(),
+  }} />);
+  const canvas = get('whiteboard-canvas');
+  const chat = get('whiteboard-chat-input');
+  click('whiteboard-toggle-screen-btn');
+  expect(video.toggleScreenShare).toHaveBeenCalledOnce();
+  click('video-collapse-btn');
+  expect(get('whiteboard-canvas')).toBe(canvas);
+  expect(get('whiteboard-chat-input')).toBe(chat);
 });
