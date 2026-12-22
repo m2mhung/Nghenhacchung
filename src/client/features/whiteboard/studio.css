@@ -373,3 +373,45 @@
   .wb-backdrop { display: block; position: absolute; inset: 0; z-index: 29; background: #02061788; }
   .wb-top [aria-expanded], .wb-top [data-testid='whiteboard-close-btn'] { order: -1; }
 }
+.wb-tool { position: relative; }
+.wb-ink {
+  position: absolute;
+  bottom: 3px;
+  width: 20px;
+  height: 4px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #516078;
+}
+.wb-color-trigger { gap: 6px; }
+.wb button.wb-swatch[aria-pressed='true'] {
+  background: #1e293b;
+  border-color: #74ebc8;
+  box-shadow: 0 0 0 2px #74ebc8;
+}
+.wb-picker {
+  position: absolute;
+  top: 6px;
+  left: clamp(6px, 100% - 350px, 104px);
+  width: min(344px, 100% - 12px);
+  max-height: calc(100% - 12px);
+  overflow: auto;
+  z-index: 40;
+  box-sizing: border-box;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #52647e;
+  border-radius: 14px;
+  background: #172235;
+  box-shadow: 0 10px 30px #02061766;
+}
+.wb-palette, .wb-custom {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.wb-palette button.wb-swatch { min-width: 0; padding: 0; }
+.wb-custom { grid-template-columns: 48px minmax(0, 1fr) auto; }
+.wb-custom input[type=color] { width: 100%; padding: 3px; }
+.wb-custom input[type=text] { cursor: text; font: 16px monospace; min-width: 0; }
+.wb-custom input[aria-invalid=true] { border-color: #fb7185; }

@@ -1,8 +1,14 @@
 import { ChatBox } from '../comms/ChatBox.js';
 import { ReactionOverlay } from '../comms/ReactionOverlay.js';
-import { QuickVoice, useBoardChat, usePinFile, type WhiteboardCommsBridge } from './collaboration.js';
+import {
+  QuickVoice,
+  useBoardChat,
+  usePinFile,
+  type WhiteboardCommsBridge,
+} from './collaboration.js';
 export type { WhiteboardCommsBridge } from './collaboration.js';
-import { useState, useEffect, useRef } from 'react';
+import { ColorPicker, colors, useRecentColors } from './ColorPicker.js';
+import { Fragment, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Pencil,
@@ -49,16 +55,7 @@ const icons = {
   pan: Hand,
   laser: Pointer,
 };
-const colors = [
-  '#f8fafc',
-  '#fbbf24',
-  '#38bdf8',
-  '#34d399',
-  '#f43f5e',
-  '#a78bfa',
-  '#fb923c',
-  '#0f172a',
-];
+
 export const OPEN_WHITEBOARD_MODAL_EVENT = 'nnc:open-whiteboard-modal';
 export function WhiteboardLaunchButton({
   header = false,
@@ -135,7 +132,9 @@ function readChatWidth() {
   try {
     const saved = localStorage.getItem(CHAT_WIDTH_KEY)?.trim();
     if (saved && Number.isFinite(Number(saved))) return Math.round(Number(saved));
-  } catch { /* Storage may be disabled. */ }
+  } catch {
+    /* Storage may be disabled. */
+  }
   return DEFAULT_CHAT_SIDEBAR_WIDTH;
 }
 
@@ -173,17 +172,35 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
   const pin = usePinFile(notify);
   const messages = comms?.messages ?? room?.messages ?? [];
   const { chatOpen, setChatOpen, unread, preview } = useBoardChat(messages, userId, r.socket?.id);
+  const [colorOpen, setColorOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { recent, remember } = useRecentColors();
+  useEffect(() => {
+    if (!editable) setColorOpen(false);
+  }, [editable]);
+  function pick(hex: string) {
+    setColor(hex);
+    if (tool === 'eraser' || tool === 'pan' || tool === 'laser') setTool('pen');
+  }
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferredWidth, setPreferredWidth] = useState(readChatWidth);
   const [drag, setDrag] = useState<{ id: number; x: number; width: number } | null>(null);
   const desktop = viewport >= 1024;
-  const maxSidebarWidth = Math.max(MIN_CHAT_SIDEBAR_WIDTH, Math.min(MAX_CHAT_SIDEBAR_WIDTH_CAP, Math.floor(viewport * .52)));
-  const clampWidth = (width: number) => Math.max(MIN_CHAT_SIDEBAR_WIDTH, Math.min(maxSidebarWidth, Math.round(width)));
+  const maxSidebarWidth = Math.max(
+    MIN_CHAT_SIDEBAR_WIDTH,
+    Math.min(MAX_CHAT_SIDEBAR_WIDTH_CAP, Math.floor(viewport * 0.52)),
+  );
+  const clampWidth = (width: number) =>
+    Math.max(MIN_CHAT_SIDEBAR_WIDTH, Math.min(maxSidebarWidth, Math.round(width)));
   const sidebarWidth = clampWidth(preferredWidth);
   function resizeChat(width: number) {
     const next = clampWidth(width);
     setPreferredWidth(next);
-    try { localStorage.setItem(CHAT_WIDTH_KEY, String(next)); } catch { /* Keep resizing in memory. */ }
+    try {
+      localStorage.setItem(CHAT_WIDTH_KEY, String(next));
+    } catch {
+      /* Keep resizing in memory. */
+    }
   }
   useEffect(() => {
     const resize = () => setViewport(window.innerWidth);
@@ -201,7 +218,9 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
     return () => onSidebarChange(false);
   }, [chatOpen, onSidebarChange]);
   const voice = comms?.voice;
-  const speaking = voice?.speakingSocketIds.has('local') || !!(r.socket?.id && voice?.speakingSocketIds.has(r.socket.id));
+  const speaking =
+    voice?.speakingSocketIds.has('local') ||
+    !!(r.socket?.id && voice?.speakingSocketIds.has(r.socket.id));
   const stage = useRef<HTMLDivElement>(null),
     dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -240,7 +259,10 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
       if (document.querySelector('dialog[open][data-testid="team-files-vault-modal"]')) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (editor) edit(undefined);
+        if (colorOpen) {
+          setColorOpen(false);
+          trigger.current?.focus({ preventScroll: true });
+        } else if (editor) edit(undefined);
         else if (chatOpen && window.innerWidth < 1024) setChatOpen(false);
         else onClose();
       }
@@ -308,7 +330,6 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             {statuses.map(([on, label]) => (
               <span key={label} title={t(label)}>
                 {on ? ' ● ' : ' ○ '}
-
               </span>
             ))}
           </small>
@@ -346,9 +367,15 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         </button>
 
         {voice && <QuickVoice voice={voice} speaking={speaking} />}
-        <button data-testid="whiteboard-chat-toggle-btn" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+        <button
+          data-testid="whiteboard-chat-toggle-btn"
+          aria-expanded={chatOpen}
+          onClick={() => setChatOpen(!chatOpen)}
+        >
           💬 {chatOpen ? t('Ẩn Chat') : 'Chat'}
-          {!chatOpen && unread > 0 && <span data-testid="whiteboard-chat-unread-badge">{unread > 99 ? '99+' : unread}</span>}
+          {!chatOpen && unread > 0 && (
+            <span data-testid="whiteboard-chat-unread-badge">{unread > 99 ? '99+' : unread}</span>
+          )}
         </button>
         <button data-testid="whiteboard-close-btn" onClick={onClose}>
           ✕ {t(b.isShared ? 'Thu nhỏ' : 'Đóng')}
@@ -359,20 +386,44 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         {(Object.keys(tools) as Tool[]).map((k) => {
           const Icon = icons[k];
           return (
-            <button
-              key={k}
-              title={t(tools[k])}
-              aria-label={t(tools[k])}
-              aria-pressed={tool === k}
-              disabled={!editable && k !== 'pan' && k !== 'laser'}
-              data-testid={'whiteboard-tool-' + k}
-              onClick={() => {
-                setTool(k);
-                close();
-              }}
-            >
-              <Icon size={19} />
-            </button>
+            <Fragment key={k}>
+              <button
+                className="wb-tool"
+                title={t(tools[k])}
+                aria-label={t(tools[k])}
+                aria-pressed={tool === k}
+                disabled={!editable && k !== 'pan' && k !== 'laser'}
+                data-testid={'whiteboard-tool-' + k}
+                onClick={() => {
+                  setTool(k);
+                  close();
+                }}
+              >
+                <Icon size={19} />
+                {(k === 'pen' || k === 'highlighter') && (
+                  <span
+                    className="wb-ink"
+                    data-testid={'whiteboard-' + k + '-color-indicator'}
+                    style={{ background: color }}
+                  />
+                )}
+              </button>
+              {k === 'highlighter' && (
+                <button
+                  ref={trigger}
+                  className="wb-color-trigger"
+                  data-testid="whiteboard-color-picker-btn"
+                  aria-haspopup="dialog"
+                  aria-expanded={colorOpen}
+                  disabled={!editable}
+                  onClick={() => setColorOpen(!colorOpen)}
+                >
+                  <i data-testid="whiteboard-active-color-preview" style={{ background: color }} />
+                  {t('Màu')}
+                  <span aria-hidden>▾</span>
+                </button>
+              )}
+            </Fragment>
           );
         })}
         <button
@@ -382,13 +433,15 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         >
           ↩ {t('Hoàn tác')}
         </button>
-        {colors.map((c, i) => (
+        {colors.slice(0, 10).map((c, i) => (
           <button
             key={c}
+            className="wb-swatch"
+            disabled={!editable}
             data-testid={'whiteboard-color-' + i}
             aria-label={c}
             aria-pressed={color === c}
-            onClick={() => setColor(c)}
+            onClick={() => pick(c)}
           >
             <i style={{ background: c }} />
           </button>
@@ -431,7 +484,9 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
           {t(b.background.includes('light') ? 'Lưới tối' : 'Lưới sáng')}
         </button>
         {sender.picker}
-        <button data-testid="whiteboard-send-file-btn" disabled={sender.busy} onClick={sender.pick}>📎 {t('Gửi file')}</button>
+        <button data-testid="whiteboard-send-file-btn" disabled={sender.busy} onClick={sender.pick}>
+          📎 {t('Gửi file')}
+        </button>
         <VaultButton board />
         <button
           data-testid="whiteboard-export-png-btn"
@@ -477,15 +532,42 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
       </div>
       <div className="wb-body">
         <div className="wb-main">
+          {editable && colorOpen && (
+            <ColorPicker
+              {...{ color, recent, remember, pick, trigger }}
+              dismiss={() => setColorOpen(false)}
+            />
+          )}
           {!editable && (
             <div data-testid="whiteboard-locked-banner">
               {t('Đang ở chế độ xem thuyết trình — bạn vẫn có thể bình chọn 👍 các thẻ ý kiến')}
             </div>
           )}
-          <div className="wb-stage" ref={stage}>
+          <div
+            className="wb-stage"
+            ref={stage}
+            onPointerDownCapture={(e) => {
+              if (
+                editable &&
+                e.target instanceof HTMLCanvasElement &&
+                !['pan', 'laser', 'eraser', 'sticky'].includes(tool)
+              )
+                remember(color);
+            }}
+          >
             <Board
               key={pageId}
-              {...{ page, background: b.background, v, setView, tool, color, width, penOnly, editable }}
+              {...{
+                page,
+                background: b.background,
+                v,
+                setView,
+                tool,
+                color,
+                width,
+                penOnly,
+                editable,
+              }}
               compose={(p) => edit({ ...p, category: tool === 'sticky' ? 'idea' : undefined })}
             />
             {page.elements.map(
@@ -501,9 +583,17 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
               />
             )}
             {toast && <div role="status">{toast}</div>}
-            {!chatOpen && preview && <button className="wb-preview" data-testid="whiteboard-chat-preview-toast" onClick={() => setChatOpen(true)}>
-              <span className="truncate">{preview.senderName}: {preview.text}</span>
-            </button>}
+            {!chatOpen && preview && (
+              <button
+                className="wb-preview"
+                data-testid="whiteboard-chat-preview-toast"
+                onClick={() => setChatOpen(true)}
+              >
+                <span className="truncate">
+                  {preview.senderName}: {preview.text}
+                </span>
+              </button>
+            )}
           </div>
           <div className="wb-row wb-bottom">
             {(Object.keys(categories) as (keyof typeof categories)[]).map((category) => (
@@ -558,55 +648,110 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             </div>
           </div>
         </div>
-      {chatOpen && <>
-        <div className="wb-backdrop" data-testid="whiteboard-chat-backdrop" onClick={() => setChatOpen(false)} />
-        {desktop && <div role="separator" tabIndex={0} aria-orientation="vertical"
-          data-testid="whiteboard-split-resizer" className={drag ? 'wb-split is-resizing' : 'wb-split'}
-          aria-label={t('Kéo để co giãn khung Bảng trắng và khung Chat')}
-          aria-valuemin={MIN_CHAT_SIDEBAR_WIDTH} aria-valuemax={maxSidebarWidth} aria-valuenow={sidebarWidth}
-          onPointerDown={e => {
-            if (drag || e.button !== 0) return;
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-            setDrag({ id: e.pointerId, x: e.clientX, width: sidebarWidth });
-          }}
-          onPointerMove={e => {
-            if (!drag || drag.id !== e.pointerId) return;
-            const raw = drag.width + drag.x - e.clientX;
-            if (raw < 150) {
-              resizeChat(drag.width);
-              setChatOpen(false);
-            } else resizeChat(raw);
-          }}
-          onPointerUp={e => { if (drag?.id === e.pointerId) setDrag(null); }}
-          onPointerCancel={e => { if (drag?.id === e.pointerId) setDrag(null); }}
-          onLostPointerCapture={e => { if (drag?.id === e.pointerId) setDrag(null); }}
-          onDoubleClick={() => resizeChat(DEFAULT_CHAT_SIDEBAR_WIDTH)}
-          onKeyDown={e => {
-            if (e.key === 'ArrowLeft') resizeChat(sidebarWidth + 24);
-            else if (e.key === 'ArrowRight') resizeChat(sidebarWidth - 24);
-            else if (e.key === 'Enter') resizeChat(DEFAULT_CHAT_SIDEBAR_WIDTH);
-            else return;
-            e.preventDefault();
-            e.stopPropagation();
-          }} />}
-        <aside className="wb-chat-sidebar" data-testid="whiteboard-chat-sidebar"
-          style={desktop ? { width: sidebarWidth } : undefined}
-          onDrop={e => e.stopPropagation()} onPaste={e => e.stopPropagation()} onDragOver={e => e.stopPropagation()}>
-          <header><b>💬 {t('Trò chuyện & Tương tác')}</b>
-            <button data-testid="whiteboard-chat-collapse-btn" aria-label={t('Thu gọn')} onClick={() => setChatOpen(false)}>✕</button>
-          </header>
-          <div className="wb-members">
-            {voice?.inVoice && <span>🎙 {voice.connectedCount + 1}</span>}
-            {members.map(m => <span key={m.socketId || m.userId} className={(m.userId === userId ? speaking : voice?.speakingSocketIds.has(m.socketId)) ? 'wb-speaking' : ''}>{m.inVoice ? '🎙 ' : '● '}{m.nickname}</span>)}
-          </div>
-          <ReactionOverlay reactions={comms?.floatingReactions ?? []} />
-          <ChatBox compact testIdPrefix="whiteboard-" messages={messages} currentUserId={userId}
-            currentSocketId={r.socket?.id} shareTeamFile={comms?.shareTeamFile ?? r.shareTeamFile}
-            onPinToWhiteboard={editable ? pin : undefined}
-            onSendMessage={comms?.onSendMessage ?? (text => r.socket?.emit('chat:send', { text }))}
-            onSendReaction={comms?.onSendReaction ?? (emoji => r.socket?.emit('chat:react', { emoji }))} />
-        </aside>
-      </>}
+        {chatOpen && (
+          <>
+            <div
+              className="wb-backdrop"
+              data-testid="whiteboard-chat-backdrop"
+              onClick={() => setChatOpen(false)}
+            />
+            {desktop && (
+              <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="vertical"
+                data-testid="whiteboard-split-resizer"
+                className={drag ? 'wb-split is-resizing' : 'wb-split'}
+                aria-label={t('Kéo để co giãn khung Bảng trắng và khung Chat')}
+                aria-valuemin={MIN_CHAT_SIDEBAR_WIDTH}
+                aria-valuemax={maxSidebarWidth}
+                aria-valuenow={sidebarWidth}
+                onPointerDown={(e) => {
+                  if (drag || e.button !== 0) return;
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setDrag({ id: e.pointerId, x: e.clientX, width: sidebarWidth });
+                }}
+                onPointerMove={(e) => {
+                  if (!drag || drag.id !== e.pointerId) return;
+                  const raw = drag.width + drag.x - e.clientX;
+                  if (raw < 150) {
+                    resizeChat(drag.width);
+                    setChatOpen(false);
+                  } else resizeChat(raw);
+                }}
+                onPointerUp={(e) => {
+                  if (drag?.id === e.pointerId) setDrag(null);
+                }}
+                onPointerCancel={(e) => {
+                  if (drag?.id === e.pointerId) setDrag(null);
+                }}
+                onLostPointerCapture={(e) => {
+                  if (drag?.id === e.pointerId) setDrag(null);
+                }}
+                onDoubleClick={() => resizeChat(DEFAULT_CHAT_SIDEBAR_WIDTH)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') resizeChat(sidebarWidth + 24);
+                  else if (e.key === 'ArrowRight') resizeChat(sidebarWidth - 24);
+                  else if (e.key === 'Enter') resizeChat(DEFAULT_CHAT_SIDEBAR_WIDTH);
+                  else return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+              />
+            )}
+            <aside
+              className="wb-chat-sidebar"
+              data-testid="whiteboard-chat-sidebar"
+              style={desktop ? { width: sidebarWidth } : undefined}
+              onDrop={(e) => e.stopPropagation()}
+              onPaste={(e) => e.stopPropagation()}
+              onDragOver={(e) => e.stopPropagation()}
+            >
+              <header>
+                <b>💬 {t('Trò chuyện & Tương tác')}</b>
+                <button
+                  data-testid="whiteboard-chat-collapse-btn"
+                  aria-label={t('Thu gọn')}
+                  onClick={() => setChatOpen(false)}
+                >
+                  ✕
+                </button>
+              </header>
+              <div className="wb-members">
+                {voice?.inVoice && <span>🎙 {voice.connectedCount + 1}</span>}
+                {members.map((m) => (
+                  <span
+                    key={m.socketId || m.userId}
+                    className={
+                      (m.userId === userId ? speaking : voice?.speakingSocketIds.has(m.socketId))
+                        ? 'wb-speaking'
+                        : ''
+                    }
+                  >
+                    {m.inVoice ? '🎙 ' : '● '}
+                    {m.nickname}
+                  </span>
+                ))}
+              </div>
+              <ReactionOverlay reactions={comms?.floatingReactions ?? []} />
+              <ChatBox
+                compact
+                testIdPrefix="whiteboard-"
+                messages={messages}
+                currentUserId={userId}
+                currentSocketId={r.socket?.id}
+                shareTeamFile={comms?.shareTeamFile ?? r.shareTeamFile}
+                onPinToWhiteboard={editable ? pin : undefined}
+                onSendMessage={
+                  comms?.onSendMessage ?? ((text) => r.socket?.emit('chat:send', { text }))
+                }
+                onSendReaction={
+                  comms?.onSendReaction ?? ((emoji) => r.socket?.emit('chat:react', { emoji }))
+                }
+              />
+            </aside>
+          </>
+        )}
       </div>
     </div>
   );
