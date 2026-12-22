@@ -128,7 +128,7 @@ describe('Active voice chat and room utilities', () => {
     expect(screen.getByTestId('voice-dsp-status')).toHaveTextContent('Rust WASM');
     expect(screen.getByTestId('meeting-open-modal-btn')).toBeVisible();
     const list = screen.getByTestId('chat-message-list');
-    expect(list.parentElement).toHaveClass('min-h-[280px]', 'sm:min-h-[320px]');
+    expect(list.parentElement).toHaveClass('min-h-[210px]', 'sm:min-h-[220px]');
     expect(list).toHaveClass('min-h-[120px]');
     expect(list).toBeVisible();
     expect(screen.getAllByTestId(/^reaction-btn-/)[0]).toBeVisible();

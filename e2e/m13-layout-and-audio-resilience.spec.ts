@@ -139,26 +139,38 @@ for (const [width, height] of [[1024, 800], [1280, 800], [1536, 864], [1920, 108
   });
 }
 
-test('native early end reconnects and advances beyond the first quarter', async ({ page }) => {
+test('truncated HTTP audio reconnects and advances beyond the first quarter', async ({ page }) => {
   const errors = monitor([page]);
   const path = '/demo-tracks/song-bien-hoang-hon.wav';
   const full = readFileSync(resolve('dist/client', '.' + path));
-  // Keep the PCM prefix independently playable so Chromium emits a real ended event.
-  const prefix = Buffer.from(full.subarray(0, 44 + (full.length - 44) / 4));
-  prefix.writeUInt32LE(prefix.length - 8, 4);
-  prefix.writeUInt32LE(prefix.length - 44, 40);
-  let requests = 0;
+  // Preserve the full 16s RIFF metadata while cutting the HTTP body at 4s.
+  const prefix = full.subarray(0, 44 + (full.length - 44) / 4);
+  let first = true;
+  let retried = false;
   await page.route('**' + path + '*', async route => {
-    if (++requests === 1) await route.fulfill({ contentType: 'audio/wav', body: prefix });
-    else await route.continue();
+    if (first) {
+      first = false;
+      await route.fulfill({
+        status: 206,
+        headers: { 'Content-Range': 'bytes 0-' + (prefix.length - 1) + '/' + full.length },
+        contentType: 'audio/wav',
+        body: prefix,
+      });
+    } else if (new URL(route.request().url()).searchParams.get('retry') === '1') {
+      retried = true;
+      await route.continue();
+    }
+    // Leave follow-up ranges on the broken URL pending until Chromium cancels
+    // them. Only a fresh adapter request can fetch the remainder of the song.
   });
   await enter(page);
   await page.getByTestId('music-url-input').fill(base + path);
   await page.getByTestId('play-now-btn').click();
   const audio = page.getByTestId('html5-audio-element');
-  const position = () => audio.evaluate((el: HTMLAudioElement) => el.paused ? 0 : el.currentTime);
-  await expect.poll(position).toBeGreaterThan(3);
-  await expect.poll(() => requests).toBeGreaterThan(1);
+  const position = () => audio.evaluate((el: HTMLAudioElement) => el.paused || el.seeking || el.readyState < 3 ? 0 : el.currentTime);
+  await expect.poll(position, { intervals: [100] }).toBeGreaterThan(2);
+  await expect(audio).toHaveJSProperty('duration', 16);
+  await expect.poll(() => retried, { timeout: 16000 }).toBe(true);
   await expect(audio).toHaveJSProperty('duration', 16);
   await expect.poll(position).toBeGreaterThan(5);
   const resumed = await position();

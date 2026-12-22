@@ -104,7 +104,7 @@ export function ChatBox({
   };
 
   return (
-    <div {...sender.events} className={`flex min-w-0 flex-1 flex-col gap-3 ${compact ? "min-h-0" : "min-h-[280px] shrink-0 sm:min-h-[320px]"}`}>
+    <div {...sender.events} className={`flex min-w-0 flex-1 flex-col gap-3 ${compact ? "min-h-0" : "min-h-[210px] shrink-0 sm:min-h-[220px] lg:gap-1"}`}>
       {/* Scrollable Chat History */}
       <div
         ref={listRef}

@@ -95,7 +95,9 @@ export function monitorDirectAudio(
       reset();
       return;
     }
-    if (reconnecting && time < position + 0.05) return;
+    // Room sync can seek ahead every second while the stream is starved.
+    // A pending seek is not playback progress and must not reset the stall timer.
+    if (audio.seeking || (reconnecting && time < position + 0.05)) return;
     if (Number.isFinite(time) && Math.abs(time - position) >= 0.05) {
       position = time;
       reset();
@@ -312,7 +314,9 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.audio.src = resolvedUrl;
     this.monitor = monitorDirectAudio(this.audio, () => this.wantsPlay, (pos, n) => {
       this.pendingSeekSec = pos;
-      this.audio.src = this.resolvedUrl.split('#')[0] + '#retry=' + n;
+      const url = this.resolvedUrl.split('#')[0];
+      this.audio.src = url + (url.includes('?') ? '&' : '?') + 'retry=' + n;
+      safeReloadMediaElement(this.audio);
       void this.audio.play().catch(() => {});
     }, () => {
       this.wantsPlay = false;

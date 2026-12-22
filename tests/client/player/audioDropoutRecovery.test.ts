@@ -103,7 +103,7 @@ for (const sourceType of ['youtube', 'soundcloud', 'audio'] as const) {
       loadIframeLayer: (id: string, pos: number, seq: number) => Promise<void>
     }, 'loadIframeLayer').mockResolvedValue();
     await adapter.load({ ...track, sourceType, url: sourceType === 'youtube'
-      ? 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' : sourceType === 'audio' ? '/mix.wav' : track.url });
+      ? 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' : sourceType === 'audio' ? '/mix.wav?mix=live#start' : track.url });
     await adapter.play();
     const audio = document.querySelector('audio')!;
     audio.currentTime = 62;
@@ -122,7 +122,7 @@ for (const sourceType of ['youtube', 'soundcloud', 'audio'] as const) {
     if (sourceType === 'youtube') expect(iframe).toHaveBeenCalledWith('dQw4w9WgXcQ', 62, expect.any(Number));
     if (sourceType === 'soundcloud') expect(seekTo).toHaveBeenCalledWith(62000);
     if (sourceType === 'audio') {
-      expect(audio.src).toContain('retry=2');
+      expect(audio.src).toContain('/mix.wav?mix=live&retry=2');
       await vi.advanceTimersByTimeAsync(3500);
       expect(onError).toHaveBeenCalledOnce();
     }

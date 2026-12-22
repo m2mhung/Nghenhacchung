@@ -121,7 +121,7 @@ export function VoiceChatBar({
       data-voice-recovering={isRecoveringVoice ? 'true' : 'false'}
       data-voice-degraded={isDegraded ? 'true' : 'false'}
       aria-label={t('Điều khiển Voice Chat và chia sẻ âm thanh Tab')}
-      className="flex shrink-0 flex-col gap-2 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2.5 sm:p-3"
+      className="flex shrink-0 flex-col gap-2 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2.5 sm:p-3 lg:gap-1.5 lg:p-2"
     >
       {/* Hidden WebRTC Audio Mounts */}
       <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
@@ -151,7 +151,7 @@ export function VoiceChatBar({
       )}
 
       {/* Primary Voice Join / Active Controls Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 lg:gap-1">
         {!inVoice ? (
           <button
             type="button"
@@ -168,7 +168,7 @@ export function VoiceChatBar({
           </button>
         ) : (
           <div className="flex w-full flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 lg:gap-1">
               <div className="flex items-center gap-2">
                 <span className="relative flex h-2.5 w-2.5">
                   <span
@@ -227,7 +227,7 @@ export function VoiceChatBar({
                       void unlockPlatformAudio();
                       onReconnectVoice();
                     }}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200 sm:min-h-[34px]"
+                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2.5 py-1.5 lg:px-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200 sm:min-h-[34px]"
                   >
                     <RefreshCw
                       className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
@@ -240,7 +240,7 @@ export function VoiceChatBar({
                   type="button"
                   data-testid="voice-leave-btn"
                   onClick={onLeaveVoice}
-                  className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[34px]"
+                  className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 lg:px-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[34px]"
                 >
                   <PhoneOff className="h-3.5 w-3.5" />
                   <span>{t('Rời Voice')}</span>
@@ -353,7 +353,7 @@ export function VoiceChatBar({
       )}
 
       {/* Voice-Chat Meeting Notes & Room-Wide Privacy Strip */}
-      {meetingNotesSlot}
+      <div className="contents xl:[&>div]:flex-row xl:[&>div]:flex-wrap xl:[&>div>div:first-child]:flex-auto xl:[&>div>div:not(:first-child)]:w-full">{meetingNotesSlot}</div>
 
       {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
       <div className="flex flex-col gap-2 border-t border-slate-800/80 pt-2.5">
@@ -376,14 +376,14 @@ export function VoiceChatBar({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 lg:gap-1">
           <button
             type="button"
             role="switch"
             aria-checked={autoDuckEnabled}
             data-testid="auto-duck-toggle"
             onClick={onToggleAutoDuck}
-            className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 py-1.5 text-xs text-slate-300 transition hover:text-white sm:min-h-[34px]"
+            className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 py-1.5 text-xs text-slate-300 lg:gap-1 lg:text-[11px] transition hover:text-white sm:min-h-[34px]"
           >
             <span
               className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
@@ -410,7 +410,7 @@ export function VoiceChatBar({
               data-sharing={isSharingLocalTab ? 'true' : 'false'}
               disabled={isStartingShare}
               onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
-              className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 sm:min-h-[34px] ${
+              className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:px-1.5 lg:text-[11px] text-xs font-semibold transition disabled:opacity-60 sm:min-h-[34px] ${
                 isSharingLocalTab
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
                   : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'

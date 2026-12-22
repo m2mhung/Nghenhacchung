@@ -216,6 +216,7 @@ test('Sleep Timer (🌙 Hẹn giờ tắt) — User A fades out & shuts down loc
     await expect(
       userAPage.getByTestId('room-header-controls').getByTestId('sleep-timer-btn')
     ).toHaveCount(1);
+    await userAPage.getByTestId('room-utilities-menu-btn').click();
     await userAPage.getByTestId('sleep-timer-btn').click();
     await expect(userAPage.getByTestId('sleep-timer-popover')).toBeVisible();
     const isPortalledToBody = await userAPage.evaluate(
