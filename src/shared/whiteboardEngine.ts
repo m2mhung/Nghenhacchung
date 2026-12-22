@@ -807,7 +807,7 @@ export function applyWhiteboardElementUpsert(
   } else {
     page.elements.push(sanitizedElement);
   }
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = actorName;
 
   return {
@@ -856,7 +856,7 @@ export function applyWhiteboardElementDelete(
   }
 
   page.elements.splice(idx, 1);
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -912,7 +912,7 @@ export function applyWhiteboardStickyVote(
   }
 
   found.updatedAt = ts;
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -986,7 +986,7 @@ export function applyWhiteboardStickyResolve(
   }
 
   found.updatedAt = ts;
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = actorName;
 
   return {
@@ -1037,7 +1037,7 @@ export function applyWhiteboardUndo(
   }
 
   const [removed] = page.elements.splice(targetIdx, 1);
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -1084,7 +1084,7 @@ export function applyWhiteboardPageAdd(
 
   base.pages.push(newPage);
   base.activePageId = newPage.id;
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -1117,7 +1117,7 @@ export function applyWhiteboardPageSelect(
   }
 
   base.activePageId = target.id;
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -1159,7 +1159,7 @@ export function applyWhiteboardPageDelete(
     base.activePageId = base.pages[adjacentIdx].id;
   }
 
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -1188,7 +1188,7 @@ export function applyWhiteboardClearPage(
   }
 
   page.elements = [];
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = sanitizeAuthorName(caller.nickname);
 
   return {
@@ -1330,7 +1330,7 @@ export function applyWhiteboardSetConfig(
     shareTransition = 'stopped';
   }
 
-  base.updatedAt = ts;
+  base.updatedAt = Math.max(ts, base.updatedAt + 1);
   base.updatedBy = actorName;
 
   return {
@@ -1389,6 +1389,11 @@ export function sanitizeWhiteboardCursor(
     updatedAt: ts,
   };
 
+  if (Number.isSafeInteger(raw.wbUpdatedAt)) out.wbUpdatedAt = raw.wbUpdatedAt;
+  if (Number.isSafeInteger(raw.wbElementCount)) out.wbElementCount = raw.wbElementCount;
+  if (typeof raw.wbIsShared === 'boolean') out.wbIsShared = raw.wbIsShared;
+  if (typeof raw.wbActivePageId === 'string') out.wbActivePageId = raw.wbActivePageId.slice(0, 128);
+  if (raw.digestOnly === true) out.digestOnly = true;
   if (typeof raw.isDrawing === 'boolean') {
     out.isDrawing = raw.isDrawing;
   }
@@ -1528,4 +1533,27 @@ export function buildWhiteboardActionAck(
     ...(result.element ? { element: result.element } : {}),
     ...(result.removedElementId ? { removedElementId: result.removedElementId } : {}),
   };
+}
+
+export function whiteboardDigest(board: RoomWhiteboardState) {
+  return {
+    wbUpdatedAt: board.updatedAt,
+    wbElementCount: board.pages.reduce((n, page) => n + page.elements.length, 0),
+    wbIsShared: board.isShared,
+    wbActivePageId: board.activePageId,
+  };
+}
+
+export function mergeBoardPatch(board: RoomWhiteboardState, patch: {
+  pageId: string; element: WhiteboardElement; updatedAt: number;
+}): RoomWhiteboardState {
+  if (patch.updatedAt < board.updatedAt) return board;
+  const pages = board.pages.map(page => {
+    if (page.id !== patch.pageId) return page;
+    const elements = page.elements.slice();
+    const i = elements.findIndex(el => el.id === patch.element.id);
+    elements[i < 0 ? elements.length : i] = patch.element;
+    return { ...page, elements };
+  });
+  return { ...board, pages, updatedAt: patch.updatedAt };
 }

@@ -1,3 +1,4 @@
+import { mergeBoardPatch } from '../../shared/whiteboardEngine.js';
 import type { FileShareSendAck, ShareTeamFileResponse, ServerToClientEvents as RoomEvents } from '../../shared/types.js';
 import React, {
   createContext,
@@ -96,6 +97,7 @@ export interface RoomContextValue {
   generateMeetingMinutes?: () => Promise<MeetingActionAck>;
   updateMeetingMinutes?: (patch: MeetingMinutesUpdatePayload) => Promise<MeetingActionAck>;
   clearMeetingNotes?: () => Promise<MeetingActionAck>;
+  requestWhiteboardSync?: () => Promise<WhiteboardActionAck>;
   upsertWhiteboardElement?: (payload: WhiteboardElementUpsertPayload) => Promise<WhiteboardActionAck>;
   deleteWhiteboardElement?: (payload: WhiteboardElementDeletePayload) => Promise<WhiteboardActionAck>;
   voteWhiteboardSticky?: (payload: WhiteboardStickyVotePayload) => Promise<WhiteboardActionAck>;
@@ -165,6 +167,20 @@ export function RoomProvider({
   const [userId] = useState<string>(() => getOrCreateStoredUserId());
   const [nickname, setNickname] = useState<string>(() => getStoredNickname());
   const [roomId, setRoomId] = useState<string | null>(null);
+  const latestWhiteboardUpdatedAtRef = useRef(0);
+  const boardEpoch = useRef(0);
+  const [pendingInk, setPendingInk] = useState<WhiteboardElementUpsertPayload[]>([]);
+  const resetBoard = (snapshot?: RoomSnapshot) => {
+    boardEpoch.current++;
+    latestWhiteboardUpdatedAtRef.current = snapshot?.whiteboard?.updatedAt ?? 0;
+    setPendingInk([]);
+  };
+  const acceptBoard = useCallback((whiteboard: RoomWhiteboardState, epoch = boardEpoch.current) => {
+    if (epoch !== boardEpoch.current || whiteboard.updatedAt < latestWhiteboardUpdatedAtRef.current) return;
+    latestWhiteboardUpdatedAtRef.current = whiteboard.updatedAt;
+    setRoom(prev => prev && whiteboard.updatedAt >= (prev.whiteboard?.updatedAt ?? 0)
+      ? { ...prev, whiteboard } : prev);
+  }, []);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
   const [rttMs, setRttMs] = useState<number>(0);
@@ -253,6 +269,7 @@ export function RoomProvider({
           },
           (ack: RoomJoinAck) => {
             if (ack.ok && ack.room) {
+              resetBoard(ack.room);
               setRoom(ack.room);
               setRoomId(ack.room.roomId);
             }
@@ -269,6 +286,7 @@ export function RoomProvider({
     };
 
     const handleRoomState = (snapshot: RoomSnapshot) => {
+      resetBoard(snapshot);
       setRoom(snapshot);
       setRoomId(snapshot.roomId);
     };
@@ -326,7 +344,13 @@ export function RoomProvider({
     };
 
     const handleWhiteboardUpdated = (whiteboard: RoomWhiteboardState) => {
-      setRoom((prev) => (prev ? { ...prev, whiteboard } : prev));
+      acceptBoard(whiteboard);
+    };
+    const handlePatch: ServerToClientEvents['whiteboard:element-patch'] = patch => {
+      if (patch.updatedAt < latestWhiteboardUpdatedAtRef.current) return;
+      latestWhiteboardUpdatedAtRef.current = patch.updatedAt;
+      setRoom(prev => prev?.whiteboard
+        ? { ...prev, whiteboard: mergeBoardPatch(prev.whiteboard, patch) } : prev);
     };
 
     sock.on('connect', handleConnect);
@@ -343,6 +367,7 @@ export function RoomProvider({
     sock.on('tab-audio:stopped', handleTabStopped);
     sock.on('meeting:updated', handleMeetingUpdated);
     sock.on('whiteboard:updated', handleWhiteboardUpdated);
+    sock.on('whiteboard:element-patch', handlePatch);
 
     if (sock.connected) {
       handleConnect();
@@ -372,6 +397,7 @@ export function RoomProvider({
       sock.off('tab-audio:stopped', handleTabStopped);
       sock.off('meeting:updated', handleMeetingUpdated);
       sock.off('whiteboard:updated', handleWhiteboardUpdated);
+      sock.off('whiteboard:element-patch', handlePatch);
       sock.disconnect();
     };
   }, [serverUrl, socketFactory, sendClockPing, userId]);
@@ -462,6 +488,7 @@ export function RoomProvider({
             window.clearTimeout(timeout);
             if (ack.ok && ack.room) {
               activeJoinRef.current = { roomId: ack.room.roomId, nickname: cleanName };
+              resetBoard(ack.room);
               setRoom(ack.room);
               setRoomId(ack.room.roomId);
               syncUrlRoomParam(ack.room.roomId);
@@ -542,6 +569,7 @@ export function RoomProvider({
     if (socket && socket.connected) {
       socket.emit('room:leave');
     }
+    resetBoard();
     setRoom(null);
     setRoomId(null);
     syncUrlRoomParam(null);
@@ -728,9 +756,19 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
+        const optimistic = !payload.stream;
+        if (optimistic) setPendingInk(old => [...old, payload]);
+        const settle = () => setPendingInk(old => old.filter(item => item !== payload));
+        const timeout = optimistic ? setTimeout(() => {
+          settle();
+          resolve({ ok: false });
+        }, 2000) : undefined;
         socket.emit('whiteboard:element-upsert', payload, (ack: WhiteboardActionAck) => {
+          clearTimeout(timeout);
+          if (optimistic) settle();
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -745,9 +783,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:element-delete', payload, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -762,9 +801,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:sticky-vote', payload, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -779,9 +819,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:sticky-resolve', payload, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -796,9 +837,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:undo', payload ?? {}, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -813,9 +855,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:page-add', payload ?? {}, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -830,9 +873,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:page-select', { pageId }, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -847,9 +891,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:page-delete', { pageId }, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -864,9 +909,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:clear-page', pageId ? { pageId } : {}, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -881,9 +927,10 @@ export function RoomProvider({
         return Promise.resolve({ ok: false, error: 'Chưa kết nối tới máy chủ.' });
       }
       return new Promise((resolve) => {
+        const epoch = boardEpoch.current;
         socket.emit('whiteboard:set-config', payload, (ack: WhiteboardActionAck) => {
           if (ack.ok && ack.whiteboard) {
-            setRoom((prev) => (prev ? { ...prev, whiteboard: ack.whiteboard } : prev));
+            acceptBoard(ack.whiteboard, epoch);
           }
           resolve(ack);
         });
@@ -891,6 +938,17 @@ export function RoomProvider({
     },
     [socket]
   );
+
+  const requestWhiteboardSync = useCallback((): Promise<WhiteboardActionAck> => {
+    if (!socket) return Promise.resolve({ ok: false });
+    const epoch = boardEpoch.current;
+    return new Promise(resolve => {
+      socket.emit('whiteboard:sync-state', {}, ack => {
+        if (ack.ok && ack.whiteboard) acceptBoard(ack.whiteboard, epoch);
+        resolve(ack);
+      });
+    });
+  }, [socket, acceptBoard]);
 
   const sendWhiteboardCursor = useCallback(
     (payload: WhiteboardCursorPayload): void => {
@@ -917,7 +975,12 @@ export function RoomProvider({
       roomId,
       userId,
       nickname,
-      room,
+      room: room?.whiteboard && pendingInk.length ? {
+        ...room,
+        whiteboard: pendingInk.reduce((board, item) => mergeBoardPatch(board, {
+          pageId: item.pageId ?? board.activePageId, element: item.element, updatedAt: board.updatedAt,
+        }), room.whiteboard),
+      } : room,
       clockOffsetMs,
       rttMs,
       audioDuckingFactor: audioDuckingFactorState,
@@ -946,6 +1009,7 @@ export function RoomProvider({
       deleteWhiteboardPage,
       clearWhiteboardPage,
       setWhiteboardConfig,
+      requestWhiteboardSync,
       sendWhiteboardCursor,
     }),
     [
@@ -956,6 +1020,7 @@ export function RoomProvider({
       userId,
       nickname,
       room,
+      pendingInk,
       clockOffsetMs,
       rttMs,
       audioDuckingFactorState,
@@ -984,6 +1049,7 @@ export function RoomProvider({
       deleteWhiteboardPage,
       clearWhiteboardPage,
       setWhiteboardConfig,
+      requestWhiteboardSync,
       sendWhiteboardCursor,
     ]
   );

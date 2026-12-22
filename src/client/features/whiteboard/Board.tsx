@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useLayoutEffect, type PointerEvent } from 'react';
 import { useRoom } from '../../context/RoomContext.js';
-import { simplifyStrokePoints } from '../../../shared/whiteboardEngine.js';
+import { simplifyStrokePoints, whiteboardDigest } from '../../../shared/whiteboardEngine.js';
 import type {
   WhiteboardElement as Element,
   WhiteboardPage,
@@ -42,6 +42,7 @@ type Draft = {
   element?: Element;
   started: number;
   sent?: number;
+  streaming?: boolean;
 };
 type Remote = Cursor & { trail: Point[]; seen: number };
 export function Board({
@@ -113,7 +114,7 @@ export function Board({
       if (e.code === 'Space') space.current = e.type === 'keydown';
     }
     function receive(c: Cursor) {
-      if (c.pageId !== pageId || c.userId === r.userId) return;
+      if (c.digestOnly || c.pageId !== pageId || c.userId === r.userId) return;
       setRemotes((old) => {
         const prev = old.find((a) => a.socketId === c.socketId);
         return [
@@ -230,15 +231,34 @@ export function Board({
       };
     draw();
   }
-  function send(d: Draft) {
+  async function send(d: Draft, final: boolean) {
     const el = d.element;
-    if (!el || !editable) return;
+    const upsert = r.upsertWhiteboardElement;
+    if (!el || !editable || !upsert || (!final && d.streaming)) return;
     d.sent = Date.now();
-    void r.upsertWhiteboardElement?.({
-      pageId,
-      element:
-        el.kind === 'stroke' ? { ...el, points: simplifyStrokePoints(el.points) } : { ...el },
-    });
+    const payload = {
+      pageId, stream: !final,
+      element: el.kind === 'stroke' ? { ...el, points: simplifyStrokePoints(el.points) } : { ...el },
+    };
+    if (!final) {
+      d.streaming = true;
+      try { await upsert(payload); } catch { /* final commit is independent */ }
+      finally { d.streaming = false; }
+      return;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const ack = await Promise.race([
+          upsert({ ...payload }),
+          new Promise<{ ok: false }>(resolve => {
+            timer = setTimeout(() => resolve({ ok: false }), 2000);
+          }),
+        ]);
+        if (ack?.ok) return;
+      } catch { /* retry once */ }
+      finally { clearTimeout(timer); }
+    }
   }
   function move(e: Event, final = false) {
     const now = Date.now(),
@@ -270,6 +290,7 @@ export function Board({
     if (now - cursor.current >= 60) {
       cursor.current = now;
       r.sendWhiteboardCursor?.({
+        ...(r.room?.whiteboard && whiteboardDigest(r.room.whiteboard)),
         pageId,
         x: p.x,
         y: p.y,
@@ -312,7 +333,7 @@ export function Board({
       if (el.kind === 'stroke' && el.points.length > 1200)
         el.points = simplifyStrokePoints(el.points);
       draw();
-      if (final || now - (d.sent ?? d.started) >= 80) send(d);
+      if (final || now - (d.sent ?? d.started) >= 80) void send(d, final);
     }
   }
   function end(e: Event) {

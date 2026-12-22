@@ -26,6 +26,7 @@ import {
   applyWhiteboardUndo,
   buildWhiteboardActionAck,
   cloneRoomWhiteboard,
+  mergeBoardPatch,
   createDefaultRoomWhiteboard,
   formatWhiteboardShareSystemMessage,
   sanitizeWhiteboardCursor,
@@ -78,6 +79,7 @@ import type {
   WebRTCSignalData,
   WhiteboardCursorBroadcastPayload,
   WhiteboardElement,
+  WhiteboardActionAck,
   WhiteboardPage,
   WhiteboardStickyElement,
 } from '../../shared/types.js';
@@ -555,6 +557,99 @@ export interface PeerJsInstanceLike {
   destroy: () => void;
 }
 
+// Both PeerJS JSON and native RTC channels use the same ordered framing.
+export function createWireQueue(
+  channel: () => RTCDataChannel | null | undefined,
+  ready: () => boolean,
+  write: (frame: unknown) => void,
+  deliver: (message: unknown) => void,
+  maxChunkChars = 12_000
+) {
+  const queue: unknown[] = [];
+  const assemblies = new Map<string, {
+    parts: Map<number, string>; total: number; timer: ReturnType<typeof setTimeout>;
+  }>();
+  const encoder = new TextEncoder();
+  let sequence = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let flushing = false;
+  function flush() {
+    if (flushing) return;
+    flushing = true;
+    try {
+      while (queue.length && ready()) {
+        const dc = channel();
+        if ((dc?.bufferedAmount ?? 0) <= 512 * 1024) {
+          try {
+            write(queue[0]);
+            queue.shift();
+            continue;
+          } catch {
+            // A transient OperationError must not consume the head frame.
+          }
+        }
+        if (!retry) retry = setTimeout(() => { retry = undefined; flush(); }, 16);
+        break;
+      }
+    } finally {
+      flushing = false;
+    }
+  }
+  function send(data: unknown) {
+    const json = JSON.stringify(data);
+    if (json.length <= maxChunkChars && encoder.encode(json).length <= 12_000) {
+      queue.push(data);
+    } else {
+      const msgId = String(++sequence);
+      const slices: string[] = [];
+      for (let start = 0; start < json.length;) {
+        let end = Math.min(json.length, start + maxChunkChars, start + 12_000);
+        // Leave space for metadata and JSON escaping of quotes and backslashes.
+        while (encoder.encode(JSON.stringify(json.slice(start, end))).length > 15_900) {
+          end = start + Math.floor((end - start) / 2);
+        }
+        slices.push(json.slice(start, end));
+        start = end;
+      }
+      slices.forEach((slice, index) => queue.push({
+        __nncWireChunk: 1, msgId, index, total: slices.length, slice,
+      }));
+    }
+    flush();
+  }
+  function discard(id: string) {
+    clearTimeout(assemblies.get(id)?.timer);
+    assemblies.delete(id);
+  }
+  function receive(data: unknown) {
+    const frame = data as { __nncWireChunk?: number; msgId: string; total: number; index: number; slice: string };
+    if (frame?.__nncWireChunk !== 1) return deliver(data);
+    const { msgId, total, index, slice } = frame;
+    if (typeof msgId !== 'string' || typeof slice !== 'string' || slice.length > 12_000 ||
+        !Number.isSafeInteger(total) || !Number.isInteger(index) || index < 0 || index >= total) return;
+    let assembly = assemblies.get(msgId);
+    if (!assembly) {
+      if (assemblies.size >= 64) discard(assemblies.keys().next().value!);
+      assembly = { parts: new Map(), total, timer: setTimeout(() => discard(msgId), 30_000) };
+      assemblies.set(msgId, assembly);
+    }
+    if (assembly.total !== total) return;
+    assembly.parts.set(index, slice);
+    if (assembly.parts.size !== total) return;
+    discard(msgId);
+    const json = Array.from({ length: total }, (_, i) => assembly.parts.get(i)).join('');
+    let value: unknown;
+    try { value = JSON.parse(json); } catch { return; }
+    deliver(value);
+  }
+  function close() {
+    clearTimeout(retry);
+    queue.length = 0;
+    for (const id of assemblies.keys()) discard(id);
+  }
+  return { send, receive, flush, close };
+}
+
 export interface PeerJsDriverOptions {
   iceServers?: RTCIceServer[];
   host?: string;
@@ -572,6 +667,7 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
   const reconnectBaseDelayMs = Math.max(10, options.reconnectBaseDelayMs ?? 400);
 
   const wrapDataConnection = (rawConn: {
+    dataChannel?: RTCDataChannel;
     peer: string;
     open: boolean;
     send: (data: unknown) => void;
@@ -583,34 +679,33 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
     const openHandlers = new Set<() => void>();
     const closeHandlers = new Set<() => void>();
     const errorHandlers = new Set<(err: Error) => void>();
-    const pendingPayloads: unknown[] = [];
     let isOpen = Boolean(rawConn.open);
     let isClosed = false;
 
-    const flushPending = () => {
-      while (pendingPayloads.length > 0 && isOpen && !isClosed) {
-        const next = pendingPayloads.shift();
-        try {
-          rawConn.send(next);
-        } catch (err) {
-          for (const h of errorHandlers) {
-            h(err instanceof Error ? err : new Error(String(err)));
-          }
-        }
-      }
+    const wire = createWireQueue(
+      () => rawConn.dataChannel, () => isOpen && !isClosed,
+      frame => rawConn.send(frame), data => { for (const h of dataHandlers) h(data); }
+    );
+    const watchBuffer = () => {
+      const dc = rawConn.dataChannel;
+      if (!dc) return;
+      dc.bufferedAmountLowThreshold = 256 * 1024;
+      dc.onbufferedamountlow = wire.flush;
     };
-
+    if (isOpen) watchBuffer();
     rawConn.on('open', () => {
       isOpen = true;
-      flushPending();
+      watchBuffer();
+      wire.flush();
       for (const h of openHandlers) h();
     });
 
     rawConn.on('data', (payload: unknown) => {
-      for (const h of dataHandlers) h(payload);
+      wire.receive(payload);
     });
 
     rawConn.on('close', () => {
+      wire.close();
       if (isClosed) return;
       isClosed = true;
       isOpen = false;
@@ -631,17 +726,14 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
       },
       send(data: unknown) {
         if (isClosed) return;
-        if (!isOpen) {
-          pendingPayloads.push(data);
-          return;
-        }
-        rawConn.send(data);
+        wire.send(data);
       },
       close() {
         if (isClosed) return;
         isClosed = true;
         isOpen = false;
         try {
+          wire.close();
           rawConn.close();
         } catch {
           // ignore
@@ -1526,7 +1618,6 @@ export function createLocalWebRtcDataChannelDriver(
         const openHandlers = new Set<() => void>();
         const closeHandlers = new Set<() => void>();
         const connErrHandlers = new Set<(err: Error) => void>();
-        const sendQueue: string[] = [];
         const pendingIce: RTCIceCandidateInit[] = [];
 
         let dc: RTCDataChannel | null = null;
@@ -1542,29 +1633,21 @@ export function createLocalWebRtcDataChannelDriver(
           }
         };
 
-        const flushSendQueue = () => {
-          if (!dc || dc.readyState !== 'open' || isClosed) return;
-          while (sendQueue.length > 0 && dc.readyState === 'open' && !isClosed) {
-            if (typeof dc.bufferedAmount === 'number' && dc.bufferedAmount > 1024 * 1024) {
-              return;
+        const wire = createWireQueue(
+          () => dc, () => dc?.readyState === 'open' && !isClosed,
+          frame => {
+            const json = JSON.stringify(frame);
+            dc!.send(json);
+            if (typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
+              window.__nncP2PDataChannelStats.messagesSent += 1;
+              window.__nncP2PDataChannelStats.bytesSent += json.length;
             }
-            const nextPayload = sendQueue.shift()!;
-            try {
-              dc.send(nextPayload);
-              if (typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
-                window.__nncP2PDataChannelStats.messagesSent += 1;
-                window.__nncP2PDataChannelStats.bytesSent += nextPayload.length;
-              }
-            } catch (err) {
-              for (const h of connErrHandlers) {
-                h(err instanceof Error ? err : new Error(String(err)));
-              }
-              return;
-            }
-          }
-        };
+          },
+          data => { for (const h of dataHandlers) h(data); }
+        );
 
         const closeCleanly = () => {
+          wire.close();
           if (isClosed) return;
           const wasOpen = isOpen;
           isClosed = true;
@@ -1611,7 +1694,7 @@ export function createLocalWebRtcDataChannelDriver(
             // ignore
           }
           dc.onbufferedamountlow = () => {
-            flushSendQueue();
+            wire.flush();
           };
           const notifyOpened = () => {
             if (isClosed || isOpen) return;
@@ -1620,7 +1703,7 @@ export function createLocalWebRtcDataChannelDriver(
             if (typeof window !== 'undefined' && window.__nncP2PDataChannelStats) {
               window.__nncP2PDataChannelStats.activeDataChannels += 1;
             }
-            flushSendQueue();
+            wire.flush();
             for (const h of openHandlers) h();
           };
           dc.onopen = notifyOpened;
@@ -1633,7 +1716,7 @@ export function createLocalWebRtcDataChannelDriver(
             }
             try {
               const parsed = JSON.parse(rawStr) as unknown;
-              for (const h of dataHandlers) h(parsed);
+              wire.receive(parsed);
             } catch {
               // ignore malformed JSON frame
             }
@@ -1752,9 +1835,7 @@ export function createLocalWebRtcDataChannelDriver(
           },
           send(data: unknown) {
             if (isClosed || destroyed) return;
-            const serialized = JSON.stringify(data);
-            sendQueue.push(serialized);
-            flushSendQueue();
+            wire.send(data);
           },
           close() {
             closeCleanly();
@@ -3429,7 +3510,7 @@ export function createP2PSocketAdapter(
       kind: 'server:event',
       event,
       payload,
-      replicaSnapshot: snap,
+      replicaSnapshot: event === 'whiteboard:updated' ? undefined : snap,
     };
 
     for (const [guestSockId, conn] of guestConnectionsBySocketId.entries()) {
@@ -4073,10 +4154,23 @@ export function createP2PSocketAdapter(
         return buildMeetingActionAck(res);
       }
 
+      case 'whiteboard:sync-state':
+        return { ok: true, whiteboard: hostCoordinator.getSnapshot().whiteboard };
+
       case 'whiteboard:element-upsert': {
         const res = hostCoordinator.upsertWhiteboardElement(senderSocketId, args[0]);
         if (!res.ok) {
           return buildWhiteboardActionAck(res);
+        }
+        const input = args[0] as {stream?: boolean; pageId?: string};
+        if (input.stream === true) {
+          const patch = {
+            pageId: typeof input.pageId === 'string' && input.pageId.trim() || res.whiteboard.activePageId,
+            element: res.element,
+            updatedAt: res.whiteboard.updatedAt,
+          };
+          broadcastFromHost('whiteboard:element-patch', patch, { excludeSocketId: senderSocketId, ephemeral: true });
+          return { ok: true, element: res.element };
         }
         broadcastFromHost('whiteboard:updated', res.whiteboard);
         return buildWhiteboardActionAck(res);
@@ -4257,7 +4351,7 @@ export function createP2PSocketAdapter(
               response,
             } satisfies P2PWireMessage);
           }
-          if (msg.event !== 'whiteboard:cursor' && msg.event !== 'sync:ping') {
+          if (!msg.event.startsWith('whiteboard:') && msg.event !== 'sync:ping') {
             syncReplicaToAllGuests();
           }
         });
@@ -4402,6 +4496,13 @@ export function createP2PSocketAdapter(
       if (msg.kind === 'server:event') {
         if (msg.replicaSnapshot) {
           lastKnownSnapshot = cloneRoomSnapshot(msg.replicaSnapshot);
+        }
+        if (lastKnownSnapshot && msg.event === 'whiteboard:updated') {
+          lastKnownSnapshot.whiteboard = cloneRoomWhiteboard(msg.payload as RoomWhiteboardState);
+        }
+        if (lastKnownSnapshot?.whiteboard && msg.event === 'whiteboard:element-patch') {
+          lastKnownSnapshot.whiteboard = mergeBoardPatch(lastKnownSnapshot.whiteboard,
+            msg.payload as Parameters<ServerToClientEvents['whiteboard:element-patch']>[0]);
         }
         deliverServerEventLocally(msg.event, msg.payload);
         return;
@@ -4869,7 +4970,7 @@ export function createP2PSocketAdapter(
         void executeCoordinatorAction(socketId, event, serializableArgs).then((rawRes) => {
           const mappedAck = mapRpcAckForLocalClient(event, rawRes);
           maybeAck?.(mappedAck);
-          if (event !== 'whiteboard:cursor' && event !== 'sync:ping') {
+          if (!event.startsWith('whiteboard:') && event !== 'sync:ping') {
             syncReplicaToAllGuests();
           }
         });
@@ -4888,6 +4989,12 @@ export function createP2PSocketAdapter(
       const reqId = `req-${randomId(10)}`;
       if (maybeAck) {
         pendingAcks.set(reqId, (rawRes) => {
+          if (event.startsWith('whiteboard:') && lastKnownSnapshot) {
+            const ack = rawRes as WhiteboardActionAck;
+            if (ack?.whiteboard && ack.whiteboard.updatedAt >= (lastKnownSnapshot.whiteboard?.updatedAt ?? 0)) {
+              lastKnownSnapshot.whiteboard = cloneRoomWhiteboard(ack.whiteboard);
+            }
+          }
           maybeAck(mapRpcAckForLocalClient(event, rawRes));
         });
       }

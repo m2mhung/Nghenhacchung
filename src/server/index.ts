@@ -1069,12 +1069,30 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       ack?.(buildMeetingActionAck(res));
     });
 
+    socket.on('whiteboard:sync-state', (arg1?: unknown, arg2?: unknown) => {
+      const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
+      const id = roomStore.getSocketRoomId(socket.id);
+      const whiteboard = id && roomStore.getRoomSnapshot(id)?.whiteboard;
+      ack?.(whiteboard ? { ok: true, whiteboard } : { ok: false });
+    });
+
     socket.on('whiteboard:element-upsert', (arg1?: unknown, arg2?: unknown) => {
       const ack = extractAck<WhiteboardActionAck>(arg1, arg2);
       const payload = typeof arg1 === 'function' ? undefined : arg1;
       const res = roomStore.upsertWhiteboardElement(socket.id, payload);
       if (!res.ok) {
         ack?.(buildWhiteboardActionAck(res));
+        return;
+      }
+      const input = payload as {stream?: boolean; pageId?: string};
+      if (input.stream === true) {
+        const patch = {
+          pageId: typeof input.pageId === 'string' && input.pageId.trim() || res.whiteboard.activePageId,
+          element: res.element,
+          updatedAt: res.whiteboard.updatedAt,
+        };
+        socket.to(res.roomId).emit('whiteboard:element-patch', patch);
+        ack?.({ ok: true, element: res.element });
         return;
       }
       io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);

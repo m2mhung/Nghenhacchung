@@ -640,6 +640,7 @@ export interface MeetingActionAck {
 }
 
 export interface WhiteboardElementUpsertPayload {
+  stream?: boolean;
   pageId?: string;
   element: WhiteboardElement;
 }
@@ -689,6 +690,11 @@ export interface WhiteboardSetConfigPayload {
 }
 
 export interface WhiteboardCursorPayload {
+  wbUpdatedAt?: number;
+  wbElementCount?: number;
+  wbIsShared?: boolean;
+  wbActivePageId?: string;
+  digestOnly?: boolean;
   pageId: string;
   x: number;
   y: number;
@@ -821,6 +827,7 @@ export interface ClientToServerEvents {
     ack?: (res: MeetingActionAck) => void
   ) => void;
 
+  'whiteboard:sync-state': (payload?: Record<string, never>, ack?: (res: WhiteboardActionAck) => void) => void;
   'whiteboard:element-upsert': (
     payload: WhiteboardElementUpsertPayload,
     ack?: (res: WhiteboardActionAck) => void
@@ -894,5 +901,6 @@ export interface ServerToClientEvents {
 
   'meeting:updated': (meetingNotes: RoomMeetingNotesState) => void;
   'whiteboard:updated': (whiteboard: RoomWhiteboardState) => void;
+  'whiteboard:element-patch': (patch: {pageId: string; element: WhiteboardElement; updatedAt: number}) => void;
   'whiteboard:cursor': (cursor: WhiteboardCursorBroadcastPayload) => void;
 }

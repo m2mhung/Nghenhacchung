@@ -1,3 +1,4 @@
+import type { WhiteboardCursorBroadcastPayload } from '../../../shared/types.js';
 import { ChatBox } from '../comms/ChatBox.js';
 import { ReactionOverlay } from '../comms/ReactionOverlay.js';
 import { QuickVoice, useBoardChat, usePinFile, type WhiteboardCommsBridge } from './collaboration.js';
@@ -19,6 +20,7 @@ import {
   Pointer,
 } from 'lucide-react';
 import {
+  whiteboardDigest,
   canEditWhiteboard,
   createDefaultRoomWhiteboard,
   formatWhiteboardIdeasForMeetingNotes,
@@ -84,14 +86,56 @@ export function WhiteboardLaunchButton({
   );
 }
 export function WhiteboardRoom({ comms }: Pick<Props, 'comms'>) {
-  const { room } = useRoom(),
-    b = room?.whiteboard;
+  const r = useRoom(), room = r.room, b = room?.whiteboard;
   const [open, setOpen] = useState(() => new URLSearchParams(location.search).get('board') === '1');
   useEffect(() => {
     const show = () => setOpen(true);
     window.addEventListener(OPEN_WHITEBOARD_MODAL_EVENT, show);
     return () => window.removeEventListener(OPEN_WHITEBOARD_MODAL_EVENT, show);
   }, []);
+  const current = useRef(r);
+  current.current = r;
+  useEffect(() => {
+    if (!room?.roomId || !r.socket) return;
+    const peers = new Map<string, WhiteboardCursorBroadcastPayload>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function differs(peer: WhiteboardCursorBroadcastPayload) {
+      const board = current.current.room?.whiteboard;
+      if (!board) return false;
+      const local = whiteboardDigest(board);
+      return (peer.wbUpdatedAt ?? 0) > local.wbUpdatedAt ||
+        (peer.wbElementCount !== undefined && peer.wbElementCount !== local.wbElementCount) ||
+        (peer.wbIsShared !== undefined && peer.wbIsShared !== local.wbIsShared) ||
+        (peer.wbActivePageId !== undefined && peer.wbActivePageId !== local.wbActivePageId);
+    }
+    function receive(peer: WhiteboardCursorBroadcastPayload) {
+      if (differs(peer)) peers.set(peer.socketId, peer);
+      else peers.delete(peer.socketId);
+      if (!peers.size) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (!timer) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          if ([...peers.values()].some(differs)) void current.current.requestWhiteboardSync?.();
+          peers.clear();
+        }, 700);
+      }
+    }
+    r.socket.on('whiteboard:cursor', receive);
+    // Announce even while stationary, so a missed share can open a closed modal.
+    const heartbeat = setInterval(() => {
+      const board = current.current.room?.whiteboard;
+      if (board && (open || board.isShared)) current.current.sendWhiteboardCursor?.({
+        pageId: board.activePageId, x: 0, y: 0, digestOnly: true, ...whiteboardDigest(board),
+      });
+    }, 500);
+    return () => {
+      r.socket?.off('whiteboard:cursor', receive);
+      clearInterval(heartbeat);
+      clearTimeout(timer);
+    };
+  }, [r.socket, room?.roomId, open]);
   useEffect(() => {
     if (b?.isShared) setOpen(true);
   }, [b?.isShared, b?.sharedAt]);
