@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRoom, type TypedClientSocket } from '../../context/RoomContext.js';
 import { registerPlatformSleepCleanup } from '../../lib/platformAudio.js';
 import { parseConfiguredIceServers } from '../../transport/p2pSocketAdapter.js';
-import { emptyVideoState, type CameraFacingMode, type RoomSnapshot, type RoomVideoState,
+import { emptyVideoState, type CameraFacingMode, type RoomSnapshot, type RoomVideoState, type VideoResult,
   type ScreenReplacement, type ScreenShareContentMode, type VideoSignalReceivePayload,
   type WebRTCSignalData } from '../../../shared/types.js';
 import { applyVideoTrackAndSenderProfile, computeCameraEncodingProfile,
@@ -159,6 +159,7 @@ class VideoMesh {
     socket.on('video:state-updated', this.update);
     socket.on('video:screen-replaced', this.replaced);
     socket.on('room:state', this.snapshot);
+    socket.on('room:participants', this.roster);
     socket.on('disconnect', this.reset);
   }
 
@@ -169,12 +170,23 @@ class VideoMesh {
   }
 
   private signal = (message: VideoSignalReceivePayload) => this.peers.get(message.fromSocketId)?.receive(message);
-  private snapshot = (room: RoomSnapshot) => this.update(room.videoState ?? emptyVideoState());
+  // Consume membership before the next signaling packet, even during a batched React update.
+  private roster = (participants: RoomSnapshot['participants']) => {
+    this.members = new Set(participants.map(p => p.socketId));
+    this.reconcile();
+  };
+  private snapshot = (room: RoomSnapshot) => {
+    this.members = new Set(room.participants.map(p => p.socketId));
+    this.update(room.videoState ?? emptyVideoState());
+  };
   private replaced = (event: ScreenReplacement) => {
     if (event.previousPresenterSocketId === this.me) this.stop('screen');
   };
   private update = (next: RoomVideoState) => {
+    const lostScreen = this.state.screenShare?.presenterSocketId === this.me &&
+      next.screenShare?.presenterSocketId !== this.me;
     this.state = next;
+    if (lostScreen && this.screen) this.stop('screen', false);
     if (next.screenShare?.presenterSocketId === this.me) this.screenMode = next.screenShare.mode;
     this.reconcile();
   };
@@ -216,9 +228,9 @@ class VideoMesh {
   }
 
   async start(source: Source, facingMode = this.facingMode, mode = this.screenMode) {
-    const version = ++this.generation[source];
     const previous = this[source];
     if (previous && (source === 'screen' || facingMode === this.facingMode)) return;
+    const version = ++this.generation[source];
     this.error = null;
     let stream: MediaStream | undefined;
     try {
@@ -246,7 +258,7 @@ class VideoMesh {
       track.onended = () => {
         if (this[source]?.getVideoTracks().includes(track)) this.stop(source);
       };
-      const ack = (result: import('../../../shared/types.js').VideoResult) => {
+      const ack = (result: VideoResult) => {
         if (version !== this.generation[source]) return;
         if (!result.ok) {
           this.stop(source, false);
@@ -302,6 +314,7 @@ class VideoMesh {
     this.socket.off('video:state-updated', this.update);
     this.socket.off('video:screen-replaced', this.replaced);
     this.socket.off('room:state', this.snapshot);
+    this.socket.off('room:participants', this.roster);
     this.socket.off('disconnect', this.reset);
     this.reset();
   }
@@ -325,16 +338,16 @@ export function useRoomVideoMesh(pinnedTarget: string | null = null) {
     };
   }, [socket, roomId, me, joined]);
 
-  const roster = JSON.stringify(room?.participants.map(p => p.socketId) ?? []);
+  const roster = room?.participants;
   useEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    mesh.members = new Set<string>(JSON.parse(roster));
+    mesh.members = new Set(roster?.map(p => p.socketId));
     mesh.pinned = pinnedTarget;
     mesh.reconcile();
   }, [roster, pinnedTarget, socket, roomId, me, joined]);
 
-  const mesh = ref.current;
+  const mesh = joined && roomId && me ? ref.current : null;
   const videoState = mesh?.state ?? room?.videoState ?? emptyVideoState();
   const activeCameraCount = Object.keys(videoState.cameras).length;
   const devices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;

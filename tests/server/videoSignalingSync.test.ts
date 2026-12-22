@@ -54,3 +54,26 @@ it.each(['socket', 'p2p'])('%s enforces room video membership, capacity, replace
     await server?.close();
   }
 });
+
+it('keeps the surviving camera and drops the presenter on P2P host failover', async () => {
+  const net = createInMemoryP2PNetwork();
+  const [host, guest] = Array.from({ length: 2 }, () => createP2PSocketAdapter({ driver: net.createDriver() }));
+  const state = vi.fn();
+  try {
+    for (const client of [host, guest]) {
+      await new Promise(resolve => client.emit('room:join', { roomId: 'r-f57', nickname: 'Peer' }, resolve));
+      await new Promise(resolve => client.emit('video:camera-set', { enabled: true }, resolve));
+    }
+    await new Promise(resolve => host.emit('video:screen-start', {}, resolve));
+    guest.on('video:state-updated', state);
+    host.disconnect();
+    await vi.waitFor(() => {
+      expect(guest.getRole()).toBe('host');
+      expect(Object.keys(state.mock.lastCall?.[0].cameras)).toEqual([guest.id]);
+      expect(state.mock.lastCall?.[0].screenShare).toBeNull();
+    }, { timeout: 3000 });
+  } finally {
+    guest.disconnect();
+    host.disconnect();
+  }
+});

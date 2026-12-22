@@ -3545,7 +3545,7 @@ export function createP2PSocketAdapter(
     event: keyof ServerToClientEvents,
     payload: unknown
   ) => {
-    const snap = hostCoordinator?.getSnapshot();
+    const snap = event === 'video:signal' ? undefined : hostCoordinator?.getSnapshot();
     if (snap) {
       lastKnownSnapshot = cloneRoomSnapshot(snap);
     }
@@ -4370,6 +4370,11 @@ export function createP2PSocketAdapter(
       }
 
       if (msg.kind === 'rpc:request') {
+        // Video commands must use the identity bound by the room join.
+        if (msg.event.startsWith('video:') && socketIdByGuestConn.get(conn) !== msg.fromSocketId) {
+          conn.send({ kind: 'rpc:ack', reqId: msg.reqId, response: { ok: false } } satisfies P2PWireMessage);
+          return;
+        }
         if (msg.fromSocketId) {
           guestConnectionsBySocketId.set(msg.fromSocketId, conn);
           socketIdByGuestConn.set(conn, msg.fromSocketId);
@@ -4382,7 +4387,7 @@ export function createP2PSocketAdapter(
               response,
             } satisfies P2PWireMessage);
           }
-          if (!msg.event.startsWith('whiteboard:') && msg.event !== 'sync:ping') {
+          if (!msg.event.startsWith('whiteboard:') && msg.event !== 'sync:ping' && msg.event !== 'video:signal') {
             syncReplicaToAllGuests();
           }
         });
@@ -5002,7 +5007,7 @@ export function createP2PSocketAdapter(
         void executeCoordinatorAction(socketId, event, serializableArgs).then((rawRes) => {
           const mappedAck = mapRpcAckForLocalClient(event, rawRes);
           maybeAck?.(mappedAck);
-          if (!event.startsWith('whiteboard:') && event !== 'sync:ping') {
+          if (!event.startsWith('whiteboard:') && event !== 'sync:ping' && event !== 'video:signal') {
             syncReplicaToAllGuests();
           }
         });
