@@ -61,6 +61,11 @@
       "id": "M12",
       "name": "M12: Bộ chọn màu trực quan & Bảng chọn màu tuỳ chỉnh toàn dải cho Bút vẽ Bảng trắng",
       "due": "2026-12-24"
+    },
+    {
+      "id": "M13",
+      "name": "M13: Khôi phục khung Chat khi bật Voice, Thu gọn thanh Menu Phòng 1 hàng & Chống mất tiếng nhạc khi đang nghe",
+      "due": "2026-12-24"
     }
   ],
   "autonomy": {
