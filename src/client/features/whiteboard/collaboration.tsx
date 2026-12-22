@@ -1,3 +1,4 @@
+import type { StudioVideo } from '../comms/VideoStageDock.js';
 import { useState, useEffect, useRef } from 'react';
 import type { ChatMessage, SharedFileAttachment } from '../../../shared/types.js';
 import { formatFileSizeHuman } from '../../../shared/teamFileValidation.js';
@@ -9,6 +10,8 @@ import type { FloatingReactionBubble } from '../comms/ReactionOverlay.js';
 import { base } from './Board.js';
 
 export interface WhiteboardCommsBridge {
+  video?: StudioVideo;
+  onBoardOpen?: (open: boolean) => void;
   onSidebarChange?: (visible: boolean) => void;
   messages: ChatMessage[];
   floatingReactions?: FloatingReactionBubble[];

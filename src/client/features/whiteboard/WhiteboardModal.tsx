@@ -1,3 +1,4 @@
+import { VideoControls, VideoStageDock } from '../comms/VideoStageDock.js';
 import type { WhiteboardCursorBroadcastPayload } from '../../../shared/types.js';
 import { ChatBox } from '../comms/ChatBox.js';
 import { ReactionOverlay } from '../comms/ReactionOverlay.js';
@@ -88,6 +89,11 @@ export function WhiteboardLaunchButton({
 export function WhiteboardRoom({ comms }: Pick<Props, 'comms'>) {
   const r = useRoom(), room = r.room, b = room?.whiteboard;
   const [open, setOpen] = useState(() => new URLSearchParams(location.search).get('board') === '1');
+  const onBoardOpen = comms?.onBoardOpen;
+  useEffect(() => {
+    onBoardOpen?.(open);
+    return () => onBoardOpen?.(false);
+  }, [open, onBoardOpen]);
   useEffect(() => {
     const show = () => setOpen(true);
     window.addEventListener(OPEN_WHITEBOARD_MODAL_EVENT, show);
@@ -394,6 +400,7 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
           🔗 {t('Link mời Bảng trắng')}
         </button>
 
+        {comms?.video && <VideoControls board video={comms.video} />}
         {voice && <QuickVoice voice={voice} speaking={speaking} />}
         <button data-testid="whiteboard-chat-toggle-btn" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
           💬 {chatOpen ? t('Ẩn Chat') : 'Chat'}
@@ -552,6 +559,7 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
       </div>
       <div className="wb-body">
         <div className="wb-main">
+          {comms?.video && <VideoStageDock board video={comms.video} />}
           {editable && colorOpen && (
             <ColorPicker
               {...{ color, recent, remember, pick, trigger }}

@@ -1,3 +1,6 @@
+import { createPortal } from 'react-dom';
+import { useRoomVideoMesh } from './useRoomVideoMesh.js';
+import { VideoControls, VideoStageDock } from './VideoStageDock.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Disc3, Mic, MicOff, Radio, Users, VolumeX } from 'lucide-react';
 import { useRoom } from '../../context/RoomContext.js';
@@ -38,7 +41,7 @@ import { t } from '../../i18n/index.js';
 const REACTION_TTL_MS = 2500;
 const MAX_LOCAL_MESSAGE_BUFFER = 100;
 
-export function CommsPanel(): React.ReactElement {
+export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {}): React.ReactElement {
   const {
     socket,
     room,
@@ -59,6 +62,13 @@ export function CommsPanel(): React.ReactElement {
   const { isSleeping } = useSleepTimer();
 
   const voice = useVoiceChat();
+  const [pin, setPin] = useState<string | null>(null);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const mesh = useRoomVideoMesh(pin);
+  const video = { ...mesh, pin, setPin, speakers: voice.speakingSocketIds, self: socket?.id };
+  useEffect(() => {
+    if (pin && !mesh.videoState.cameras[pin]) setPin(null);
+  }, [mesh.videoState, pin]);
   const tabShare = useTabAudioShare();
 
   const [liveMessages, setLiveMessages] = useState<ChatMessage[]>([]);
@@ -582,6 +592,7 @@ export function CommsPanel(): React.ReactElement {
       </div>
 
       {/* WebRTC Voice Chat & Tab Audio Broadcast Controls */}
+      {!boardOpen && videoHost && createPortal(<VideoStageDock video={video} />, videoHost)}
       <VoiceChatBar
         voiceDspEnabled={voice.voiceDspEnabled}
         voiceDspMode={voice.voiceDspMode}
@@ -654,8 +665,9 @@ export function CommsPanel(): React.ReactElement {
       />
 
       <div className="flex shrink-0 flex-wrap gap-2">
+        {!boardOpen && <VideoControls video={video} />}
         <WhiteboardRoom key={room?.roomId} comms={{
-          messages: mergedMessages, floatingReactions, shareTeamFile,
+          video, onBoardOpen: setBoardOpen, messages: mergedMessages, floatingReactions, shareTeamFile,
           onSidebarChange: setBoardChatActive,
           onSendMessage: handleSendMessage, onSendReaction: handleSendReaction,
           voice: {

@@ -276,6 +276,7 @@ export function App(): React.ReactElement {
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [editingName, setEditingName] = useState<boolean>(false);
   const [editNameValue, setEditNameValue] = useState<string>('');
+  const [videoHost, setVideoHost] = useState<HTMLDivElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'player' | 'comms'>('player');
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
@@ -1061,7 +1062,10 @@ export function App(): React.ReactElement {
               : 'hidden min-h-0 min-w-0 lg:block [@media(min-height:560px)]:h-full'
           }
         >
-          <PlayerWorkspace />
+          <div className="flex h-full min-h-0 flex-col">
+            <div ref={setVideoHost} className="shrink-0 empty:hidden" />
+            <div className="min-h-0 flex-1 overflow-y-auto"><PlayerWorkspace /></div>
+          </div>
         </div>
         <div
           data-testid="comms-panel-pane"
@@ -1071,7 +1075,7 @@ export function App(): React.ReactElement {
               : 'hidden h-full min-h-0 min-w-0 overscroll-contain [scrollbar-width:thin] lg:block [@media(min-height:560px)]:h-full [@media(min-height:560px)]:overflow-y-auto'
           }
         >
-          <CommsPanel />
+          <CommsPanel videoHost={videoHost} />
         </div>
       </main>
 
