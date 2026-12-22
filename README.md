@@ -1,5 +1,7 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
+**M13 (v1.13.0)** giữ thanh công cụ phòng trên một hàng từ 1024 đến 1920 px và gom hẹn giờ ngủ, giữ màn hình sáng vào menu ⚙️ Tiện ích. Khi đang thoại, bạn vẫn có thể đọc và gửi tin nhắn. Trình phát tự kết nối lại nếu luồng nhạc bị ngắt giữa bài. Ngưỡng phát hiện giọng nói (VAD) được hiệu chỉnh sau bước tự động điều chỉnh độ lợi (AGC) để giảm âm lượng nhạc đúng lúc có người nói.
+
 **Nghe Nhạc Chung** là ứng dụng web phòng nghe nhạc đồng bộ thời gian thực kết hợp trò chuyện văn bản và đàm thoại giọng nói trực tiếp (**WebRTC P2P Voice Chat**). Hai hoặc nhiều người trên **Máy tính (Windows, macOS)** hay **Điện thoại (iPhone/iPad Safari, Android Chrome)** có thể vào chung một phòng chỉ bằng một đường dẫn mời siêu gọn `/r-7k2` (tương thích ngược cả `?room=...`), cùng thưởng thức bài nhạc khớp từng nhịp, chia sẻ tệp nhạc trực tiếp ngang hàng (P2P), thả cảm xúc và trò chuyện như đang ngồi chung trong một phòng thu ấm cúng.
 
 Ứng dụng hoạt động độc lập **100% miễn phí**, không cần đăng ký tài khoản, hỗ trợ cả **máy chủ Node.js/Socket.IO truyền thống** lẫn **triển khai Serverless 0 chi phí trên Vercel (WebRTC DataChannel P2P)** mà không yêu cầu bất kỳ API key hay cơ sở dữ liệu trả phí nào.

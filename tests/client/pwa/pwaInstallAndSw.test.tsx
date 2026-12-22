@@ -634,7 +634,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       };
       const harness = createServiceWorkerHarness(async (url) => makeMockResponse(assets[url] ?? ''));
       await harness.triggerInstall();
-      const cached = harness.cacheStore.get('nnc-shell-v18');
+      const cached = harness.cacheStore.get('nnc-shell-v19');
       for (const url of Object.keys(assets)) expect(cached?.has(new URL(url, 'https://nghenhacchung.app').href)).toBe(true);
       expect(harness.networkFetchSpy.mock.calls.filter(([url]) => url === '/assets/app-hash.js')).toHaveLength(1);
     });
@@ -651,7 +651,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
 
       await harness.triggerInstall();
       expect(harness.skipWaitingSpy).toHaveBeenCalledTimes(1);
-      expect(harness.cacheStore.has('nnc-shell-v18')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v19')).toBe(true);
 
       await harness.triggerActivate();
       expect(harness.cacheStore.has('nnc-shell-v0-legacy')).toBe(false);
@@ -661,7 +661,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       expect(harness.cacheStore.has('nnc-shell-v16')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v17')).toBe(false);
       expect(harness.cacheStore.has('transformers-cache')).toBe(true);
-      expect(harness.cacheStore.has('nnc-shell-v18')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v19')).toBe(true);
       expect(harness.clientsClaimSpy).toHaveBeenCalledTimes(1);
     });
 

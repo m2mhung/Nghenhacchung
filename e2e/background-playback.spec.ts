@@ -358,7 +358,7 @@ test('mobile Wake Lock is reacquired on wake and released by Sleep Timer', async
     return stub.locks.map((lock) => lock.released);
   });
   await enterRoom(page);
-  await expect(page.getByTestId('app-version')).toHaveText(/^v1\.12\.1\b/);
+  await expect(page.getByTestId('app-version')).toHaveText(/^v1\.13\.0\b/);
   await addTrack(page, demo);
   await expectPlaying(nativeAudio(page));
   await page.getByTestId('header-menu-btn').click();

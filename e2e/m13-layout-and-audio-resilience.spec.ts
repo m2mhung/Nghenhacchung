@@ -1,0 +1,162 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { createAppServer } from '../src/server/index.js';
+import { createVercelStatelessServer } from './vercelStatelessServer.js';
+import { wireStatelessWebRtcSignalRelay } from './signalRelay.js';
+
+let base = process.env.VERIFY_UI_BASE_URL;
+let stateless = process.env.VERIFY_UI_SERVERLESS_URL;
+const servers: Array<{ close(): Promise<void> }> = [];
+
+test.beforeAll(async () => {
+  const clientDistDir = resolve('dist/client');
+  if (!base) {
+    const server = createAppServer({
+      clientDistDir, uploadsDir: resolve('test-results/m13/uploads'),
+      demoTracksDir: resolve('test-results/m13/demo-tracks'),
+    });
+    servers.push(server);
+    base = (await server.start(0, '127.0.0.1')).url;
+  }
+  if (!stateless) {
+    const server = createVercelStatelessServer({ clientDistDir });
+    servers.push(server);
+    stateless = (await server.start(0, '127.0.0.1')).url;
+  }
+});
+test.afterAll(async () => { await Promise.all(servers.map(server => server.close())); });
+
+function monitor(pages: Page[]) {
+  const errors: string[] = [];
+  for (const page of pages) {
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  }
+  return errors;
+}
+
+async function enter(page: Page, name = 'Hưng', invite?: string) {
+  await page.goto(invite ?? base!);
+  await page.getByTestId('nickname-input').fill(name);
+  await page.getByTestId(invite ? 'join-room-submit' : 'create-room-btn').click();
+  const room = page.getByTestId('active-room-id');
+  await expect(room).toBeVisible();
+  return (await room.innerText()).trim();
+}
+
+for (const [width, height] of [[1536, 864], [1280, 768]]) {
+  for (const p2p of [false, true]) {
+    const mode = p2p ? 'P2P' : 'Socket.IO';
+    test(`three-way voice and chat at ${width}x${height} over ${mode}`, async ({ browser, page }) => {
+      const peers = [page, await browser.newPage(), await browser.newPage()];
+      const errors = monitor(peers);
+      try {
+        for (const peer of peers) await peer.setViewportSize({ width, height });
+        let invite: string;
+        if (p2p) {
+          await wireStatelessWebRtcSignalRelay(peers.map(peer => peer.context()), () => peers);
+          const room = await page.request.post(stateless + '/api/rooms', { data: { nickname: 'Hưng' } });
+          expect(room.status()).toBe(201);
+          invite = stateless + '/' + (await room.json()).roomId + '?transport=p2p-local';
+          await enter(page, 'Hưng', invite);
+        } else {
+          invite = base + '/' + await enter(page);
+        }
+        await enter(peers[1], 'Mai', invite);
+        await enter(peers[2], 'Lan', invite);
+        for (const peer of peers) {
+          await peer.getByTestId('voice-join-btn').click();
+          await expect(peer.getByTestId('voice-dsp-toggle-btn')).toHaveAttribute('aria-pressed', 'true');
+          await expect(peer.getByTestId('voice-dsp-status')).toContainText(/Rust WASM.*AGC/);
+        }
+        for (const peer of peers) {
+          await expect(peer.getByTestId('voice-status-bar')).toHaveAttribute('data-voice-connected-peers', '2');
+          const list = peer.getByTestId('chat-message-list');
+          await expect(list).toBeVisible();
+          expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(120);
+          for (const id of ['chat-input', 'chat-send-btn']) {
+            const control = peer.getByTestId(id);
+            if (height === 768) await control.scrollIntoViewIfNeeded();
+            await expect(control).toBeInViewport({ ratio: 0.99 });
+          }
+        }
+        const message = 'Cả phòng nghe rõ không?';
+        await page.getByTestId('chat-input').fill(message);
+        await page.getByTestId('chat-send-btn').click();
+        for (const peer of peers) {
+          await expect(peer.getByTestId('chat-message-list').getByText(message, { exact: true })).toBeInViewport();
+          await expect(peer.getByTestId('voice-status-bar')).toHaveAttribute('data-voice-connected-peers', '2');
+        }
+        await page.screenshot({ path: `test-results/m13/chat-${mode}-${width}.png` });
+        expect(errors).toEqual([]);
+      } finally {
+        await Promise.all(peers.slice(1).map(peer => peer.close()));
+      }
+    });
+  }
+}
+
+for (const [width, height] of [[1024, 800], [1280, 800], [1536, 864], [1920, 1080]]) {
+  test(`desktop header and utilities at ${width}`, async ({ page }) => {
+    const errors = monitor([page]);
+    await page.setViewportSize({ width, height });
+    await enter(page);
+    await page.evaluate(() => window.dispatchEvent(Object.assign(
+      new Event('beforeinstallprompt', { cancelable: true }),
+      { prompt: async () => {}, userChoice: Promise.resolve({ outcome: 'dismissed', platform: 'web' }) },
+    )));
+    await expect(page.getByTestId('pwa-install-btn')).toBeVisible();
+    const controls = page.locator('#room-header-controls');
+    expect((await controls.boundingBox())!.height).toBeLessThanOrEqual(52);
+    expect((await page.locator('header.sticky').boundingBox())!.height).toBeLessThanOrEqual(72);
+    const centers = await controls.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.y + bounds.height / 2;
+    }));
+    expect(centers.length).toBeGreaterThan(1);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(6);
+    const menu = page.getByTestId('room-utilities-menu-btn');
+    const panel = page.getByTestId('room-utilities-popover');
+    await menu.click();
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    const wake = page.getByTestId('wake-lock-toggle');
+    await wake.click();
+    await expect(wake).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('sleep-timer-btn').click();
+    await page.getByTestId('sleep-preset-30').click();
+    await expect(page.getByTestId('sleep-timer-countdown')).toHaveCount(1);
+    if (await panel.isVisible()) await menu.click();
+    await expect(panel).toBeHidden();
+    await expect(page.getByTestId('room-utilities-active-dot')).toBeVisible();
+    await page.screenshot({ path: `test-results/m13/header-${width}.png` });
+    expect(errors).toEqual([]);
+  });
+}
+
+test('native early end reconnects and advances beyond the first quarter', async ({ page }) => {
+  const errors = monitor([page]);
+  const path = '/demo-tracks/song-bien-hoang-hon.wav';
+  const full = readFileSync(resolve('dist/client', '.' + path));
+  // Keep the PCM prefix independently playable so Chromium emits a real ended event.
+  const prefix = Buffer.from(full.subarray(0, 44 + (full.length - 44) / 4));
+  prefix.writeUInt32LE(prefix.length - 8, 4);
+  prefix.writeUInt32LE(prefix.length - 44, 40);
+  let requests = 0;
+  await page.route('**' + path + '*', async route => {
+    if (++requests === 1) await route.fulfill({ contentType: 'audio/wav', body: prefix });
+    else await route.continue();
+  });
+  await enter(page);
+  await page.getByTestId('music-url-input').fill(base + path);
+  await page.getByTestId('play-now-btn').click();
+  const audio = page.getByTestId('html5-audio-element');
+  const position = () => audio.evaluate((el: HTMLAudioElement) => el.paused ? 0 : el.currentTime);
+  await expect.poll(position).toBeGreaterThan(3);
+  await expect.poll(() => requests).toBeGreaterThan(1);
+  await expect(audio).toHaveJSProperty('duration', 16);
+  await expect.poll(position).toBeGreaterThan(5);
+  const resumed = await position();
+  await expect.poll(position).toBeGreaterThan(resumed + 0.5);
+  expect(errors).toEqual([]);
+});

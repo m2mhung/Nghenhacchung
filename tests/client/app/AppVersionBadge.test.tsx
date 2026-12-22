@@ -17,6 +17,6 @@ it('renders a readable, non-interactive version badge', () => {
   );
 });
 
-it('uses the Milestone M9 version series', () => {
-  expect(packageJson.version).toMatch(/^1\.12\.\d+$/);
+it('uses the Milestone M13 release version', () => {
+  expect(packageJson.version).toBe('1.13.0');
 });
