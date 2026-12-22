@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n/index.js';
 import type { useRoomVideoMesh } from './useRoomVideoMesh.js';
 import { computeCameraEncodingProfile, computeScreenEncodingProfile } from './videoBitrateLadder.js';
