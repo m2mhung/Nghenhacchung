@@ -1535,6 +1535,23 @@ export function buildWhiteboardActionAck(
   };
 }
 
+// Keep the authoritative board private. A preview only needs its sanitized element.
+export function whiteboardUpsertResult(
+  payload: unknown,
+  result: { whiteboard: RoomWhiteboardState; element: WhiteboardElement }
+) {
+  const input = payload as WhiteboardElementUpsertPayload;
+  const { whiteboard, element } = result;
+  if (input.stream === true) {
+    const pageId = typeof input.pageId === 'string' ? input.pageId.trim() : '';
+    return {
+      ok: true as const,
+      patch: { pageId: pageId || whiteboard.activePageId, element, updatedAt: whiteboard.updatedAt },
+    };
+  }
+  return { ok: true as const, whiteboard: cloneRoomWhiteboard(whiteboard), element };
+}
+
 export function whiteboardDigest(board: RoomWhiteboardState) {
   return {
     wbUpdatedAt: board.updatedAt,

@@ -17,6 +17,7 @@ import {
   applyWhiteboardClearPage,
   applyWhiteboardElementDelete,
   applyWhiteboardElementUpsert,
+  whiteboardUpsertResult,
   applyWhiteboardPageAdd,
   applyWhiteboardPageDelete,
   applyWhiteboardPageSelect,
@@ -565,6 +566,9 @@ export function createWireQueue(
   deliver: (message: unknown) => void,
   maxChunkChars = 12_000
 ) {
+  if (!Number.isSafeInteger(maxChunkChars) || maxChunkChars < 1) {
+    throw new RangeError('Invalid chunk size');
+  }
   const queue: unknown[] = [];
   const assemblies = new Map<string, {
     parts: Map<number, string>; total: number; timer: ReturnType<typeof setTimeout>;
@@ -597,7 +601,7 @@ export function createWireQueue(
   }
   function send(data: unknown) {
     const json = JSON.stringify(data);
-    if (json.length <= maxChunkChars && encoder.encode(json).length <= 12_000) {
+    if (json.length <= Math.min(maxChunkChars, 12_000) && encoder.encode(json).length <= 12_000) {
       queue.push(data);
     } else {
       const msgId = String(++sequence);
@@ -3006,7 +3010,7 @@ export class P2PRoomCoordinator {
     socketId: string,
     payload: unknown
   ):
-    | { ok: true; whiteboard: RoomWhiteboardState; element: WhiteboardElement }
+    | ReturnType<typeof whiteboardUpsertResult>
     | { ok: false; error: string } {
     const ctx = this.resolveWhiteboardCaller(socketId);
     if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
@@ -3014,11 +3018,7 @@ export class P2PRoomCoordinator {
     const res = applyWhiteboardElementUpsert(this.state.whiteboard, ctx.caller, payload, now);
     if (!res.ok) return res;
     this.state.whiteboard = res.whiteboard;
-    return {
-      ok: true,
-      whiteboard: cloneRoomWhiteboard(this.state.whiteboard, now),
-      element: res.element,
-    };
+    return whiteboardUpsertResult(payload, res);
   }
 
   public deleteWhiteboardElement(
@@ -3510,7 +3510,7 @@ export function createP2PSocketAdapter(
       kind: 'server:event',
       event,
       payload,
-      replicaSnapshot: event === 'whiteboard:updated' ? undefined : snap,
+      ...(event === 'whiteboard:updated' ? {} : { replicaSnapshot: snap }),
     };
 
     for (const [guestSockId, conn] of guestConnectionsBySocketId.entries()) {
@@ -4162,15 +4162,12 @@ export function createP2PSocketAdapter(
         if (!res.ok) {
           return buildWhiteboardActionAck(res);
         }
-        const input = args[0] as {stream?: boolean; pageId?: string};
-        if (input.stream === true) {
-          const patch = {
-            pageId: typeof input.pageId === 'string' && input.pageId.trim() || res.whiteboard.activePageId,
-            element: res.element,
-            updatedAt: res.whiteboard.updatedAt,
-          };
-          broadcastFromHost('whiteboard:element-patch', patch, { excludeSocketId: senderSocketId, ephemeral: true });
-          return { ok: true, element: res.element };
+        if (res.patch) {
+          broadcastFromHost('whiteboard:element-patch', res.patch, {
+            excludeSocketId: senderSocketId,
+            ephemeral: true,
+          });
+          return { ok: true, element: res.patch.element };
         }
         broadcastFromHost('whiteboard:updated', res.whiteboard);
         return buildWhiteboardActionAck(res);

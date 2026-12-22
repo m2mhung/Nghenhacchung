@@ -15,6 +15,7 @@ import {
   applyWhiteboardClearPage,
   applyWhiteboardElementDelete,
   applyWhiteboardElementUpsert,
+  whiteboardUpsertResult,
   applyWhiteboardPageAdd,
   applyWhiteboardPageDelete,
   applyWhiteboardPageSelect,
@@ -1281,12 +1282,7 @@ export class RoomStore {
     payload: unknown,
     nowMs = Date.now()
   ):
-    | {
-        ok: true;
-        roomId: string;
-        whiteboard: RoomWhiteboardState;
-        element: WhiteboardElement;
-      }
+    | (ReturnType<typeof whiteboardUpsertResult> & { roomId: string })
     | { ok: false; error: string } {
     const ctx = this.resolveWhiteboardCaller(socketId);
     if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
@@ -1295,12 +1291,7 @@ export class RoomStore {
     if (!res.ok) return res;
 
     ctx.room.whiteboard = res.whiteboard;
-    return {
-      ok: true,
-      roomId: ctx.room.roomId,
-      whiteboard: cloneRoomWhiteboard(ctx.room.whiteboard, nowMs),
-      element: res.element,
-    };
+    return { roomId: ctx.room.roomId, ...whiteboardUpsertResult(payload, res) };
   }
 
   public deleteWhiteboardElement(

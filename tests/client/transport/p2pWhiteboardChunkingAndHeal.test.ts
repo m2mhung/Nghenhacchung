@@ -89,3 +89,25 @@ it('retains the FIFO head on buffer pressure and transient errors, reassembles r
     wire.close();
   } finally { vi.useRealTimers(); }
 });
+
+it('evicts incomplete messages after 30 seconds and at the 64-assembly limit', () => {
+  vi.useFakeTimers();
+  try {
+    const deliver = vi.fn();
+    const wire = createWireQueue(() => null, () => true, () => {}, deliver);
+    const part = (id: number, index: number) => wire.receive({
+      __nncWireChunk: 1, msgId: String(id), total: 2, index, slice: index ? '}' : '{',
+    });
+    for (let id = 0; id <= 64; id++) part(id, 0);
+    expect(vi.getTimerCount()).toBe(64);
+    part(0, 1);
+    expect(deliver).not.toHaveBeenCalled();
+    part(64, 1);
+    expect(deliver).toHaveBeenCalledExactlyOnceWith({});
+    vi.advanceTimersByTime(30_001);
+    part(63, 1);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    wire.close();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});

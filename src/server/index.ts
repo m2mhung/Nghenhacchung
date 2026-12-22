@@ -1084,15 +1084,9 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
         ack?.(buildWhiteboardActionAck(res));
         return;
       }
-      const input = payload as {stream?: boolean; pageId?: string};
-      if (input.stream === true) {
-        const patch = {
-          pageId: typeof input.pageId === 'string' && input.pageId.trim() || res.whiteboard.activePageId,
-          element: res.element,
-          updatedAt: res.whiteboard.updatedAt,
-        };
-        socket.to(res.roomId).emit('whiteboard:element-patch', patch);
-        ack?.({ ok: true, element: res.element });
+      if (res.patch) {
+        socket.to(res.roomId).emit('whiteboard:element-patch', res.patch);
+        ack?.({ ok: true, element: res.patch.element });
         return;
       }
       io.to(res.roomId).emit('whiteboard:updated', res.whiteboard);
