@@ -472,6 +472,8 @@ for (const transport of ['Socket.IO', 'Vercel P2P']) {
     await join(guest, url, 'Lan');
     await expect(host.getByTestId('online-count')).toHaveText('2');
     await host.getByTestId('open-whiteboard-header-btn').click();
+    await expect(board(host, 'canvas')).toBeVisible();
+    const blank = await canvasImage(host);
     await scribble(host, 0, 10);
     await expect(board(guest, 'canvas')).toBeHidden();
     await board(host, 'share-room-btn').click();
@@ -484,7 +486,10 @@ for (const transport of ['Socket.IO', 'Vercel P2P']) {
     const bytes = () => guest.evaluate(() => Number(document.documentElement.dataset.boardBytes));
     await expect.poll(bytes).toBeGreaterThan(120 * 1024);
     console.log(transport, 'shared board bytes:', await bytes());
-    await expect.poll(async () => (await canvasImage(host)) === (await canvasImage(guest))).toBe(true);
+    await expect.poll(async () => {
+      const [minh, lan] = await Promise.all([canvasImage(host), canvasImage(guest)]);
+      return minh !== blank && minh === lan;
+    }).toBe(true);
     for (const [name, page] of [['Minh', host], ['Lan', guest]] as const) {
       await page.screenshot({ path: info.outputPath(name + '.png') });
     }
