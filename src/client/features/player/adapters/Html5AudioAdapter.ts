@@ -60,7 +60,7 @@ export function monitorDirectAudio(
   timeoutMs?: number,
   limit = 1,
 ) {
-  let position = audio.currentTime || 0;
+  let position = 0;
   let advancedAt = Date.now();
   let waiting = false;
   let attempts = 0;
@@ -118,7 +118,8 @@ export function monitorDirectAudio(
   return {
     interrupted(duration: number) {
       if (!active()) return false;
-      if (audio.currentTime > 0) position = audio.currentTime;
+      // Before metadata, currentTime can just be a requested seek.
+      if ((audio.ended || audio.readyState >= 1) && audio.currentTime > 0) position = audio.currentTime;
       const expected = Number.isFinite(duration) && duration > 0 ? duration : audio.duration;
       if (!Number.isFinite(expected) || expected <= 15 || position <= 0 || position >= expected - 5) return false;
       recover();
@@ -315,7 +316,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
       void this.audio.play().catch(() => {});
     }, () => {
       this.wantsPlay = false;
-      this.callbacks.onError?.('Audio stream interrupted.');
+      this.callbacks.onError?.('Không thể tải hoặc phát nguồn âm thanh này.');
     }, this.options.audioStallTimeoutMs, 2);
     try {
       this.audio.playbackRate = 1;

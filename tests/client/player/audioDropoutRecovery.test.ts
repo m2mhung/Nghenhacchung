@@ -1,5 +1,6 @@
 ﻿import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { isVoiceSpeech, VOICE_DUCKED_FACTOR } from '../../../src/client/features/comms/useVoiceChat.js';
 import { Html5AudioAdapter } from '../../../src/client/features/player/adapters/Html5AudioAdapter.js';
 import { SoundCloudAdapter, resetSoundCloudLoaderForTests } from '../../../src/client/features/player/adapters/SoundCloudAdapter.js';
@@ -44,6 +45,22 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it('reports speech-band activity from the shipped WASM and clears it on reset', async () => {
+  const bytes = new Uint8Array(readFileSync('public/assets/voice-dsp.wasm'));
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const dsp = instance.exports as { memory: WebAssembly.Memory } &
+    Record<`dsp_${string}`, (...args: number[]) => number>;
+  dsp.dsp_init(48000);
+  const input = new Float32Array(dsp.memory.buffer, dsp.dsp_get_input_ptr(), 128);
+  for (let block = 0; block < 38; block++) {
+    for (let j = 0; j < 128; j++) input[j] = 0.15 * Math.sin(Math.PI * (128 * block + j) / 24);
+    dsp.dsp_process_block(128);
+  }
+  expect(dsp.dsp_get_speech_prob()).toBeGreaterThan(0.35);
+  dsp.dsp_reset();
+  expect(dsp.dsp_get_speech_prob()).toBe(0);
+});
+
 it('rejects boosted ambience and low-probability local transients but ducks immediately for speech', () => {
   const factor = (rms: number, speechProb: number) =>
     isVoiceSpeech(rms, { mode: 'wasm-worklet', speechProb }) ? VOICE_DUCKED_FACTOR : 1;
@@ -51,6 +68,7 @@ it('rejects boosted ambience and low-probability local transients but ducks imme
   expect(factor(0.07, 0.12)).toBe(1);
   expect(factor(0.125, 0.85)).toBe(0.28);
   expect(isVoiceSpeech(0.07)).toBe(true);
+  expect(isVoiceSpeech(0.07, { mode: 'wasm-worklet' })).toBe(true);
 });
 
 it('interpolates widget samples and retries only unexpected pauses', async () => {
