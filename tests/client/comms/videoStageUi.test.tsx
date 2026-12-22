@@ -1,0 +1,91 @@
+﻿import React from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { VideoControls, VideoStageDock, type StudioVideo } from '../../../src/client/features/comms/VideoStageDock';
+
+const get = screen.getByTestId;
+const click = (id: string) => fireEvent.click(get(id));
+const camera = { socketId: 'me', nickname: 'Lan', updatedAt: 1, facingMode: 'user' as const };
+const share = { presenterSocketId: 'other', presenterName: 'Kim', mode: 'detail' as const, hasAudio: false, startedAt: 1 };
+function fixture() {
+  return {
+    self: 'me', speakers: new Set(['me']), pin: null, setPin: vi.fn(), activeCameraCount: 1,
+    videoState: { cameras: { me: camera }, screenShare: null, updatedAt: 1 },
+    localCameraStream: {} as MediaStream, localScreenStream: null, remoteCameraStreams: {},
+    remoteScreenStream: null, canUseCamera: true, canShareScreen: true, hasAnyActiveRoomVideo: true,
+    facingMode: 'user', screenMode: 'detail', error: null,
+    toggleCamera: vi.fn(), flipCamera: vi.fn(), toggleScreenShare: vi.fn(), setScreenShareMode: vi.fn(),
+    startCamera: vi.fn(), stopCamera: vi.fn(), startScreenShare: vi.fn(), stopScreenShare: vi.fn(),
+  } satisfies StudioVideo;
+}
+beforeEach(() => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('leaves the idle workspace empty', () => {
+  const video = { ...fixture(), activeCameraCount: 0, videoState: { cameras: {}, screenShare: null, updatedAt: 0 } };
+  expect(render(<VideoStageDock video={video} />).container.childElementCount).toBe(0);
+});
+
+it('controls capture without voice and dismisses the camera limit alert', () => {
+  const video = { ...fixture(), localScreenStream: {} as MediaStream,
+    error: 'Phòng đã đạt tối đa 6 webcam bật cùng lúc để giữ đường truyền mượt.' };
+  render(<VideoControls video={video} />);
+  click('toggle-camera-btn'); click('flip-camera-btn'); click('toggle-screen-share-btn'); click('screen-share-mode-toggle');
+  for (const fn of [video.toggleCamera, video.flipCamera, video.toggleScreenShare]) expect(fn).toHaveBeenCalledOnce();
+  expect(video.setScreenShareMode).toHaveBeenCalledWith('motion');
+  expect(get('video-error-banner').textContent).toContain('6');
+  fireEvent.click(screen.getByText('×'));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('pins a speaker, unpins and suspends playback on collapse, background and offscreen', () => {
+  let intersect!: (entries: { isIntersecting: boolean }[]) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof intersect) { intersect = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const v = fixture();
+  const { rerender } = render(<VideoStageDock video={v} />);
+  const tile = get('camera-tile-me') as HTMLVideoElement;
+  expect(tile.muted).toBe(true);
+  expect(get('video-pin-btn').className).toContain('ring-emerald');
+  intersect([{ isIntersecting: false }]);
+  expect(tile.pause).toHaveBeenCalledOnce();
+  intersect([{ isIntersecting: true }]);
+  expect(tile.play).toHaveBeenCalledTimes(2);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(tile.pause).toHaveBeenCalledTimes(2);
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(tile.play).toHaveBeenCalledTimes(3);
+  click('video-pin-btn');
+  expect(v.setPin).toHaveBeenCalledWith('me');
+  rerender(<VideoStageDock video={{ ...v, pin: 'me' }} />);
+  get('pinned-camera-video'); get('video-fullscreen-btn'); get('video-bitrate-tier-badge');
+  click('video-pin-btn');
+  expect(v.setPin).toHaveBeenLastCalledWith(null);
+  click('video-collapse-btn');
+  expect(tile.srcObject).toBeNull();
+  click('video-collapsed-bar');
+  expect((get('camera-tile-me') as HTMLVideoElement).srcObject).toBe(v.localCameraStream);
+});
+
+it('keeps remote screen viewing available without broadcast support in both workspaces', () => {
+  const v = fixture();
+  const video = { ...v, canShareScreen: false, videoState: { ...v.videoState, screenShare: share },
+    remoteScreenStream: { ...share, socketId: 'other', stream: {} as MediaStream } };
+  const { rerender } = render(<><VideoControls video={video} /><VideoStageDock video={video} /></>);
+  expect(get('toggle-screen-share-btn').hasAttribute('disabled')).toBe(true);
+  expect((get('screen-share-video') as HTMLVideoElement).srcObject).toBe(video.remoteScreenStream.stream);
+  rerender(<><VideoControls board video={video} /><VideoStageDock board video={video} /></>);
+  get('whiteboard-video-strip'); get('screen-share-video');
+  click('whiteboard-toggle-camera-btn');
+  expect(v.toggleCamera).toHaveBeenCalledOnce();
+  expect(screen.queryByTestId('whiteboard-toggle-screen-btn')).toBeNull();
+  click('video-collapse-btn'); get('video-collapsed-bar');
+});
