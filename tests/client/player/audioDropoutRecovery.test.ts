@@ -1,4 +1,4 @@
-﻿import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { isVoiceSpeech, VOICE_DUCKED_FACTOR } from '../../../src/client/features/comms/useVoiceChat.js';
@@ -152,4 +152,47 @@ it('ignores 850ms widget jitter and nudges externally paused room playback withi
   expect(adapter.play).toHaveBeenCalledOnce();
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
   expect(adapter.play).toHaveBeenCalledTimes(3);
+});
+
+it('spaces three YouTube retries after playback and resets the budget on PLAYING', async () => {
+  let state = 1;
+  const playVideo = vi.fn();
+  window.YT = {
+    Player: class {
+      constructor(_slot: HTMLElement, opts: { events: { onReady: (event: unknown) => void } }) {
+        opts.events.onReady({ target: this });
+      }
+      playVideo = playVideo;
+      pauseVideo = vi.fn();
+      seekTo = vi.fn();
+      getCurrentTime = () => 62;
+      getDuration = () => 240;
+      setVolume = vi.fn();
+      mute = vi.fn();
+      unMute = vi.fn();
+      isMuted = () => false;
+      getPlayerState = () => state;
+      destroy = vi.fn();
+    } as never,
+  };
+  const onAutoplayBlocked = vi.fn();
+  const adapter = new YouTubeAdapter(container, { onAutoplayBlocked },
+    { preferDirectAudio: false, persistentSingleton: false });
+  await adapter.load({ ...track, sourceType: 'youtube', url: 'https://youtu.be/dQw4w9WgXcQ' });
+  await adapter.play();
+  adapter.notifySingletonStateChange(1);
+  playVideo.mockClear();
+  state = 2;
+  for (let n = 1; n <= 3; n++) {
+    vi.advanceTimersByTime(1000);
+    expect(playVideo).toHaveBeenCalledTimes(n);
+    expect(onAutoplayBlocked).not.toHaveBeenCalled();
+  }
+  state = 1;
+  vi.advanceTimersByTime(1000);
+  state = 2;
+  vi.advanceTimersByTime(6000);
+  expect(playVideo).toHaveBeenCalledTimes(6);
+  expect(onAutoplayBlocked).toHaveBeenCalledOnce();
+  adapter.destroy();
 });
