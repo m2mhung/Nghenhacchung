@@ -1,10 +1,10 @@
-# T-49: Milestone M12 Real-Browser Whiteboard Pen Color Picker Playwright E2E (`Socket.IO` + `Vercel P2P`), Semver `v1.12.0` + SW `nnc-shell-v17` & Docs
+# T-51: Milestone M12 Real-Browser Whiteboard Pen Color Picker Playwright E2E (`Socket.IO` + `Vercel P2P`), Semver `v1.12.0` + SW `nnc-shell-v17` & Docs
 
 ## Goal
 Complete **Milestone M12 (Intuitive Whiteboard Pen Color Picker & Full-Spectrum Custom Ink Colors)** with multi-browser Chromium Playwright E2E verification across Desktop (`1280×800`) and Mobile (`375×812`) on both `Socket.IO` and `Vercel Serverless P2P` (`npm run verify:ui`), bump semver to **`v1.12.0`**, bump PWA Service Worker cache to **`nnc-shell-v17`**, and update `README.md`.
 
 ## Dependencies
-- Requires **T-48** merged into `main`.
+- Requires **T-50** merged into `main`.
 
 ---
 
@@ -19,7 +19,7 @@ Extend `e2e/collaborative-whiteboard.spec.ts` (`0` `console.error`, `0` `pageerr
    - Select a custom non-preset hex color (e.g. `#ff00aa` -> RGB `[255, 0, 170]` or `#00e5ff` -> RGB `[0, 229, 255]`) via `whiteboard-color-popover` (`whiteboard-custom-hex-input` / `whiteboard-custom-color-input`).
    - Verify `whiteboard-pen-color-indicator` and `whiteboard-active-color-preview` reflect the chosen custom color, and `'nnc_wb_recent_colors'` in `localStorage` records the custom hex color (`whiteboard-recent-color-0` visible on reopening the popover!).
    - Draw a stroke/shape with the custom color and verify via actual rendered `<canvas>` pixel inspection (`expectInk(peer, [255, 0, 170])`) that the exact custom RGB ink renders live on the remote peer in **both `Socket.IO` and `Vercel Serverless P2P`**!
-   - Capture a real Chromium screenshot showing the open Whiteboard Color Picker popover + multi-color custom ink on the board, and attach it via `agrid ticket evidence T-49 file ...`.
+   - Capture a real Chromium screenshot showing the open Whiteboard Color Picker popover + multi-color custom ink on the board, and attach it via `agrid ticket evidence T-51 file ...`.
 
 ### 2. Semver `v1.12.0`, Service Worker `nnc-shell-v17` & `README.md`
 1. Update `package.json`: `"version": "1.12.0"`.
@@ -34,7 +34,7 @@ Extend `e2e/collaborative-whiteboard.spec.ts` (`0` `console.error`, `0` `pageerr
 
 ## Constraints
 - Preserve UTF-8 Vietnamese diacritics (`.agentgrid/LESSONS.md` §6).
-- Record all real verification runs (`npm run typecheck`, `npm test`, `npx playwright test e2e/collaborative-whiteboard.spec.ts`, `npm run verify:ui`) via `agrid ticket evidence T-49 run ...`, attach a real Chromium screenshot via `agrid ticket evidence T-49 file ...`, and clean temporary `dist/` and `test-results/` via `node -e "const fs=require('fs');for(const d of ['dist','test-results'])fs.rmSync(d,{recursive:true,force:true});"` before `agrid ticket submit T-49`.
+- Record all real verification runs (`npm run typecheck`, `npm test`, `npx playwright test e2e/collaborative-whiteboard.spec.ts`, `npm run verify:ui`) via `agrid ticket evidence T-51 run ...`, attach a real Chromium screenshot via `agrid ticket evidence T-51 file ...`, and clean temporary `dist/` and `test-results/` via `node -e "const fs=require('fs');for(const d of ['dist','test-results'])fs.rmSync(d,{recursive:true,force:true});"` before `agrid ticket submit T-51`.
 - Never run `git push` or `vercel --prod`.
 
 ## Files Allowed

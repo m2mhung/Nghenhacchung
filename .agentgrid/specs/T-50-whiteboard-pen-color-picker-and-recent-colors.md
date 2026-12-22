@@ -1,4 +1,4 @@
-# T-48: Intuitive Whiteboard Pen Color Picker (`🎨 Màu`), Full-Spectrum Custom Hex Picker, Recent Colors & Active Ink Indicator
+# T-50: Intuitive Whiteboard Pen Color Picker (`🎨 Màu`), Full-Spectrum Custom Hex Picker, Recent Colors & Active Ink Indicator
 
 ## Goal
 Fulfill the Owner's request (`"phan but thi co cho chon mau nua nhe"`) by making ink color selection on the Collaborative Whiteboard unmistakable, ergonomic on both Desktop (`1280×800+`) and Mobile/Tablet (`375×812` – `820×1180`), and capable of picking **any custom color** (not just 8 fixed dots) while preserving Milestone M10's compact 2-row `100dvh` unclipped layout!
@@ -8,8 +8,8 @@ Fulfill the Owner's request (`"phan but thi co cho chon mau nua nhe"`) by making
 2. The `Pen` / `Highlighter` buttons had no active ink-color indicator on them, and active swatches used solid mint `background: #74ebc8` (`aria-pressed="true"`), washing out the actual ink dot color.
 3. Users were limited to 8 hardcoded hex colors with no full-spectrum custom color picker, no `#RRGGBB` hex input, and no saved recent custom colors.
 
-## Non-Goals (Handled in T-49)
-- Do NOT bump `package.json` `"version"` or `public/sw.js` `CACHE_NAME`, and do NOT edit `e2e/*` or `README.md` in T-48 (all handled in T-49).
+## Non-Goals (Handled in T-51)
+- Do NOT bump `package.json` `"version"` or `public/sw.js` `CACHE_NAME`, and do NOT edit `e2e/*` or `README.md` in T-50 (all handled in T-51).
 
 ---
 
@@ -81,4 +81,4 @@ When `whiteboard-color-picker-btn` is clicked (`colorOpen === true` and `editabl
    - Opening `whiteboard-color-picker-btn` renders `whiteboard-color-popover`; changing `whiteboard-custom-color-input` or submitting `whiteboard-custom-hex-input` (e.g. `#ff00aa` or `12abef`) updates stroke/shape/text color emitted to `upsertWhiteboardElement` and persists `'nnc_wb_recent_colors'` (deduplicated, max 8) across modal remounts; `Escape` closes the popover without closing `WhiteboardModal`.
    - Verify: `npx vitest run tests/client/whiteboard/whiteboardColorPicker.test.tsx tests/client/whiteboard/` exits `0`.
 3. **Bilingual `en.ts`, Typecheck, Full Unit Test Suite & Build Gate**:
-   - `npm run typecheck && npm test && npm run build` exits `0` across all Vitest files, UTF-8 Vietnamese diacritics are intact, and temporary `dist/` / `test-results/` are cleaned before `agrid ticket submit T-48`.
+   - `npm run typecheck && npm test && npm run build` exits `0` across all Vitest files, UTF-8 Vietnamese diacritics are intact, and temporary `dist/` / `test-results/` are cleaned before `agrid ticket submit T-50`.
