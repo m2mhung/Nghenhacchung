@@ -427,7 +427,8 @@ for (const transport of ['Socket.IO', 'Vercel P2P']) {
     await host.getByTestId('open-whiteboard-header-btn').click();
     await board(host, 'share-room-btn').click();
     await chooseInk(host, '#ff00aa', [255, 0, 170]);
-    await draw(host);
+    // Both views start at 100% zoom. Keep the stroke inside the phone's canvas.
+    await draw(host, 'mouse', 100);
     await expectInk(guest, [255, 0, 170]);
     await chooseInk(guest, '#00e5ff', [0, 229, 255]);
     await draw(guest, 'touch', 70);
