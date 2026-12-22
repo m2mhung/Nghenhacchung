@@ -412,7 +412,86 @@ async function chooseInk(page: Page, hex: string, rgb: number[]) {
   await expect(popover).toBeHidden();
 }
 
+async function scribble(page: Page, first: number, end: number) {
+  const canvas = board(page, 'canvas');
+  const box = (await canvas.boundingBox())!;
+  for (let slot = first; slot < end; slot++) {
+    const x = box.x + box.width * (slot % 6 + 0.5) / 6;
+    const y = box.y + box.height * (Math.floor(slot / 6) + 0.5) / 3;
+    const radius = Math.min(box.width / 14, box.height / 7);
+    // Native down/up establish Chromium pointer capture. Batch moves by frame
+    // so both pages stream intermediate ink without thousands of CDP trips.
+    await page.mouse.move(x + radius, y);
+    await page.mouse.down();
+    await canvas.evaluate(async (el, { x, y, radius, slot }) => {
+      for (let i = 1; i <= 400; i++) {
+        const angle = i * Math.PI * 12 / 400;
+        const r = radius * (1 - 0.6 * i / 400);
+        el.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, pointerId: 1, pointerType: 'mouse', buttons: 1,
+          clientX: x + r * Math.cos(angle),
+          clientY: y + r * Math.sin(angle) * (slot % 2 ? -1 : 1),
+        }));
+        if (i % 40 === 0) await new Promise(requestAnimationFrame);
+      }
+    }, { x, y, radius, slot });
+    await page.mouse.up();
+  }
+}
+
+const canvasImage = (page: Page) =>
+  board(page, 'canvas').evaluate((el: HTMLCanvasElement) => el.toDataURL());
+
 for (const transport of ['Socket.IO', 'Vercel P2P']) {
+  test(transport + ' synchronizes 18 concurrent loop strokes above 120 KiB', async ({ browser, page: host }, info) => {
+    const guest = await browser.newPage({ viewport: host.viewportSize() });
+    const p2p = transport === 'Vercel P2P';
+    const errors = await watch([host, guest], p2p);
+    // Observe the guest's decoded Socket.IO event or reassembled DataChannel
+    // message. Measure just the board, excluding envelope and chunk overhead.
+    await guest.addInitScript(() => {
+      const parse = JSON.parse;
+      JSON.parse = (text, reviver) => {
+        const value = parse(text, reviver);
+        const state = value?.event === 'whiteboard:updated' ? value.payload
+          : value?.[0] === 'whiteboard:updated' ? value[1] : undefined;
+        const strokes = state?.pages?.[0]?.elements;
+        if (state?.isShared && strokes?.length === 18 &&
+            strokes.every((s: { points?: unknown[] }) => (s.points?.length ?? 0) >= 250)) {
+          document.documentElement.dataset.boardBytes =
+            String(new TextEncoder().encode(JSON.stringify(state)).length);
+        }
+        return value;
+      };
+    });
+    const base = p2p ? serverlessBaseUrl : statefulBaseUrl;
+    const created = await host.request.post(base + '/api/rooms', { data: { nickname: 'Minh' } });
+    expect(created.status()).toBe(201);
+    const url = base + '/' + (await created.json()).roomId + (p2p ? '?transport=p2p-local' : '');
+    await join(host, url, 'Minh');
+    await join(guest, url, 'Lan');
+    await expect(host.getByTestId('online-count')).toHaveText('2');
+    await host.getByTestId('open-whiteboard-header-btn').click();
+    await scribble(host, 0, 10);
+    await expect(board(guest, 'canvas')).toBeHidden();
+    await board(host, 'share-room-btn').click();
+    await expect(board(guest, 'canvas')).toBeVisible();
+    await Promise.all([scribble(host, 10, 14), scribble(guest, 14, 18)]);
+    for (const page of [host, guest]) {
+      await expect(board(page, 'share-room-btn')).toHaveText('🟢 Đang chia sẻ · Dừng');
+      await expect(page.getByTestId('open-whiteboard-comms-btn')).toHaveText(/· 18$/);
+    }
+    const bytes = () => guest.evaluate(() => Number(document.documentElement.dataset.boardBytes));
+    await expect.poll(bytes).toBeGreaterThan(120 * 1024);
+    console.log(transport, 'shared board bytes:', await bytes());
+    await expect.poll(async () => (await canvasImage(host)) === (await canvasImage(guest))).toBe(true);
+    for (const [name, page] of [['Minh', host], ['Lan', guest]] as const) {
+      await page.screenshot({ path: info.outputPath(name + '.png') });
+    }
+    expect(errors).toEqual([]);
+    await guest.close();
+  });
+
   test(transport + ' shares custom mouse, touch and pen colors across desktop and mobile', async ({ browser, page: host }) => {
     const guest = await browser.newPage({ viewport: { width: 375, height: 812 }, hasTouch: true });
     const p2p = transport === 'Vercel P2P';
