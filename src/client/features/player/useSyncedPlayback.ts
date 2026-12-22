@@ -30,6 +30,7 @@ import {
   DRIFT_CHECK_INTERVAL_MS,
   evaluateDriftCorrection,
   isAutoplayBlockedError,
+  NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC,
   PERIODIC_DRIFT_THRESHOLD_SEC,
   shouldSeekOnTransition,
   TRANSITION_SEEK_THRESHOLD_SEC,
@@ -201,6 +202,7 @@ export function useSyncedPlayback({
     }, 1800);
   }, []);
 
+  const resume = useRef({ count: 0, at: -Infinity });
   const evaluateDrift = useCallback(() => {
     if (adapterErrorRef.current !== null) return;
     const pb = playbackRef.current;
@@ -219,6 +221,15 @@ export function useSyncedPlayback({
       return;
     }
 
+    if (adapter.isPaused?.()) {
+      if (resume.current.count < 3 && now - resume.current.at >= 2500) {
+        resume.current = { count: resume.current.count + 1, at: now };
+        adapter.setVolume(effectiveVolumeRef.current);
+        void adapter.play().catch(() => {}); // Adapter watchdog reports autoplay blocks.
+      }
+    } else {
+      resume.current.count = 0;
+    }
     const previousEvalAt = lastDriftEvalAtMsRef.current;
     if (previousEvalAt !== null && now - previousEvalAt < 900) return;
     lastDriftEvalAtMsRef.current = now;
@@ -241,7 +252,8 @@ export function useSyncedPlayback({
     const check = evaluateDriftCorrection(
       localSec,
       targetSec,
-      PERIODIC_DRIFT_THRESHOLD_SEC,
+      adapter.kind === 'soundcloud' && adapter.getActiveLayer?.() === 'iframe'
+        ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : PERIODIC_DRIFT_THRESHOLD_SEC,
       appliedPlaybackRateRef.current,
       baseRate
     );
@@ -420,6 +432,7 @@ export function useSyncedPlayback({
 
     if (isTrackChange) {
       const opId = ++loadOpSeqRef.current;
+      resume.current = { count: 0, at: -Infinity };
       isLoadingTrackRef.current = true;
       lastDriftEvalAtMsRef.current = null;
       endedEmittedTrackIdRef.current = null;

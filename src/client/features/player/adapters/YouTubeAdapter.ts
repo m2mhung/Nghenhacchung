@@ -1,3 +1,4 @@
+import { monitorDirectAudio } from './Html5AudioAdapter.js';
 import {
   acquireSharedUnlockedAudio,
   applyInlineAudioAttributes,
@@ -33,6 +34,7 @@ export const STALL_BUFFERING_GRACE_MS = 10000;
 const STALL_POLL_MS = 1000;
 
 export interface YouTubeAdapterOptions {
+  audioStallTimeoutMs?: number;
   preferDirectAudio?: boolean;
   directAudioTimeoutMs?: number;
   watchdogTimeoutMs?: number;
@@ -630,8 +632,8 @@ export class YouTubeAdapter implements PlayerAdapter {
   private stallNotPlayingMs = 0;
   private stallBufferingMs = 0;
   private stallReported = false;
-  /** One automatic playVideo() retry per stall (e.g. iOS paused us when the screen locked). */
-  private stallRetried = false;
+  private stallRetryCount = 0;
+  private hasPlayedOnceIframe = false;
 
   private ready = false;
   private destroyed = false;
@@ -743,10 +745,10 @@ export class YouTubeAdapter implements PlayerAdapter {
   }
 
   private startStallMonitor(): void {
+    if (this.stallTimerId !== null || typeof window === 'undefined') return;
     this.stallNotPlayingMs = 0;
     this.stallBufferingMs = 0;
-    this.stallRetried = false;
-    if (this.stallTimerId !== null || typeof window === 'undefined') return;
+    this.stallRetryCount = 0;
     this.stallTimerId = window.setInterval(() => this.checkStall(), STALL_POLL_MS);
   }
 
@@ -768,7 +770,8 @@ export class YouTubeAdapter implements PlayerAdapter {
     if (state === 1) {
       this.stallNotPlayingMs = 0;
       this.stallBufferingMs = 0;
-      this.stallRetried = false;
+      this.hasPlayedOnceIframe = true;
+      this.stallRetryCount = 0;
       if (this.stallReported) {
         this.stallReported = false;
         this.callbacks.onAutoplayResumed?.();
@@ -776,15 +779,14 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
     if (state === 0 || state === null) return; // ended / unknown: not a block
-    if (state === 2 && !this.stallRetried) {
-      // Paused by the system (screen lock / call / another app), not by us: try to resume once.
-      // WebKit lets an element that already played from a tap start again without a new tap.
-      this.stallRetried = true;
+    if (state === 2 && this.stallRetryCount < (this.hasPlayedOnceIframe ? 3 : 1)) {
+      this.stallRetryCount++;
       try {
         this.player.playVideo();
       } catch {
         // ignore: the stall report below will ask for a tap
       }
+      if (this.hasPlayedOnceIframe) return;
     }
     if (state === 3) {
       this.stallBufferingMs += STALL_POLL_MS;
@@ -999,6 +1001,8 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.wantsPlay = false;
     this.ready = false;
     const wasIframeLayer = this.activeLayer === 'iframe';
+    this.stopStallMonitor();
+    this.hasPlayedOnceIframe = false;
     this.activeLayer = 'none';
     this.cancelWatchdog(true);
     this.detachDirectAudio();
@@ -1144,17 +1148,16 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.audioEl = audioEl;
     this.applyAudioElementSettings(audioEl);
 
-    const switchRuntimeToIframe = () => {
+    const switchRuntimeToIframe = (resumeSec = this.pendingSeekSec ?? this.getCurrentTime()) => {
       if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') {
         return;
       }
-      const resumeSec = this.getCurrentTime();
       const shouldAutoPlay = this.wantsPlay;
       this.detachDirectAudio();
       void (async () => {
         await this.loadIframeLayer(videoId, resumeSec, opSeq);
         if (this.destroyed || opSeq !== this.loadSeq) return;
-        if (shouldAutoPlay) {
+        if (shouldAutoPlay && this.wantsPlay) {
           void this.play().catch(() => {
             // onAutoplayBlocked already notified by watchdog if blocked
           });
@@ -1200,7 +1203,14 @@ export class YouTubeAdapter implements PlayerAdapter {
       }
     };
 
+    const monitor = monitorDirectAudio(audioEl, () => this.wantsPlay && this.activeLayer === 'audio',
+      (pos, n) => {
+        this.pendingSeekSec = pos;
+        audioEl.src = streamUrl + '&retry=' + Date.now() + '-' + n;
+        void audioEl.play().catch(() => {});
+      }, pos => switchRuntimeToIframe(pos), this.options.audioStallTimeoutMs);
     const onEnded = () => {
+      if (monitor.interrupted(this.fallbackDurationSec)) return;
       if (this.destroyed || opSeq !== this.loadSeq || this.activeLayer !== 'audio') return;
       this.wantsPlay = false;
       this.callbacks.onEnded?.();
@@ -1227,6 +1237,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     audioEl.addEventListener('error', onError);
 
     this.cleanupAudioListeners = () => {
+      monitor.dispose();
       audioEl.removeEventListener('timeupdate', onTimeUpdate);
       audioEl.removeEventListener('durationchange', onDurationChange);
       audioEl.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -1528,6 +1539,8 @@ export class YouTubeAdapter implements PlayerAdapter {
       this.cancelWatchdog(true);
       this.callbacks.onEnded?.();
     } else if (state === 1) {
+      this.hasPlayedOnceIframe = true;
+      this.stallRetryCount = 0;
       this.pendingSeekSec = null;
       const dur = this.getDuration();
       if (dur > 0) {
@@ -1659,6 +1672,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
       this.startStallMonitor();
 
+      if (this.hasPlayedOnceIframe) return;
       const immediateState = this.safeGetPlayerState();
       if (immediateState === null || immediateState === 1 || immediateState === 3) {
         return;
