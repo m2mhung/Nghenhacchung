@@ -266,3 +266,7 @@ pub extern "C" fn dsp_get_gain_db() -> f32 {
 pub extern "C" fn dsp_get_reduction_db() -> f32 {
     (-db(engine().nr)).max(0.0)
 }
+#[no_mangle]
+pub extern "C" fn dsp_get_speech_prob() -> f32 {
+    engine().activity
+}

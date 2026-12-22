@@ -6,6 +6,7 @@ export interface VoiceDspTelemetry {
   noiseFloorDb: number;
   gainDb: number;
   reductionDb: number;
+  speechProb?: number;
 }
 
 export interface VoiceDspMicPipeline {

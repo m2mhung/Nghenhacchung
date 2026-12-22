@@ -42,7 +42,7 @@ export const VOICE_SPEECH_RMS_THRESHOLD = 0.055;
 
 export function isVoiceSpeech(rms: number, localDsp?: Pick<VoiceDspTelemetry, 'mode' | 'speechProb'> | null) {
   return rms > VOICE_SPEECH_RMS_THRESHOLD &&
-    !(localDsp?.mode === 'wasm-worklet' && localDsp.speechProb < 0.35 && rms < 0.09);
+    !(localDsp?.mode === 'wasm-worklet' && (localDsp.speechProb ?? 1) < 0.35 && rms < 0.09);
 }
 export const VOICE_VAD_INTERVAL_MS = 100;
 
