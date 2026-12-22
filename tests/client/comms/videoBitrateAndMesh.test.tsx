@@ -51,6 +51,7 @@ class PC {
   restartIce = vi.fn();
   close = vi.fn();
   removeTrack = vi.fn();
+  addTransceiver = vi.fn();
   addIceCandidate = vi.fn();
   createOffer = async () => ({ type: 'offer' });
   createAnswer = async () => ({ type: 'answer' });
@@ -113,6 +114,36 @@ it.each(['a', 'z'])('resolves glare for %s and buffers early ICE', async id => {
     await act(async () => { signal('answer'); });
   }
   expect(pc.addIceCandidate).toHaveBeenCalledOnce();
+});
+
+it('answers a signal before the roster and ignores self echoes', async () => {
+  const { fire, signal, socket } = setup();
+  act(() => fire('room:participants', []));
+  fire('video:signal', { fromSocketId: 'a' });
+  expect(pcs).toHaveLength(0);
+  await act(async () => { signal('offer'); });
+  expect(socket.emit).toHaveBeenCalledWith('video:signal', expect.objectContaining({
+    targetSocketId: 'm', signal: expect.objectContaining({ type: 'answer' }),
+  }));
+});
+
+it('requests both missed sources and later publishes and removes a camera on the same peer', async () => {
+  vi.useFakeTimers();
+  const { publish, result, signal } = setup();
+  publish('video:camera-set', { enabled: true });
+  publish('video:screen-start');
+  const pc = pcs[0];
+  await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+  expect(pc.addTransceiver).toHaveBeenCalledTimes(2);
+  expect(pc.addTransceiver).toHaveBeenCalledWith('video', { direction: 'recvonly' });
+  await act(async () => { pc.onnegotiationneeded(); });
+  expect(pc.localDescription?.type).toBe('offer');
+  await act(async () => { signal('answer'); });
+  await act(async () => { await result.current.startCamera(); });
+  act(() => result.current.stopCamera());
+  expect(pc.addTrack).toHaveBeenCalledOnce();
+  expect(pc.removeTrack).toHaveBeenCalledOnce();
+  expect(pcs).toHaveLength(1);
 });
 
 it('passively receives two streams, restarts ICE after 2s and closes when idle', async () => {

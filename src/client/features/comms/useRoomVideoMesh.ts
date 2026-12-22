@@ -19,6 +19,8 @@ class VideoPeer {
   private ignoringOffer = false;
   private pending: RTCIceCandidateInit[] = [];
   private restart?: ReturnType<typeof setTimeout>;
+  private reception?: ReturnType<typeof setTimeout>;
+  private requesting = false;
   private closed = false;
   private senders = new Map<Source, RTCRtpSender[]>();
   private ids: Record<Source, string | null> = { camera: null, screen: null };
@@ -60,6 +62,19 @@ class VideoPeer {
     };
   }
 
+  requestMissingOffer() {
+    // A join acknowledgement can mount the viewer after the first offer.
+    this.reception = setTimeout(() => {
+      if (this.closed || this.pc.remoteDescription || this.senders.size) return;
+      const { cameras, screenShare } = this.mesh.state;
+      const sources = [cameras[this.id], screenShare?.presenterSocketId === this.id];
+      this.requesting = true;
+      for (const active of sources) {
+        if (active) this.pc.addTransceiver('video', { direction: 'recvonly' });
+      }
+    }, 120);
+  }
+
   private enqueue(task: () => Promise<void>) {
     this.queue = this.queue.then(() => this.closed ? undefined : task()).catch(() => {
       if (!this.closed) this.mesh.fail('Không thể kết nối video với người tham gia.');
@@ -94,13 +109,17 @@ class VideoPeer {
       if (!signal.sdp) return;
       const offer = signal.type === 'offer';
       const collision = offer && (this.makingOffer || pc.signalingState !== 'stable');
-      const polite = this.mesh.me < this.id;
+      // Yield to a passive viewer's recovery offer even if our original
+      // offer was lost. Two publishers still break ties by socket ID.
+      const passiveOffer = !cameraStreamId && !screenStreamId && this.senders.size > 0;
+      const polite = !this.requesting && (passiveOffer || this.mesh.me < this.id);
       this.ignoringOffer = collision && !polite;
       if (this.ignoringOffer) return;
       if (collision) await pc.setLocalDescription({ type: 'rollback' });
       if (!offer && pc.signalingState !== 'have-local-offer') return;
       this.ids = { camera: cameraStreamId ?? null, screen: screenStreamId ?? null };
       await pc.setRemoteDescription(signal.sdp);
+      this.requesting = false;
       for (const candidate of this.pending.splice(0)) {
         try { await pc.addIceCandidate(candidate); } catch { /* stale ICE generation */ }
       }
@@ -135,6 +154,7 @@ class VideoPeer {
 
   close() {
     this.closed = true;
+    clearTimeout(this.reception);
     clearTimeout(this.restart);
     this.pc.onnegotiationneeded = this.pc.onicecandidate = this.pc.ontrack = this.pc.oniceconnectionstatechange = null;
     this.pc.close();
@@ -169,7 +189,19 @@ class VideoMesh {
     return Boolean(this.state.cameras[id]) || this.state.screenShare?.presenterSocketId === id;
   }
 
-  private signal = (message: VideoSignalReceivePayload) => this.peers.get(message.fromSocketId)?.receive(message);
+  private signal = (message: VideoSignalReceivePayload) => {
+    const id = message.fromSocketId;
+    if (id === this.me) return;
+    let peer = this.peers.get(id);
+    if (!peer) {
+      this.members.add(id);
+      peer = new VideoPeer(id, this);
+      this.peers.set(id, peer);
+      peer.sync('camera', this.camera);
+      peer.sync('screen', this.screen);
+    }
+    peer.receive(message);
+  };
   // Consume membership before the next signaling packet, even during a batched React update.
   private roster = (participants: RoomSnapshot['participants']) => {
     this.members = new Set(participants.map(p => p.socketId));
@@ -203,7 +235,11 @@ class VideoMesh {
       if (!wanted.has(id)) { peer.close(); this.peers.delete(id); }
     }
     for (const id of wanted) {
-      if (!this.peers.has(id)) this.peers.set(id, new VideoPeer(id, this));
+      if (!this.peers.has(id)) {
+        const peer = new VideoPeer(id, this);
+        this.peers.set(id, peer);
+        if (this.publishing(id) && !this.camera && !this.screen) peer.requestMissingOffer();
+      }
     }
     for (const [id, peer] of this.peers) {
       if (!this.state.cameras[id]) delete peer.remote.camera;

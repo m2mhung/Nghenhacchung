@@ -1,5 +1,7 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
+**M14 (v1.14.0)** hỗ trợ tối đa 6 camera cùng lúc. Chất lượng video tự điều chỉnh theo số camera đang bật. Bạn có thể xem mà không cần bật mic hoặc camera, kể cả khi vào phòng muộn. Khi chia sẻ màn hình, chọn **Rõ chữ (15fps)** cho tài liệu hoặc **Mượt (30fps)** cho video. Khi người khác bắt đầu trình bày, màn hình trước tự ngừng chia sẻ. Trong chế độ chia đôi của bảng trắng, dải video vẫn hiển thị để bạn theo dõi nhóm trong lúc nghe nhạc và trò chuyện.
+
 **M13 (v1.13.0)** giữ thanh công cụ phòng trên một hàng từ 1024 đến 1920 px và gom hẹn giờ ngủ, giữ màn hình sáng vào menu ⚙️ Tiện ích. Khi đang thoại, bạn vẫn có thể đọc và gửi tin nhắn. Trình phát tự kết nối lại nếu luồng nhạc bị ngắt giữa bài. Ngưỡng phát hiện giọng nói (VAD) được hiệu chỉnh sau bước tự động điều chỉnh độ lợi (AGC) để giảm âm lượng nhạc đúng lúc có người nói.
 
 **Nghe Nhạc Chung** là ứng dụng web phòng nghe nhạc đồng bộ thời gian thực kết hợp trò chuyện văn bản và đàm thoại giọng nói trực tiếp (**WebRTC P2P Voice Chat**). Hai hoặc nhiều người trên **Máy tính (Windows, macOS)** hay **Điện thoại (iPhone/iPad Safari, Android Chrome)** có thể vào chung một phòng chỉ bằng một đường dẫn mời siêu gọn `/r-7k2` (tương thích ngược cả `?room=...`), cùng thưởng thức bài nhạc khớp từng nhịp, chia sẻ tệp nhạc trực tiếp ngang hàng (P2P), thả cảm xúc và trò chuyện như đang ngồi chung trong một phòng thu ấm cúng.
