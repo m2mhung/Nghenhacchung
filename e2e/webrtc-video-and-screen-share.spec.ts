@@ -107,8 +107,6 @@ for (const p2p of [false, true]) for (const presentation of [false, true]) {
           await page.getByTestId('nickname-input').fill(names[i]);
           await page.getByTestId('join-room-submit').click();
           await expect(page.getByTestId('active-room-id')).toBeVisible();
-          const tab = page.getByTestId('mobile-tab-comms');
-          if (await tab.isVisible()) await tab.click();
         }
         await join(0);
         await host.getByTestId('music-url-input').fill(base + '/demo-tracks/dem-mua-sai-gon.wav');
@@ -123,6 +121,7 @@ for (const p2p of [false, true]) for (const presentation of [false, true]) {
           await join(2);
           await camera(host).click();
           await camera(lan).click();
+          await expect(minh.getByTestId('voice-join-btn')).toBeVisible();
           await expect(camera(minh)).toHaveAttribute('aria-pressed', 'false');
           async function checkGroup(count: number) {
             await Promise.all(pages.map(async p => {
@@ -136,6 +135,7 @@ for (const p2p of [false, true]) for (const presentation of [false, true]) {
             }));
           }
           await checkGroup(2);
+          await Promise.all(pages.map(p => expect.poll(() => music(p)).toBeGreaterThan(0)));
           await camera(minh).click();
           await checkGroup(3);
           const before = await encodings(host);
@@ -172,6 +172,13 @@ for (const p2p of [false, true]) for (const presentation of [false, true]) {
           await expect(lan.getByText('Lan xem màn hình nhé', { exact: true })).toBeVisible();
           await Promise.all(pages.map((p, i) => expect.poll(() => music(p)).toBeGreaterThan(times[i] + 0.3)));
           await shot(host, 'board');
+          await minh.getByTestId('mobile-tab-comms').click();
+          await camera(minh).click();
+          await pixels(tile(strip, 2), cameras[2]);
+          await camera(minh).click();
+          await expect(tile(strip, 2)).toHaveCount(0);
+          await minh.getByTestId('mobile-tab-player').click();
+          await pixels(minh.getByTestId('screen-share-video'), screens[1]);
         }
         expect(errors).toEqual([]);
       } finally {

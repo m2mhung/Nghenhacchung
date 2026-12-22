@@ -63,6 +63,7 @@ class VideoPeer {
   }
 
   requestMissingOffer() {
+    if (this.reception || this.pc.remoteDescription) return;
     // A join acknowledgement can mount the viewer after the first offer.
     this.reception = setTimeout(() => {
       if (this.closed || this.pc.remoteDescription || this.senders.size) return;
@@ -238,7 +239,6 @@ class VideoMesh {
       if (!this.peers.has(id)) {
         const peer = new VideoPeer(id, this);
         this.peers.set(id, peer);
-        if (this.publishing(id) && !this.camera && !this.screen) peer.requestMissingOffer();
       }
     }
     for (const [id, peer] of this.peers) {
@@ -246,6 +246,7 @@ class VideoMesh {
       if (this.state.screenShare?.presenterSocketId !== id) delete peer.remote.screen;
       peer.sync('camera', this.state.cameras[this.me] ? this.camera : null);
       peer.sync('screen', this.state.screenShare?.presenterSocketId === this.me ? this.screen : null);
+      if (this.publishing(id) && !this.camera && !this.screen) peer.requestMissingOffer();
       peer.tune();
     }
     this.refresh();
