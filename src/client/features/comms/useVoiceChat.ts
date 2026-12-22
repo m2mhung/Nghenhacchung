@@ -38,7 +38,12 @@ export const VOICE_DUCK_FADE_IN_MS = 1200;
 export const VOICE_DUCK_FADE_STEP_MS = 50;
 /** @deprecated Kept for backwards compatibility; use VOICE_DUCK_HOLD_MS + VOICE_DUCK_FADE_IN_MS. */
 export const VOICE_DUCK_RELEASE_MS = VOICE_DUCK_HOLD_MS;
-export const VOICE_SPEECH_RMS_THRESHOLD = 0.02;
+export const VOICE_SPEECH_RMS_THRESHOLD = 0.055;
+
+export function isVoiceSpeech(rms: number, localDsp?: Pick<VoiceDspTelemetry, 'mode' | 'speechProb'> | null) {
+  return rms > VOICE_SPEECH_RMS_THRESHOLD &&
+    !(localDsp?.mode === 'wasm-worklet' && (localDsp.speechProb ?? 1) < 0.35 && rms < 0.09);
+}
 export const VOICE_VAD_INTERVAL_MS = 100;
 
 export const DEFAULT_VOICE_DISCONNECTED_GRACE_MS = 1100;
@@ -377,7 +382,12 @@ export function useVoiceChat(
   });
   const enabledRef = useRef(voiceDspEnabled);
   const [voiceDspMode, setVoiceDspMode] = useState<UseVoiceChatReturn['voiceDspMode']>('idle');
-  const [voiceDspTelemetry, setVoiceDspTelemetry] = useState<VoiceDspTelemetry | null>(null);
+  const [voiceDspTelemetry, updateTelemetry] = useState<VoiceDspTelemetry | null>(null);
+  const latestTelemetry = useRef<VoiceDspTelemetry | null>(null);
+  const setVoiceDspTelemetry = useCallback((data: VoiceDspTelemetry | null) => {
+    latestTelemetry.current = data;
+    updateTelemetry(data);
+  }, []);
   const dspRef = useRef<VoiceDspMicPipeline | null>(null);
   const micGeneration = useRef(0);
   const pendingDsp = useRef(new Map<AbortController, Promise<VoiceDspMicPipeline>>());
@@ -753,7 +763,7 @@ export function useVoiceChat(
           rms = item.byteBuffer.length > 0 ? Math.sqrt(sumSq / item.byteBuffer.length) : 0;
         }
 
-        if (rms > VOICE_SPEECH_RMS_THRESHOLD) {
+        if (isVoiceSpeech(rms, key === 'local' && enabledRef.current ? latestTelemetry.current : null)) {
           activeSpeakers.add(isLocal ? mySocketId : key);
         }
       }

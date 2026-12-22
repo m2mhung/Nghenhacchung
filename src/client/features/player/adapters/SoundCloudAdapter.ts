@@ -1,3 +1,4 @@
+import { monitorDirectAudio } from './Html5AudioAdapter.js';
 import type { TrackItem } from '../../../../shared/types.js';
 import {
   acquireSharedUnlockedAudio,
@@ -95,6 +96,7 @@ export function loadSoundCloudWidgetApi(): Promise<SoundCloudGlobalNamespace> {
 }
 
 export interface SoundCloudAdapterOptions {
+  audioStallTimeoutMs?: number;
   preferDirectAudio?: boolean;
   directAudioTimeoutMs?: number;
   waitForMediaMetadata?: boolean;
@@ -127,6 +129,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private audio: HTMLAudioElement | null = null;
   private directLoad: AbortController | null = null;
   private removeAudioListeners: (() => void) | null = null;
+  private sampleAt = 0;
+  private retries = 0;
+  private retryAt = -Infinity;
   private widgetPaused = true;
   private playbackRate = 1;
   private readonly preferDirectAudio: boolean;
@@ -136,7 +141,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
   constructor(
     container: HTMLElement | null,
     callbacks: PlayerAdapterCallbacks = {},
-    options: SoundCloudAdapterOptions = {}
+    private readonly options: SoundCloudAdapterOptions = {}
   ) {
     this.preferDirectAudio = options.preferDirectAudio ?? shouldPreferDirectAudioStream();
     this.directAudioTimeoutMs = options.directAudioTimeoutMs ?? 3000;
@@ -156,6 +161,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
     const loadId = ++this.loadId;
     this.failed = false;
     this.hasPlayedOnce = false;
+    this.retries = 0;
+    this.retryAt = -Infinity;
     this.postPlaySeekSec = null;
     const safeStart = Number.isFinite(startPositionSec) ? Math.max(0, startPositionSec) : 0;
     this.currentPositionSec = 0;
@@ -247,13 +254,21 @@ export class SoundCloudAdapter implements PlayerAdapter {
         }
       };
       const onTime = () => this.callbacks.onTimeUpdate?.(audio.currentTime);
+      const monitor = monitorDirectAudio(audio, () => this.wantsPlay && this.activeLayer === 'audio',
+        (pos, n) => {
+          this.pendingSeekSec = pos;
+          audio.src = streamUrl + '&retry=' + Date.now() + '-' + n;
+          void audio.play().catch(() => {});
+        }, pos => switchToWidget(pos), this.options.audioStallTimeoutMs);
       const onEnded = () => {
+        if (monitor.interrupted(track.durationSec || this.durationSec)) return;
         this.wantsPlay = false;
         this.callbacks.onEnded?.();
       };
-      const onError = () => {
+      const onError = () => switchToWidget(this.pendingSeekSec ?? this.getCurrentTime());
+      const switchToWidget = (position: number) => {
         if (this.audio !== audio || this.destroyed || loadId !== this.loadId) return;
-        this.pendingSeekSec = this.getCurrentTime();
+        this.pendingSeekSec = position;
         this.cleanupDirectAudio();
         this.setLayer('none');
         void this.loadWidget(track, loadId);
@@ -264,6 +279,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       audio.addEventListener('ended', onEnded);
       audio.addEventListener('error', onError);
       this.removeAudioListeners = () => {
+        monitor.dispose();
         audio.removeEventListener('loadedmetadata', onMetadata);
         audio.removeEventListener('durationchange', onDuration);
         audio.removeEventListener('timeupdate', onTime);
@@ -350,6 +366,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
         const isActive = () => isCurrent() && !this.failed;
         const onStarted = (checkPosition: boolean) => {
           this.widgetPaused = false;
+          this.sampleAt = Date.now();
+          this.retries = 0;
           this.clearAutoplayTimer();
           if (this.hasPlayedOnce) return;
           this.hasPlayedOnce = true;
@@ -398,8 +416,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
           if (!isActive()) return;
           this.clearAutoplayTimer();
           if (typeof e?.currentPosition === 'number' && Number.isFinite(e.currentPosition)) {
+            if (e.currentPosition / 1000 > this.currentPositionSec) onStarted(false);
+            this.sampleAt = Date.now();
             this.currentPositionSec = e.currentPosition / 1000;
-            if (e.currentPosition > 0) onStarted(false);
             this.callbacks.onTimeUpdate?.(this.currentPositionSec);
           }
         });
@@ -462,8 +481,15 @@ export class SoundCloudAdapter implements PlayerAdapter {
       if (this.destroyed || !this.widget || !this.ready) return;
       try {
         const widget = this.widget;
+        if (this.wantsPlay && this.hasPlayedOnce && this.widgetPaused &&
+            this.retries < 3 && Date.now() - this.retryAt >= 1000) {
+          this.retryAt = Date.now();
+          this.retries++;
+          widget.play();
+        }
         widget.getPosition((ms) => {
           if (this.widget === widget && this.ready && Number.isFinite(ms) && ms >= 0) {
+            this.sampleAt = Date.now();
             this.currentPositionSec = ms / 1000;
           }
         });
@@ -539,6 +565,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
     if (this.widget && this.ready) {
       try {
         this.widget.seekTo(Math.round(targetSec * 1000));
+        this.sampleAt = Date.now();
         this.currentPositionSec = targetSec;
         if (!this.hasPlayedOnce) this.postPlaySeekSec = targetSec > 0 ? targetSec : null;
         this.pendingSeekSec = null;
@@ -555,6 +582,10 @@ export class SoundCloudAdapter implements PlayerAdapter {
     if (this.audio) return this.pendingSeekSec ?? this.audio.currentTime;
     if (!this.ready && this.pendingSeekSec !== null) {
       return this.pendingSeekSec;
+    }
+    if (!this.widgetPaused && this.ready && this.hasPlayedOnce) {
+      const estimate = this.currentPositionSec + Math.min(0.75, Math.max(0, (Date.now() - this.sampleAt) / 1000));
+      return this.durationSec > 0 ? Math.min(this.durationSec, estimate) : estimate;
     }
     return this.currentPositionSec;
   }

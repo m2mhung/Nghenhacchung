@@ -50,12 +50,99 @@ function nudgeElementHardwareVolume(el: HTMLMediaElement, targetVol: number): vo
   el.volume = targetVol;
 }
 
+// One monitor per direct stream. A metadata seek or a play() resolution alone
+// does not prove the replacement connection is delivering audio.
+export function monitorDirectAudio(
+  audio: HTMLAudioElement,
+  active: () => boolean,
+  reload: (position: number, attempt: number) => void,
+  fallback: (position: number) => void,
+  timeoutMs?: number,
+  limit = 1,
+) {
+  let position = 0;
+  let advancedAt = Date.now();
+  let waiting = false;
+  let attempts = 0;
+  let lastRetry = -Infinity;
+  let reconnecting = false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+
+  function reset() {
+    clearTimeout(deadline);
+    reconnecting = waiting = false;
+    advancedAt = Date.now();
+  }
+  function recover() {
+    reset();
+    const now = Date.now();
+    if (now - lastRetry >= 20000) attempts = 0;
+    if (attempts >= limit) {
+      fallback(position);
+      return;
+    }
+    lastRetry = now;
+    reconnecting = true;
+    deadline = setTimeout(() => {
+      if (active()) recover();
+      else reset();
+    }, 3500);
+    reload(position, ++attempts);
+  }
+  function sample() {
+    const time = audio.currentTime;
+    if (!active()) {
+      reset();
+      return;
+    }
+    if (reconnecting && time < position + 0.05) return;
+    if (Number.isFinite(time) && Math.abs(time - position) >= 0.05) {
+      position = time;
+      reset();
+    }
+  }
+  function stalled() {
+    sample();
+    waiting = true;
+  }
+  const timer = timeoutMs !== undefined || !isJsdomEnv() ? setInterval(() => {
+    sample();
+    if (!active() || reconnecting) return;
+    if (audio.paused && !waiting) advancedAt = Date.now();
+    else if (Date.now() - advancedAt >= (timeoutMs ?? 5500)) recover();
+  }, 250) : undefined;
+  audio.addEventListener('timeupdate', sample);
+  audio.addEventListener('playing', sample);
+  audio.addEventListener('waiting', stalled);
+  audio.addEventListener('stalled', stalled);
+  return {
+    interrupted(duration: number) {
+      if (!active()) return false;
+      // Before metadata, currentTime can just be a requested seek.
+      if ((audio.ended || audio.readyState >= 1) && audio.currentTime > 0) position = audio.currentTime;
+      const expected = Number.isFinite(duration) && duration > 0 ? duration : audio.duration;
+      if (!Number.isFinite(expected) || expected <= 15 || position <= 0 || position >= expected - 5) return false;
+      recover();
+      return true;
+    },
+    dispose() {
+      reset();
+      clearInterval(timer);
+      audio.removeEventListener('timeupdate', sample);
+      audio.removeEventListener('playing', sample);
+      audio.removeEventListener('waiting', stalled);
+      audio.removeEventListener('stalled', stalled);
+    },
+  };
+}
+
 export class Html5AudioAdapter implements PlayerAdapter {
   public readonly kind = 'html5' as const;
 
   private readonly ownerToken = Symbol('html5-audio');
   private readonly audio: HTMLAudioElement;
   private readonly callbacks: PlayerAdapterCallbacks;
+  private monitor?: ReturnType<typeof monitorDirectAudio>;
   private originalUrl = '';
   private resolvedUrl = '';
   private fallbackDurationSec = 0;
@@ -134,7 +221,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
   };
 
   private readonly handleEnded = () => {
-    if (this.destroyed) return;
+    if (this.destroyed || this.monitor?.interrupted(this.fallbackDurationSec)) return;
     this.wantsPlay = false;
     this.callbacks.onEnded?.();
   };
@@ -152,6 +239,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
             ? this.audio.currentTime
             : 0);
         this.pendingSeekSec = resumeSec > 0 ? resumeSec : null;
+        this.resolvedUrl = proxiedUrl;
         this.audio.src = proxiedUrl;
         this.callbacks.onProxyRetry?.(proxiedUrl);
 
@@ -169,7 +257,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.callbacks.onError?.('Không thể tải hoặc phát nguồn âm thanh này.');
   };
 
-  constructor(_container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}) {
+  constructor(_container: HTMLElement | null, callbacks: PlayerAdapterCallbacks = {}, private readonly options: { audioStallTimeoutMs?: number } = {}) {
     this.callbacks = callbacks;
     const audio = acquireSharedHtml5Audio(this.ownerToken);
     if (!audio) throw new Error('HTML audio requires a document.');
@@ -220,7 +308,16 @@ export class Html5AudioAdapter implements PlayerAdapter {
     this.applyPitchPreservation();
     this.audio.volume = this.volume;
     this.playbackRate = 1;
+    this.monitor?.dispose();
     this.audio.src = resolvedUrl;
+    this.monitor = monitorDirectAudio(this.audio, () => this.wantsPlay, (pos, n) => {
+      this.pendingSeekSec = pos;
+      this.audio.src = this.resolvedUrl.split('#')[0] + '#retry=' + n;
+      void this.audio.play().catch(() => {});
+    }, () => {
+      this.wantsPlay = false;
+      this.callbacks.onError?.('Không thể tải hoặc phát nguồn âm thanh này.');
+    }, this.options.audioStallTimeoutMs, 2);
     try {
       this.audio.playbackRate = 1;
     } catch {
@@ -446,6 +543,7 @@ export class Html5AudioAdapter implements PlayerAdapter {
 
   public destroy(): void {
     if (this.destroyed) return;
+    this.monitor?.dispose();
     this.destroyed = true;
     this.wantsPlay = false;
     this.clearRebindGuard();

@@ -72,6 +72,7 @@ class NncVoiceDspProcessor extends AudioWorkletProcessor {
             inputRms: dsp.dsp_get_input_rms(), outputRms: dsp.dsp_get_output_rms(),
             noiseFloorDb: dsp.dsp_get_noise_floor_db(), gainDb: dsp.dsp_get_gain_db(),
             reductionDb: dsp.dsp_get_reduction_db(),
+            speechProb: dsp.dsp_get_speech_prob?.(),
           });
         }
         return true;
