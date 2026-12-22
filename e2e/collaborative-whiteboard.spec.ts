@@ -384,6 +384,66 @@ test('Socket.IO shares files, ink and answered questions without stopping playba
 });
 
 // Look for the selected tool colour on the actual rendered page, independent of grid lines.
+async function chooseInk(page: Page, hex: string, rgb: number[]) {
+  const picker = board(page, 'color-picker-btn');
+  const popover = board(page, 'color-popover');
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  await checkBottomBar(page);
+  await picker.click();
+  await expect(popover).toBeInViewport({ ratio: 1 });
+  const box = (await popover.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const input = board(page, 'custom-hex-input');
+  await input.fill(hex);
+  await input.press('Enter');
+  for (const id of ['pen-color-indicator', 'active-color-preview']) {
+    await expect(board(page, id)).toHaveCSS('background-color', 'rgb(' + rgb.join(', ') + ')');
+  }
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nnc_wb_recent_colors')!)[0])).toBe(hex);
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(board(page, 'modal')).toBeVisible();
+  await picker.click();
+  const recent = board(page, 'recent-color-0');
+  await expect(recent).toBeVisible();
+  await expect(recent).toHaveAccessibleName(hex);
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+}
+
+for (const transport of ['Socket.IO', 'Vercel P2P']) {
+  test(transport + ' shares custom mouse, touch and pen colors across desktop and mobile', async ({ browser, page: host }) => {
+    const guest = await browser.newPage({ viewport: { width: 375, height: 812 }, hasTouch: true });
+    const p2p = transport === 'Vercel P2P';
+    const errors = await watch([host, guest], p2p);
+    const base = p2p ? serverlessBaseUrl : statefulBaseUrl;
+    const created = await host.request.post(base + '/api/rooms', { data: { nickname: 'Minh' } });
+    expect(created.status()).toBe(201);
+    const url = base + '/' + (await created.json()).roomId + (p2p ? '?transport=p2p-local' : '');
+    await join(host, url, 'Minh');
+    await join(guest, url, 'Lan');
+    await expect(host.getByTestId('online-count')).toHaveText('2');
+    await host.getByTestId('open-whiteboard-header-btn').click();
+    await board(host, 'share-room-btn').click();
+    await chooseInk(host, '#ff00aa', [255, 0, 170]);
+    await draw(host);
+    await expectInk(guest, [255, 0, 170]);
+    await chooseInk(guest, '#00e5ff', [0, 229, 255]);
+    await draw(guest, 'touch', 70);
+    await expectInk(host, [0, 229, 255]);
+    await chooseInk(guest, '#ff8800', [255, 136, 0]);
+    await draw(guest, 'pen', 150);
+    await expectInk(host, [255, 136, 0]);
+    await board(host, 'color-picker-btn').click();
+    await expect(board(host, 'color-popover')).toBeVisible();
+    await host.screenshot({ path: path.join(process.env.VERIFY_UI_OUTPUT_DIR ?? 'test-results',
+      p2p ? 'm12-picker-p2p.png' : 'm12-picker-socket.png') });
+    await guest.close();
+    expect(errors).toEqual([]);
+  });
+}
+
 async function expectInk(p: Page, rgb: number[]) {
   await expect.poll(() => board(p, 'canvas').evaluate((canvas: HTMLCanvasElement, color) => {
     const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
