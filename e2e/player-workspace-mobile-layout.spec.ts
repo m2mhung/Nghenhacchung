@@ -344,6 +344,7 @@ test('T-22 / T-24 / T-25 Mobile & Desktop PlayerWorkspace UX — vinyl-artwork r
         }
         await page.getByTestId('sleep-timer-btn').click();
       } else {
+        await page.getByTestId('room-utilities-menu-btn').click();
         await expect(page.getByTestId('sleep-timer-btn')).toBeVisible();
         await page.getByTestId('sleep-timer-btn').click();
       }
