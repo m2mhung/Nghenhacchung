@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { vi } from 'vitest';
+import { WhiteboardRoom } from '../../src/client/features/whiteboard/WhiteboardModal.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,6 +128,96 @@ describe('Dual-Transport Collaborative Whiteboard Synchronization (Socket.IO + V
   afterAll(async () => {
     await server.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it.each(['io', 'p2p'])('%s preserves concurrent ink and repairs a missed share from a closed board', async transport => {
+    const net = createInMemoryP2PNetwork();
+    async function connect(id: string): Promise<TypedTestSocket> {
+      if (transport === 'io') return connectIoClient();
+      const socket = createP2PSocketAdapter({ driver: net.createDriver(), socketId: id });
+      openP2PSockets.push(socket);
+      return socket;
+    }
+    const host = await connect('ink-host');
+    const guest = await connect('ink-guest');
+    const roomId = transport === 'io' ? 'r-hio' : 'r-hpp';
+    await emitIoAsync(host, 'room:join', { roomId, userId: 'host', nickname: 'Host' });
+    let context!: RoomContextValue;
+    function Probe() {
+      context = useRoom();
+      return React.createElement(WhiteboardRoom, {});
+    }
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      new Proxy({}, { get: () => vi.fn() }) as CanvasRenderingContext2D
+    );
+    const view = render(React.createElement(RoomProvider, {
+      socketFactory: () => guest, children: React.createElement(Probe),
+    }));
+    try {
+      await waitFor(() => expect(context.connected).toBe(true));
+      await act(async () => { await context.joinRoom(roomId, 'Guest'); });
+      const stroke: WhiteboardStrokeElement = {
+        ...DRAFT_META, id: 'ink-a', kind: 'stroke', mode: 'pen', color: '#123456',
+        width: 4, opacity: 1, points: [{ x: 1, y: 2 }, { x: 22, y: 33 }],
+      };
+      const patches = vi.fn();
+      const snapshots = vi.fn();
+      guest.on('whiteboard:element-patch', patches);
+      guest.on('whiteboard:updated', snapshots);
+      await act(async () => {
+        const preview = await emitIoAsync<WhiteboardActionAck>(host, 'whiteboard:element-upsert',
+          { stream: true, element: stroke });
+        expect(preview.ok).toBe(true);
+        expect(preview.whiteboard).toBeUndefined();
+      });
+      await waitFor(() => expect(context.room?.whiteboard?.pages[0].elements).toHaveLength(1));
+      expect(patches).toHaveBeenCalledTimes(1);
+      expect(snapshots).not.toHaveBeenCalled();
+
+      // Hold an old full acknowledgement until after both writers finish.
+      const original = guest.emit.bind(guest);
+      let release!: () => void;
+      const delayed = new Promise<void>(resolve => {
+        vi.spyOn(guest, 'emit').mockImplementationOnce(((event: 'whiteboard:sync-state',
+          payload: Record<string, never>, ack: (reply: WhiteboardActionAck) => void) =>
+          original(event, payload, reply => {
+            release = () => ack(reply);
+            resolve();
+          })) as TypedTestSocket['emit']);
+      });
+      const stale = context.requestWhiteboardSync!();
+      await delayed;
+      const points = [...stroke.points, { x: 45, y: 80 }];
+      await act(async () => {
+        await Promise.all([
+          context.upsertWhiteboardElement!({ element: { ...stroke, id: 'ink-b' } }),
+          emitIoAsync(host, 'whiteboard:element-upsert', { element: { ...stroke, points } }),
+        ]);
+      });
+      await waitFor(() => expect(context.room?.whiteboard?.pages[0].elements).toHaveLength(2));
+      await act(async () => { release(); await stale; });
+      const elements = context.room!.whiteboard!.pages[0].elements;
+      expect(elements).toHaveLength(2);
+      expect(elements.find(el => el.id === stroke.id)).toMatchObject({ points });
+
+      guest.off('whiteboard:updated');
+      const share = await emitIoAsync<WhiteboardActionAck>(host, 'whiteboard:set-config', { isShared: true });
+      expect(context.room?.whiteboard?.isShared).toBe(false);
+      const start = Date.now();
+      host.emit('whiteboard:cursor', {
+        pageId: 'page-1', x: 0, y: 0, wbUpdatedAt: share.whiteboard!.updatedAt,
+        wbIsShared: true, wbActivePageId: 'page-1', wbElementCount: 2,
+      });
+      await waitFor(() => {
+        expect(context.room?.whiteboard?.isShared).toBe(true);
+        expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+      }, { timeout: 1490 });
+      expect(Date.now() - start).toBeLessThan(1500);
+    } finally {
+      view.unmount();
+      canvas.mockRestore();
+      vi.restoreAllMocks();
+    }
   });
 
   it('synchronizes all 11 whiteboard:* events, role/lock permissions, ephemeral cursors, and late-joiner snapshots over Socket.IO', async () => {
