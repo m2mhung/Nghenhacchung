@@ -410,6 +410,7 @@ export function CommsPanel(): React.ReactElement {
 
   return (
     <aside
+      data-testid="comms-panel"
       aria-label={t('Giao tiếp phòng nghe nhạc')}
       className="relative flex min-h-full flex-col gap-2.5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-3.5 shadow-xl backdrop-blur sm:p-4"
     >
