@@ -75,9 +75,14 @@ for (const [width, height] of [[1536, 864], [1280, 768]]) {
           const list = peer.getByTestId('chat-message-list');
           await expect(list).toBeVisible();
           expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(120);
+          if (peer === page) {
+            await peer.screenshot({ path: `test-results/m13/initial-${mode}-${width}.png` });
+          }
+          if (height === 768) {
+            await peer.getByTestId('comms-panel-pane').evaluate(el => el.scrollTop = el.scrollHeight);
+          }
           for (const id of ['chat-input', 'chat-send-btn']) {
             const control = peer.getByTestId(id);
-            if (height === 768) await control.scrollIntoViewIfNeeded();
             await expect(control).toBeInViewport({ ratio: 0.99 });
           }
         }
