@@ -308,12 +308,16 @@ test('MediaSession Play catches a locked-room member up after a local interrupti
     await expectPlaying(guestAudio);
     await visibility(guest, 'hidden');
     const stoppedAt = await guestAudio.evaluate((audio: HTMLAudioElement) => {
+      // Keep the simulated OS interruption active through watchdog play attempts.
+      // A one-off pause now recovers before the MediaSession action.
+      audio.play = async () => { throw new DOMException('Audio session interrupted', 'AbortError'); };
       audio.pause();
       return audio.currentTime;
     });
     await expect.poll(() => position(nativeAudio(host))).toBeGreaterThan(stoppedAt + 1);
     await expect(guestAudio).toHaveJSProperty('paused', true);
-    await guest.evaluate(() => {
+    await guestAudio.evaluate((audio: HTMLAudioElement) => {
+      Reflect.deleteProperty(audio, 'play');
       const session = navigator.mediaSession as MediaSession & { testPlay: MediaSessionActionHandler };
       session.testPlay({ action: 'play' });
     });
