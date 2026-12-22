@@ -764,13 +764,13 @@ export function App(): React.ReactElement {
             <NowPlayingEmblem
               track={room.playback?.currentTrack}
               isPlaying={Boolean(room.playback?.isPlaying)}
-              className="max-sm:h-8 max-sm:w-8"
+              className="max-sm:h-8 max-sm:w-8 sm:max-md:hidden"
             />
             <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-              <span className="nnc-brand-title truncate text-[13px] font-bold tracking-tight text-white sm:text-base">{t('Nghe Nhạc Chung')}</span>
+              <span className="nnc-brand-title sm:max-md:hidden truncate text-[13px] font-bold tracking-tight text-white sm:text-base">{t('Nghe Nhạc Chung')}</span>
               <span
                 title={t('Mã phòng hiện tại')}
-                className="inline-flex max-w-[6.25rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:max-w-full sm:gap-1 sm:px-2.5 sm:text-xs"
+                className="inline-flex max-w-[6.25rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:min-w-0 sm:max-w-full sm:shrink sm:gap-1 sm:px-2.5 sm:text-xs"
               >
                 <span className="text-indigo-300/80">#</span>
                 <span data-testid="active-room-id" className="truncate">{activeRoomId}</span>
@@ -862,7 +862,7 @@ export function App(): React.ReactElement {
                     }
                   }}
                   aria-label={t('Đổi biệt danh hiển thị')}
-                  className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:ring-2 focus:ring-indigo-500/30 sm:h-9 sm:w-24 lg:w-36"
+                  className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:ring-2 focus:ring-indigo-500/30 sm:h-9 sm:w-20 md:w-24 lg:w-36"
                   autoFocus
                 />
                 <button
@@ -891,7 +891,7 @@ export function App(): React.ReactElement {
                 className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white sm:h-9 sm:min-h-[36px]"
               >
                 <span className="sr-only">{t('Bạn:')}</span>
-                <strong className="max-w-[6.5rem] truncate lg:max-w-[8rem] font-semibold text-white">
+                <strong className="max-w-[6.5rem] truncate sm:max-md:max-w-12 lg:max-w-[8rem] font-semibold text-white">
                   {nickname}
                 </strong>
                 <span
