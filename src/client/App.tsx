@@ -9,6 +9,7 @@ import {
   Music2,
   Pencil,
   Radio,
+  SlidersHorizontal,
   Sparkles,
   Users,
   WifiOff,
@@ -245,6 +246,33 @@ export function App(): React.ReactElement {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedToast, setCopiedToast] = useState<boolean>(false);
+  const [utilitiesMenuOpen, setUtilitiesMenuOpen] = useState(false);
+  const utilitiesButton = useRef<HTMLButtonElement>(null);
+  const utilitiesPanel = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!utilitiesMenuOpen) return;
+    function dismiss(event: MouseEvent) {
+      const target = event.target;
+      if (!(target instanceof Element) || utilitiesButton.current?.contains(target) ||
+          utilitiesPanel.current?.contains(target)) return;
+      // Timer, theme and account dialogs render outside the header via portals.
+      if (target.closest('[data-testid="sleep-timer-popover"], [data-testid="sleep-timer-backdrop"], [data-testid="theme-picker-backdrop"], [role="dialog"]')) return;
+      setUtilitiesMenuOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      setUtilitiesMenuOpen(false);
+      utilitiesButton.current?.focus();
+    }
+    document.addEventListener('click', dismiss, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', dismiss, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [utilitiesMenuOpen]);
+
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [editingName, setEditingName] = useState<boolean>(false);
   const [editNameValue, setEditNameValue] = useState<string>('');
@@ -730,9 +758,9 @@ export function App(): React.ReactElement {
 
       {/* Active Room Studio Header */}
       <header className="sticky top-0 z-40 shrink-0 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:gap-3 sm:px-6 sm:py-3 lg:gap-2 lg:px-4 lg:py-2">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-3 lg:gap-2 lg:px-4 lg:py-2">
           {/* Brand Logo & Room Code Badge */}
-          <div className="flex min-w-0 flex-1 basis-0 items-center gap-1.5 sm:flex-none sm:basis-auto sm:gap-3">
+          <div className="flex min-w-0 flex-1 basis-0 items-center gap-1.5 sm:gap-2">
             <NowPlayingEmblem
               track={room.playback?.currentTrack}
               isPlaying={Boolean(room.playback?.isPlaying)}
@@ -742,7 +770,7 @@ export function App(): React.ReactElement {
               <span className="nnc-brand-title truncate text-[13px] font-bold tracking-tight text-white sm:text-base">{t('Nghe Nhạc Chung')}</span>
               <span
                 title={t('Mã phòng hiện tại')}
-                className="inline-flex max-w-[6.25rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:max-w-none sm:gap-1 sm:px-2.5 sm:text-xs"
+                className="inline-flex max-w-[6.25rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:max-w-full sm:gap-1 sm:px-2.5 sm:text-xs"
               >
                 <span className="text-indigo-300/80">#</span>
                 <span data-testid="active-room-id" className="truncate">{activeRoomId}</span>
@@ -793,9 +821,10 @@ export function App(): React.ReactElement {
               type="button"
               data-testid="header-meeting-recording-pill"
               onClick={handleOpenMeetingMinutesFromHeader}
-              className="inline-flex min-h-[32px] w-full cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm shadow-rose-600/25 transition hover:bg-rose-700 sm:min-h-[34px] sm:w-auto sm:rounded-full sm:px-3"
+              className="inline-flex min-h-[32px] w-full cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm shadow-rose-600/25 transition hover:bg-rose-700 sm:min-h-[34px] sm:w-auto sm:shrink-0 sm:max-lg:w-9 sm:max-lg:px-0 sm:rounded-full sm:px-3"
             >
-              <span className="animate-pulse truncate">{t('🔴 Đang ghi biên bản')}</span>
+              <Radio aria-hidden className="hidden h-4 w-4 sm:max-lg:block" />
+              <span className="animate-pulse truncate sm:max-lg:sr-only">{t('🔴 Đang ghi biên bản')}</span>
             </button>
           )}
 
@@ -805,7 +834,7 @@ export function App(): React.ReactElement {
             data-open={headerMenuOpen ? 'true' : 'false'}
             className={`${
               headerMenuOpen ? 'flex' : 'hidden'
-            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 sm:flex sm:w-auto sm:gap-2.5 sm:border-0 sm:pt-0 lg:gap-1.5 xl:max-2xl:gap-1 xl:max-2xl:[&>button]:px-1 xl:max-2xl:[&>div>button]:px-1 xl:max-2xl:[&>div:first-child]:px-1`}
+            } w-full flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3 relative sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:gap-1.5 sm:border-0 sm:pt-0 lg:gap-2`}
           >
             <div
               title={t('Số người đang trực tuyến trong phòng')}
@@ -816,7 +845,7 @@ export function App(): React.ReactElement {
               <span data-testid="online-count" className="font-semibold text-white">
                 {room.participants.length}
               </span>
-              <span className="hidden text-slate-400 2xl:inline">{t('người đang nghe')}</span>
+              <span className="sr-only">{t('người đang nghe')}</span>
             </div>
 
             {editingName ? (
@@ -833,7 +862,7 @@ export function App(): React.ReactElement {
                     }
                   }}
                   aria-label={t('Đổi biệt danh hiển thị')}
-                  className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:ring-2 focus:ring-indigo-500/30 sm:w-36"
+                  className="w-28 rounded-lg border border-indigo-500 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:ring-2 focus:ring-indigo-500/30 sm:h-9 sm:w-24 lg:w-36"
                   autoFocus
                 />
                 <button
@@ -859,10 +888,10 @@ export function App(): React.ReactElement {
                   setEditingName(true);
                 }}
                 title={t('Nhấn để đổi biệt danh của bạn')}
-                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white sm:min-h-[36px]"
+                className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500/40 hover:text-white sm:h-9 sm:min-h-[36px]"
               >
-                <span className="hidden text-slate-400 2xl:inline">{t('Bạn:')}</span>
-                <strong className="max-w-[7.5rem] truncate font-semibold text-white">
+                <span className="sr-only">{t('Bạn:')}</span>
+                <strong className="max-w-[6.5rem] truncate lg:max-w-[8rem] font-semibold text-white">
                   {nickname}
                 </strong>
                 <span
@@ -882,53 +911,79 @@ export function App(): React.ReactElement {
               </button>
             )}
 
-            <AccountButton variant="chip" />
-
-            <LanguageSwitch />
-
-            <ThemePicker
-              onToggleRoomTheme={setRoomThemeEnabled}
-              onToggleAllowMembers={setRoomThemeAllowMembers}
-            />
-
             <WhiteboardLaunchButton header onClick={() => setHeaderMenuOpen(false)} />
-            <SleepTimerControl currentTrack={room.playback?.currentTrack ?? null} />
+            <InstallAppControl className="sm:[&>button]:h-9 sm:max-lg:[&>button]:w-9 sm:max-lg:[&>button]:justify-center sm:max-lg:[&>button]:px-0 sm:max-lg:[&>button>span:last-child]:sr-only" />
 
-            <WakeLockControl key={activeRoomId} />
-
-            <InstallAppControl />
-
-            <InviteQrButton roomId={activeRoomId} roomName={room.name} className="hidden sm:inline-flex" />
+            <InviteQrButton roomId={activeRoomId} roomName={room.name} className="hidden sm:inline-flex sm:h-9 sm:w-9 sm:justify-center sm:px-0 sm:[&>span]:sr-only" />
 
             <button
               type="button"
               data-testid="copy-invite-btn"
               title={t('Sao chép link mời')}
               onClick={handleCopyInviteLink}
-              className="xl:max-2xl:w-9 xl:max-2xl:justify-center inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500 sm:min-h-[36px]"
+              className="sm:h-9 sm:w-9 sm:justify-center sm:px-0 xl:w-auto xl:px-3 inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-violet-500 sm:min-h-[36px]"
             >
               {copiedToast ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-300" />
-                  <span className="xl:max-2xl:sr-only">{t('Đã sao chép link mời!')}</span>
+                  <span className="sm:max-xl:sr-only">{t('Đã sao chép link mời!')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  <span className="xl:max-2xl:sr-only">{t('Sao chép link mời')}</span>
+                  <span className="sm:max-xl:sr-only">{t('Sao chép link mời')}</span>
                 </>
               )}
             </button>
+
+            <button
+              ref={utilitiesButton}
+              type="button"
+              data-testid="room-utilities-menu-btn"
+              aria-label={t('Tiện ích phòng')}
+              aria-haspopup="menu"
+              aria-expanded={utilitiesMenuOpen}
+              aria-controls="room-utilities-popover"
+              onClick={() => setUtilitiesMenuOpen(open => !open)}
+              className="relative hidden h-9 min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-2.5 text-xs font-medium text-slate-200 hover:text-white aria-expanded:border-indigo-400 sm:inline-flex lg:px-3"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span className="hidden lg:inline">{t('Tiện ích')}</span>
+              {(sleepTimer.isActive || account.user) && (
+                <span data-testid="room-utilities-active-dot" className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-indigo-400" />
+              )}
+            </button>
+            <div
+              ref={utilitiesPanel}
+              id="room-utilities-popover"
+              data-testid="room-utilities-popover"
+              className={`flex w-full flex-wrap items-center gap-2 sm:absolute sm:right-0 sm:top-full sm:z-40 sm:mt-2 sm:w-80 sm:flex-col sm:items-stretch sm:gap-3 sm:rounded-2xl sm:border sm:border-slate-700/90 sm:bg-slate-900/95 sm:p-3.5 sm:shadow-2xl sm:shadow-slate-950/70 sm:backdrop-blur-xl ${
+                utilitiesMenuOpen ? 'sm:flex' : 'sm:hidden'
+              }`}
+            >
+              <AccountButton variant="chip" />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ThemePicker
+                  onToggleRoomTheme={setRoomThemeEnabled}
+                  onToggleAllowMembers={setRoomThemeAllowMembers}
+                />
+                <LanguageSwitch />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <SleepTimerControl currentTrack={room.playback?.currentTrack ?? null} />
+                <WakeLockControl key={activeRoomId} />
+              </div>
+            </div>
 
             <button
               type="button"
               data-testid="leave-room-btn"
               title={t('Rời phòng')}
               onClick={handleLeaveRoom}
-              className="xl:max-2xl:w-9 xl:max-2xl:justify-center inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
+              className="sm:h-9 sm:w-9 sm:justify-center sm:px-0 inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-[36px]"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="xl:max-2xl:sr-only">{t('Rời phòng')}</span>
+              <span className="sm:sr-only">{t('Rời phòng')}</span>
             </button>
           </div>
         </div>

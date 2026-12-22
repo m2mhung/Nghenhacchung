@@ -121,7 +121,7 @@ export function VoiceChatBar({
       data-voice-recovering={isRecoveringVoice ? 'true' : 'false'}
       data-voice-degraded={isDegraded ? 'true' : 'false'}
       aria-label={t('Điều khiển Voice Chat và chia sẻ âm thanh Tab')}
-      className="flex flex-col gap-3 rounded-xl border border-slate-800/90 bg-slate-950/65 p-3.5"
+      className="flex shrink-0 flex-col gap-2 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2.5 sm:p-3"
     >
       {/* Hidden WebRTC Audio Mounts */}
       <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
@@ -138,7 +138,7 @@ export function VoiceChatBar({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button type="button" data-testid="voice-dsp-toggle-btn" aria-pressed={voiceDspEnabled}
             onClick={onToggleVoiceDsp}
-            className="rounded-lg border border-slate-700 px-2.5 py-2 font-medium text-slate-300 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/10 aria-pressed:text-teal-200">
+            className="rounded-lg border border-slate-700 min-h-[44px] px-2.5 py-1.5 sm:min-h-[34px] font-medium text-slate-300 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/10 aria-pressed:text-teal-200">
             ✨ {t('Khử ồn & Cân bằng giọng')}
           </button>
           {inVoice && <span data-testid="voice-dsp-status" className="text-slate-300 tabular-nums">
@@ -167,7 +167,7 @@ export function VoiceChatBar({
             <span>{isJoining ? t('Đang kết nối micro...') : 'Tham gia Voice Chat'}</span>
           </button>
         ) : (
-          <div className="flex w-full flex-col gap-2.5">
+          <div className="flex w-full flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="relative flex h-2.5 w-2.5">
@@ -227,7 +227,7 @@ export function VoiceChatBar({
                       void unlockPlatformAudio();
                       onReconnectVoice();
                     }}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200 sm:min-h-[36px]"
+                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200 sm:min-h-[34px]"
                   >
                     <RefreshCw
                       className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
@@ -240,7 +240,7 @@ export function VoiceChatBar({
                   type="button"
                   data-testid="voice-leave-btn"
                   onClick={onLeaveVoice}
-                  className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[36px]"
+                  className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[34px]"
                 >
                   <PhoneOff className="h-3.5 w-3.5" />
                   <span>{t('Rời Voice')}</span>
@@ -283,7 +283,7 @@ export function VoiceChatBar({
                 data-testid="voice-mute-btn"
                 aria-pressed={isMuted}
                 onClick={onToggleMute}
-                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 sm:min-h-[34px] text-xs font-semibold transition ${
                   isMuted
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                     : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -307,7 +307,7 @@ export function VoiceChatBar({
                 data-testid="voice-deafen-btn"
                 aria-pressed={isDeafened}
                 onClick={onToggleDeafen}
-                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 sm:min-h-[34px] text-xs font-semibold transition ${
                   isDeafened
                     ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
                     : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -383,7 +383,7 @@ export function VoiceChatBar({
             aria-checked={autoDuckEnabled}
             data-testid="auto-duck-toggle"
             onClick={onToggleAutoDuck}
-            className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 text-xs text-slate-300 transition hover:text-white sm:min-h-[36px]"
+            className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 py-1.5 text-xs text-slate-300 transition hover:text-white sm:min-h-[34px]"
           >
             <span
               className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
@@ -410,7 +410,7 @@ export function VoiceChatBar({
               data-sharing={isSharingLocalTab ? 'true' : 'false'}
               disabled={isStartingShare}
               onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
-              className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 sm:min-h-[36px] ${
+              className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 sm:min-h-[34px] ${
                 isSharingLocalTab
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
                   : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'

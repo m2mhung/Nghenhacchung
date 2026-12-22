@@ -411,13 +411,13 @@ export function CommsPanel(): React.ReactElement {
   return (
     <aside
       aria-label={t('Giao tiếp phòng nghe nhạc')}
-      className="relative flex h-full flex-col gap-3.5 overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 shadow-xl backdrop-blur sm:p-5"
+      className="relative flex min-h-full flex-col gap-2.5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-3.5 shadow-xl backdrop-blur sm:p-4"
     >
       {/* Floating Emoji Reactions Overlay */}
       {!boardChatActive && <ReactionOverlay reactions={floatingReactions} />}
 
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Mic className="h-4 w-4 text-emerald-400" />
           <span>{t('Voice Chat & Chắt chít')}</span>
@@ -431,7 +431,7 @@ export function CommsPanel(): React.ReactElement {
       {/* Online Room Participants Strip */}
       <div
         data-testid="participants-list"
-        className="flex flex-wrap gap-2 rounded-xl border border-slate-800/70 bg-slate-950/50 p-2.5"
+        className="flex max-h-28 shrink-0 flex-wrap gap-1 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/50 p-1.5 pr-1"
       >
         {participants.map((p) => {
           const isSelf = p.userId === userId || Boolean(mySocketId && p.socketId === mySocketId);
@@ -478,7 +478,7 @@ export function CommsPanel(): React.ReactElement {
               data-muted={effectiveMuted ? 'true' : 'false'}
               data-deafened={effectiveDeafened ? 'true' : 'false'}
               data-speaking={isSpeaking ? 'true' : 'false'}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs transition ${
                 isSpeaking
                   ? 'border-emerald-400 bg-emerald-500/15 text-emerald-100 ring-2 ring-emerald-400/80 shadow-md shadow-emerald-500/25'
                   : effectiveInVoice
@@ -652,7 +652,7 @@ export function CommsPanel(): React.ReactElement {
         }
       />
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex shrink-0 flex-wrap gap-2">
         <WhiteboardRoom key={room?.roomId} comms={{
           messages: mergedMessages, floatingReactions, shareTeamFile,
           onSidebarChange: setBoardChatActive,

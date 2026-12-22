@@ -598,6 +598,8 @@ export const EN: Record<string, string> = {
   'Theo máy': 'System',
   'Bộ giao diện: {name}': 'Theme: {name}',
   'Giao diện chung của phòng': 'Shared room theme',
+  'Tiện ích': 'Utilities',
+  'Tiện ích phòng': 'Room utilities',
   'Giao diện': 'Theme',
   'Chọn bộ giao diện': 'Choose a theme',
   'Chọn giao diện': 'Choose a theme',

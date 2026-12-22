@@ -104,12 +104,12 @@ export function ChatBox({
   };
 
   return (
-    <div {...sender.events} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+    <div {...sender.events} className={`flex min-w-0 flex-1 flex-col gap-3 ${compact ? "min-h-0" : "min-h-[280px] shrink-0 sm:min-h-[320px]"}`}>
       {/* Scrollable Chat History */}
       <div
         ref={listRef}
         data-testid={testIdPrefix + 'chat-message-list'}
-        className={`flex ${compact ? "min-h-[140px] p-2" : "min-h-[220px] p-3"} flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/55 text-xs`}
+        className={`flex ${compact ? "min-h-[140px] p-2" : "min-h-[120px] p-3"} flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/55 text-xs`}
       >
         {messages.length === 0 ? (
           <div className="my-auto flex flex-col items-center justify-center gap-1.5 py-6 text-center text-slate-500">
