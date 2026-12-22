@@ -381,6 +381,8 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       if (!removed) return;
 
       void socket.leave(removed.roomId);
+      const video = roomStore.getRoomSnapshot(removed.roomId)?.videoState;
+      if (video) socket.to(removed.roomId).emit('video:state-updated', video);
 
       if (removed.wasInVoice) {
         socket.to(removed.roomId).emit('voice:peer-left', {
@@ -463,6 +465,8 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
         ack?.({ ok: false, error: 'Bạn chưa ở trong phòng nào.' });
         return;
       }
+      const video = roomStore.getRoomSnapshot(updated.roomId)?.videoState;
+      if (video) io.to(updated.roomId).emit('video:state-updated', video);
       io.to(updated.roomId).emit('room:participants', updated.participants);
       ack?.({ ok: true, nickname: updated.nickname });
     });
@@ -877,6 +881,50 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
         isDeafened: res.participant.isDeafened,
       });
       io.to(res.roomId).emit('room:participants', res.participants);
+      ack?.({ ok: true });
+    });
+
+    for (const event of ['video:camera-set', 'video:screen-start', 'video:screen-mode', 'video:screen-stop'] as const) {
+      socket.on(event, (payload: unknown, ack?: (result: import('../shared/types.js').VideoResult) => void) => {
+        const reply = typeof payload === 'function' ? payload : ack;
+        const change = roomStore.videoCommand(socket.id, event, payload);
+        if (!change) return reply?.({ ok: false });
+        const { result, roomId, participant } = change;
+        if (result.replacedSocketId) io.to(roomId).emit('video:screen-replaced', {
+          previousPresenterSocketId: result.replacedSocketId,
+          newPresenterSocketId: socket.id, newPresenterName: participant.nickname,
+        });
+        if (result.videoState) io.to(roomId).emit('video:state-updated', result.videoState);
+        reply?.(result);
+      });
+    }
+
+    socket.on('video:signal', (payload, ack) => {
+      const targetSocketId = payload?.targetSocketId;
+      if (typeof targetSocketId !== 'string' || !targetSocketId) {
+        ack?.({ ok: false, error: 'Thiếu targetSocketId.' });
+        return;
+      }
+      const sender = roomStore.canRelayInSameRoom(socket.id, targetSocketId);
+      if (!sender) {
+        ack?.({ ok: false, error: 'Peer đích không cùng phòng.' });
+        return;
+      }
+      const normalized = normalizeSignalData(payload);
+      if (!normalized) {
+        ack?.({ ok: false, error: 'Dữ liệu tín hiệu WebRTC không hợp lệ.' });
+        return;
+      }
+      const outbound = {
+        cameraStreamId: payload.cameraStreamId, screenStreamId: payload.screenStreamId,
+        fromSocketId: socket.id,
+        fromNickname: sender.nickname,
+        signal: normalized,
+        type: normalized.type,
+        sdp: normalized.sdp,
+        candidate: normalized.candidate,
+      };
+      io.to(targetSocketId).emit('video:signal', outbound);
       ack?.({ ok: true });
     });
 

@@ -352,6 +352,7 @@ export interface RoomWhiteboardState {
 }
 
 export interface RoomSnapshot {
+  videoState?: RoomVideoState;
   roomId: string;
   name: string;
   createdAt: number;
@@ -794,6 +795,11 @@ export interface ClientToServerEvents {
       | [payload: Record<string, never>, ack?: (res: { ok: boolean }) => void]
   ) => void;
   'voice:state': (payload: VoiceStatePayload, ack?: (res: { ok: boolean }) => void) => void;
+  'video:camera-set': (payload: { enabled: boolean; facingMode?: CameraFacingMode }, ack?: VideoAck) => void;
+  'video:screen-start': (payload: { mode?: ScreenShareContentMode; hasAudio?: boolean }, ack?: VideoAck) => void;
+  'video:screen-mode': (payload: { mode: ScreenShareContentMode }, ack?: VideoAck) => void;
+  'video:screen-stop': (payload?: Record<string, never>, ack?: VideoAck) => void;
+  'video:signal': (payload: VideoSignalSendPayload, ack?: (res: { ok: boolean; error?: string }) => void) => void;
   'voice:signal': (payload: VoiceSignalSendPayload, ack?: (res: { ok: boolean; error?: string }) => void) => void;
 
   'tab-audio:start': (
@@ -892,6 +898,9 @@ export interface ServerToClientEvents {
   'voice:peer-joined': (peer: VoicePeerEventPayload) => void;
   'voice:peer-left': (peer: VoicePeerEventPayload) => void;
   'voice:peer-state': (state: { socketId: string; isMuted: boolean; isDeafened: boolean }) => void;
+  'video:state-updated': (state: RoomVideoState) => void;
+  'video:screen-replaced': (payload: ScreenReplacement) => void;
+  'video:signal': (payload: VideoSignalReceivePayload) => void;
   'voice:signal': (payload: VoiceSignalReceivePayload) => void;
 
   'tab-audio:started': (payload: TabAudioStartedPayload) => void;
@@ -903,4 +912,81 @@ export interface ServerToClientEvents {
   'whiteboard:updated': (whiteboard: RoomWhiteboardState) => void;
   'whiteboard:element-patch': (patch: {pageId: string; element: WhiteboardElement; updatedAt: number}) => void;
   'whiteboard:cursor': (cursor: WhiteboardCursorBroadcastPayload) => void;
+}
+
+export const MAX_ROOM_ACTIVE_CAMERAS = 6;
+export type CameraFacingMode = 'user' | 'environment';
+export type ScreenShareContentMode = 'detail' | 'motion';
+export interface RoomActiveCamera {
+  socketId: string; userId?: string; nickname: string; facingMode: CameraFacingMode; updatedAt: number;
+}
+export interface RoomActiveScreenShare {
+  presenterSocketId: string; presenterUserId?: string; presenterName: string;
+  mode: ScreenShareContentMode; hasAudio: boolean; startedAt: number;
+}
+export interface RoomVideoState {
+  cameras: Record<string, RoomActiveCamera>;
+  screenShare: RoomActiveScreenShare | null;
+  updatedAt: number;
+}
+export interface ScreenReplacement {
+  previousPresenterSocketId: string; newPresenterSocketId: string; newPresenterName: string;
+}
+interface VideoStreamIds { cameraStreamId?: string | null; screenStreamId?: string | null }
+export interface VideoSignalSendPayload extends VoiceSignalSendPayload, VideoStreamIds {}
+export interface VideoSignalReceivePayload extends Pick<VoiceSignalReceivePayload, 'fromSocketId' | 'fromNickname' | 'signal'>, VideoStreamIds {}
+export interface VideoResult {
+  ok: boolean; error?: string; videoState?: RoomVideoState; replacedSocketId?: string | null;
+}
+type VideoAck = (result: VideoResult) => void;
+export type VideoCommand = 'video:camera-set' | 'video:screen-start' | 'video:screen-mode' | 'video:screen-stop';
+export const emptyVideoState = (updatedAt = Date.now()): RoomVideoState => ({ cameras: {}, screenShare: null, updatedAt });
+
+// Replace the entire state so already issued room snapshots remain stable.
+export function updateRoomVideo(room: { videoState: RoomVideoState }, participant: Participant,
+  event: VideoCommand | 'leave' | 'rename', input: unknown = {}): VideoResult {
+  const { socketId, nickname, userId } = participant;
+  const data = (input ?? {}) as Record<string, unknown>;
+  const cameras = { ...room.videoState.cameras };
+  let { screenShare } = room.videoState;
+  const presenting = screenShare?.presenterSocketId === socketId;
+  const now = Date.now();
+  let replacedSocketId: string | null = null;
+  const mode = data.mode === 'motion' ? 'motion' : 'detail';
+  switch (event) {
+    case 'video:camera-set':
+      if (data.enabled === true) {
+        if (!Object.hasOwn(cameras, socketId) && Object.keys(cameras).length >= MAX_ROOM_ACTIVE_CAMERAS)
+          return { ok: false, error: 'Phòng đã đạt tối đa 6 webcam bật cùng lúc để giữ đường truyền mượt.' };
+        cameras[socketId] = { socketId, userId, nickname, updatedAt: now,
+          facingMode: data.facingMode === 'environment' ? 'environment' : 'user' };
+      } else {
+        if (!cameras[socketId]) return { ok: true };
+        delete cameras[socketId];
+      }
+      break;
+    case 'video:screen-start':
+      if (!presenting) replacedSocketId = screenShare?.presenterSocketId ?? null;
+      screenShare = { presenterSocketId: socketId, presenterUserId: userId, presenterName: nickname,
+        mode, hasAudio: Boolean(data.hasAudio), startedAt: now };
+      break;
+    case 'video:screen-mode':
+      if (!presenting || !screenShare) return { ok: false, error: 'Chỉ người đang chia sẻ mới được đổi chế độ.' };
+      screenShare = { ...screenShare, mode };
+      break;
+    case 'video:screen-stop':
+      if (!presenting) return { ok: true };
+      screenShare = null;
+      break;
+    case 'leave':
+      delete cameras[socketId];
+      if (presenting) screenShare = null;
+      break;
+    case 'rename':
+      if (cameras[socketId]) cameras[socketId] = { ...cameras[socketId], nickname, updatedAt: now };
+      if (presenting && screenShare) screenShare = { ...screenShare, presenterName: nickname };
+      break;
+  }
+  room.videoState = { cameras, screenShare, updatedAt: now };
+  return { ok: true, videoState: room.videoState, replacedSocketId };
 }

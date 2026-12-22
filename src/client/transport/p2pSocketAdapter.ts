@@ -1,3 +1,4 @@
+import { emptyVideoState, updateRoomVideo, type RoomVideoState, type VideoCommand, type VideoSignalSendPayload } from '../../shared/types.js';
 import { cloneChatMessage, makeTeamShare, MAX_ROOM_SHARED_FILES } from '../../shared/teamFileValidation.js';
 import type { SharedFileAttachment } from '../../shared/types.js';
 import { canonicalSoundCloudUrl, isReservedSoundCloudPath, SOUNDCLOUD_HOSTS, SOUNDCLOUD_ROUTE_ERROR } from '../../shared/soundCloudLinks.js';
@@ -496,6 +497,7 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
     messages: snap.messages.map(cloneChatMessage),
     activeTabStreamerSocketId: snap.activeTabStreamerSocketId,
     meetingNotes: cloneRoomMeetingNotes(snap.meetingNotes, snap.name),
+    videoState: snap.videoState ? structuredClone(snap.videoState) : emptyVideoState(),
     whiteboard: cloneRoomWhiteboard(snap.whiteboard),
   };
 }
@@ -2076,6 +2078,7 @@ interface CoordinatorState {
   createdAt: number;
   controlMode: RoomControlMode;
   roomTheme: RoomTheme;
+  videoState: RoomVideoState;
   participants: Map<string, Participant>;
   queue: RoomSnapshot['queue'];
   playback: PlaybackState;
@@ -2126,6 +2129,7 @@ export class P2PRoomCoordinator {
         messages: seedSnapshot.messages.map(cloneChatMessage),
         activeTabStreamerSocketId: seedSnapshot.activeTabStreamerSocketId,
         meetingNotes: cloneRoomMeetingNotes(seedSnapshot.meetingNotes, seedSnapshot.name),
+        videoState: seedSnapshot.videoState ?? emptyVideoState(now),
         whiteboard: cloneRoomWhiteboard(seedSnapshot.whiteboard, now),
       };
     } else {
@@ -2151,9 +2155,14 @@ export class P2PRoomCoordinator {
         messages: [],
         activeTabStreamerSocketId: null,
         meetingNotes: createDefaultRoomMeetingNotes(resolvedRoomName),
+        videoState: emptyVideoState(now),
         whiteboard: createDefaultRoomWhiteboard(now),
       };
     }
+  }
+
+  public videoCommand(participant: Participant, event: VideoCommand, payload: unknown) {
+    return updateRoomVideo(this.state, participant, event, payload);
   }
 
   public getSnapshot(): RoomSnapshot {
@@ -2173,6 +2182,7 @@ export class P2PRoomCoordinator {
       messages: this.state.messages.map(cloneChatMessage),
       activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
       meetingNotes: cloneRoomMeetingNotes(this.state.meetingNotes, this.state.name),
+      videoState: this.state.videoState,
       whiteboard: cloneRoomWhiteboard(this.state.whiteboard, this.nowFn()),
     };
   }
@@ -2280,6 +2290,7 @@ export class P2PRoomCoordinator {
     const participant = this.state.participants.get(socketId);
     if (!participant) return null;
 
+    updateRoomVideo(this.state, participant, 'leave');
     this.state.participants.delete(socketId);
 
     let promotedHost: Participant | null = null;
@@ -2336,6 +2347,7 @@ export class P2PRoomCoordinator {
     const p = this.state.participants.get(socketId);
     if (!p) return null;
     p.nickname = sanitizeNickname(rawNickname);
+    updateRoomVideo(this.state, p, 'rename');
     return {
       nickname: p.nickname,
       participants: this.getParticipantsList(),
@@ -3418,7 +3430,9 @@ export function createP2PSocketAdapter(
 
   const deliverServerEventLocally = (event: keyof ServerToClientEvents, payload: unknown) => {
     if (event === 'room:state' && payload && typeof payload === 'object') {
-      emitLocalEvent(event, mapSnapshotForLocalClient(payload as RoomSnapshot));
+      const snapshot = payload as RoomSnapshot;
+      if (snapshot.videoState) emitLocalEvent('video:state-updated', snapshot.videoState);
+      emitLocalEvent(event, mapSnapshotForLocalClient(snapshot));
       return;
     }
     if (event === 'playback:updated' && payload && typeof payload === 'object') {
@@ -3643,6 +3657,7 @@ export function createP2PSocketAdapter(
               excludeSocketId: senderSocketId,
             });
           }
+          broadcastFromHost('video:state-updated', hostCoordinator.getSnapshot().videoState);
           broadcastFromHost('room:participants', removed.participants, {
             excludeSocketId: senderSocketId,
           });
@@ -3659,6 +3674,7 @@ export function createP2PSocketAdapter(
         if (!updated) {
           return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
         }
+        broadcastFromHost('video:state-updated', hostCoordinator.getSnapshot().videoState);
         broadcastFromHost('room:participants', updated.participants);
         return { ok: true, nickname: updated.nickname };
       }
@@ -3986,8 +4002,23 @@ export function createP2PSocketAdapter(
         return { ok: true };
       }
 
+      case 'video:camera-set':
+      case 'video:screen-start':
+      case 'video:screen-mode':
+      case 'video:screen-stop': {
+        const sender = hostCoordinator.getParticipant(senderSocketId);
+        if (!sender) return { ok: false };
+        const result = hostCoordinator.videoCommand(sender, event, args[0]);
+        if (result.replacedSocketId) broadcastFromHost('video:screen-replaced', {
+          previousPresenterSocketId: result.replacedSocketId,
+          newPresenterSocketId: senderSocketId, newPresenterName: sender.nickname,
+        });
+        if (result.videoState) broadcastFromHost('video:state-updated', result.videoState);
+        return result;
+      }
+      case 'video:signal':
       case 'voice:signal': {
-        const payload = (args[0] ?? {}) as VoiceSignalSendPayload;
+        const payload = (args[0] ?? {}) as VideoSignalSendPayload;
         const targetSocketId = payload.targetSocketId;
         if (!targetSocketId || !hostCoordinator.hasParticipant(targetSocketId)) {
           return { ok: false, error: 'Peer đích không cùng phòng.' };
@@ -4005,7 +4036,10 @@ export function createP2PSocketAdapter(
           sdp: normalized.sdp,
           candidate: normalized.candidate,
         };
-        sendTargetedFromHost(targetSocketId, 'voice:signal', outbound);
+        if (event === 'video:signal') {
+          sendTargetedFromHost(targetSocketId, event, { ...outbound,
+            cameraStreamId: payload.cameraStreamId, screenStreamId: payload.screenStreamId });
+        } else sendTargetedFromHost(targetSocketId, event, outbound);
         return { ok: true };
       }
 
@@ -4801,6 +4835,7 @@ export function createP2PSocketAdapter(
     if (prevRole === 'host' && hostCoordinator && prevRoomId) {
       const removed = hostCoordinator.removeParticipant(socketId);
       const snapAfterLeave = hostCoordinator.getSnapshot();
+      if (removed) broadcastFromHost('video:state-updated', snapAfterLeave.videoState);
       for (const conn of guestConnectionsBySocketId.values()) {
         if (removed) {
           if (removed.wasInVoice) {

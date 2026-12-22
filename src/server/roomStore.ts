@@ -1,3 +1,4 @@
+import { emptyVideoState, updateRoomVideo, type RoomVideoState, type VideoCommand } from '../shared/types.js';
 import { cloneChatMessage, makeTeamShare, MAX_ROOM_SHARED_FILES } from '../shared/teamFileValidation.js';
 import type { SharedFileAttachment } from '../shared/types.js';
 import crypto from 'node:crypto';
@@ -64,6 +65,7 @@ interface InternalRoom {
   createdAt: number;
   controlMode: RoomControlMode;
   roomTheme: RoomTheme;
+  videoState: RoomVideoState;
   participants: Map<string, Participant>;
   queue: TrackItem[];
   playback: PlaybackState;
@@ -177,6 +179,13 @@ export class RoomStore {
   private readonly rooms = new Map<string, InternalRoom>();
   private readonly socketToRoom = new Map<string, string>();
 
+  public videoCommand(socketId: string, event: VideoCommand, payload: unknown) {
+    const room = this.getRoomForSocket(socketId);
+    const participant = room?.participants.get(socketId);
+    if (!room || !participant) return null;
+    return { roomId: room.roomId, participant, result: updateRoomVideo(room, participant, event, payload) };
+  }
+
   public getRoomCount(): number {
     return this.rooms.size;
   }
@@ -217,6 +226,7 @@ export class RoomStore {
       messages: [],
       activeTabStreamerSocketId: null,
       meetingNotes: createDefaultRoomMeetingNotes(roomName),
+      videoState: emptyVideoState(now),
       whiteboard: createDefaultRoomWhiteboard(now),
     };
 
@@ -324,6 +334,7 @@ export class RoomStore {
     const participant = room.participants.get(socketId);
     if (!participant) return null;
 
+    updateRoomVideo(room, participant, 'leave');
     room.participants.delete(socketId);
     if (!room.participants.size) this.scheduleAutoAdvance(room);
 
@@ -523,6 +534,7 @@ export class RoomStore {
 
     const nickname = sanitizeNickname(rawNickname);
     participant.nickname = nickname;
+    updateRoomVideo(room, participant, 'rename');
 
     return {
       roomId: room.roomId,
@@ -1666,6 +1678,7 @@ export class RoomStore {
       messages: room.messages.map(cloneChatMessage),
       activeTabStreamerSocketId: room.activeTabStreamerSocketId,
       meetingNotes: cloneRoomMeetingNotes(room.meetingNotes, room.name),
+      videoState: room.videoState,
       whiteboard: cloneRoomWhiteboard(room.whiteboard, now),
     };
   }
