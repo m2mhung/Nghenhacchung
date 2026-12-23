@@ -1165,7 +1165,8 @@ export class RoomStore {
       room.meetingNotes,
       { userId: caller.userId, nickname: caller.nickname },
       payload,
-      nowMs
+      nowMs,
+      this.getParticipantsList(room)
     );
     if (!res.ok) return res;
 

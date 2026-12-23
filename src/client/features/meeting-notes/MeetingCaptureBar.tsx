@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { t } from '../../i18n/index.js';
+import { getCaptureStatusText } from './captureStatus.js';
 import type { MeetingCaptureControls, MeetingCaptureMode } from './useMultiSourceMeetingCapture.js';
 
 const actionClass = 'min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-60';
@@ -22,6 +23,29 @@ export function MeetingCaptureNotice({ capture }: { capture: MeetingCaptureContr
   </p>;
 }
 
+/** Without this, a recording that hears nobody looks exactly like one that works. */
+function LiveCaptureStatus({ capture, standalone }: { capture: MeetingCaptureControls; standalone?: boolean }) {
+  // The modal already shows why this person's voice cannot be recognised.
+  if (capture.usesOwnMic && !capture.isMuted && capture.degradedNotice && !capture.activeMode) return null;
+  return <div data-testid="modal-capture-status"
+    className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-950/70 px-3 py-2 text-xs text-rose-50">
+    <span role="status" className="min-w-0 flex-1 basis-52 break-words leading-relaxed">
+      {getCaptureStatusText({
+        ...capture,
+        livestreamActive: capture.activeMode === 'livestream-tab',
+        offlineMicActive: capture.activeMode === 'offline-mic',
+      })}
+    </span>
+    {!capture.usesOwnMic && !capture.activeMode && <button
+      type="button" data-testid="modal-record-myself-btn"
+      onClick={() => void capture.start(standalone ? 'offline-mic' : 'voice-mic')}
+      className={`${actionClass} border-rose-300/60 bg-rose-600 text-white hover:bg-rose-700`}
+    >{t('🎙 Ghi lời tôi')}</button>}
+    {capture.interimText && <span data-testid="modal-live-line"
+      className="min-w-0 basis-full break-words italic text-amber-200">{capture.interimText}…</span>}
+  </div>;
+}
+
 export function MeetingCaptureBar({ capture, standalone, isRecording }: {
   capture: MeetingCaptureControls; standalone?: boolean; isRecording: boolean;
 }) {
@@ -37,7 +61,7 @@ export function MeetingCaptureBar({ capture, standalone, isRecording }: {
           type="button"
           data-testid={`capture-mode-${id}`}
           aria-pressed={capture.mode === mode}
-          onClick={() => mode === 'livestream-tab' || (mode === 'offline-mic' && isRecording)
+          onClick={() => mode === 'livestream-tab' || isRecording
             ? void capture.start(mode) : capture.selectMode(mode)}
           className={`${actionClass} ${capture.mode === mode ? 'border-indigo-400 bg-indigo-900 text-indigo-50' : neutralClass}`}
         >{t(label)}</button>
@@ -84,5 +108,6 @@ export function MeetingCaptureBar({ capture, standalone, isRecording }: {
         value={fileProgress.percent} max={100} />
     </div>}
     <MeetingCaptureNotice capture={capture} />
+    {isRecording && <LiveCaptureStatus capture={capture} standalone={standalone} />}
   </section>;
 }

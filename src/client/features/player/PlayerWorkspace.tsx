@@ -600,7 +600,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   return (
     <section
       aria-label={t('Không gian phát nhạc đồng bộ')}
-      className="flex min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/75 px-2 pt-2 pb-2.5 shadow-xl backdrop-blur sm:px-5 sm:pt-2 sm:pb-4 [@media(min-height:560px)]:h-full [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:pb-0"
+      className="flex min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/75 px-2 pt-2 pb-2.5 shadow-xl backdrop-blur max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-0 max-sm:pt-0 max-sm:shadow-none max-sm:backdrop-blur-none sm:px-5 sm:pt-2 sm:pb-4 [@media(min-height:560px)]:h-full [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:pb-0"
     >
       {/* Top Pinned Main Player Zone (remains stationary while lower pane scrolls underneath) */}
       <div data-testid="player-pinned-main" className="shrink-0 space-y-2">
@@ -656,7 +656,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 data-testid="now-playing-metadata"
                 className="w-full max-w-full min-w-0 text-left"
               >
-                <div className="mb-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <div className="mb-1 flex flex-wrap items-center gap-1.5 max-sm:flex-nowrap max-sm:overflow-hidden sm:gap-2">
                   <span
                     data-testid="source-badge"
                     className="inline-flex items-center rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200"
@@ -665,7 +665,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   </span>
                   <span
                     data-testid="now-playing-added-by"
-                    className="min-w-0 truncate rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200 max-[420px]:max-w-[95px]"
+                    className="min-w-0 shrink truncate rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200"
                     title={formatChosenByBadge(currentTrack.addedBy)}
                   >
                     {formatChosenByBadge(currentTrack.addedBy)}
@@ -697,14 +697,15 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                       type="button"
                       data-testid="toggle-youtube-video-btn"
                       onClick={() => setShowYouTubeVideo((prev) => !prev)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-700 bg-slate-800/90 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white"
+                      aria-label={showYouTubeVideo ? t('Ẩn video') : t('Hiện video')}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-slate-700 bg-slate-800/90 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white max-sm:ml-auto"
                     >
                       {showYouTubeVideo ? (
                         <>
-                          <EyeOff className="h-3 w-3" />{t('Ẩn video')}</>
+                          <EyeOff className="h-3 w-3" /><span className="max-sm:sr-only">{t('Ẩn video')}</span></>
                       ) : (
                         <>
-                          <Eye className="h-3 w-3" />{t('Hiện video')}</>
+                          <Eye className="h-3 w-3" /><span className="max-sm:sr-only">{t('Hiện video')}</span></>
                       )}
                     </button>
                   )}
@@ -724,7 +725,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 {playback?.lastAction && (
                   <p
                     data-testid="last-action-note"
-                    className="mt-1 inline-block max-w-full truncate rounded-lg bg-slate-900/90 px-2 py-0.5 align-bottom text-[11px] text-slate-300 ring-1 ring-slate-800 sm:text-xs"
+                    className="mt-1 inline-block max-w-full truncate rounded-lg bg-slate-900/90 px-2 py-0.5 align-bottom text-[11px] text-slate-300 ring-1 ring-slate-800 max-sm:hidden sm:text-xs"
                   >
                     {t(playback.lastAction)}
                   </p>
@@ -821,7 +822,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   {isPlaying && !adapterError ? (
                     <>
                       <Pause className="h-4 w-4 shrink-0 fill-current" />
-                      <span>{t('Tạm dừng')}</span>
+                      <span className="whitespace-nowrap">{t('Tạm dừng')}</span>
                     </>
                   ) : (
                     <>

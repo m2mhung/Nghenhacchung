@@ -695,8 +695,6 @@ export const EN: Record<string, string> = {
   'Bắt đầu bởi': 'Started by',
   'mục': 'items',
   'việc': 'tasks',
-  '💬 Tham gia Voice Chat để ghi giọng nói, hoặc mở Biên bản để gõ ghi chú':
-    '💬 Join Voice Chat to transcribe your speech, or open Minutes to type notes',
   '🔇 Mic đang tắt — tạm dừng ghi lời bạn': '🔇 Mic is muted — speech transcription paused',
   '🎙 Đang ghi lời bạn nói': '🎙 Transcribing your speech',
   '🎙 Sẵn sàng ghi lời bạn nói': '🎙 Ready to transcribe your speech',
@@ -731,6 +729,87 @@ export const EN: Record<string, string> = {
   '✍️ Ghi chú': '✍️ Note',
   '🎙 Giọng nói': '🎙 Speech',
   'Thêm ghi chú': 'Add note',
+  '📺 Đang nghe & chép lời Tab / Live Stream': '📺 Listening to & transcribing Tab / Live Stream',
+  '🎙 Đang ghi lời bạn nói bằng AI Offline': '🎙 Transcribing your speech with Offline AI',
+  '💬 Lời bạn nói chưa được ghi — bấm "Ghi lời tôi", vào Voice Chat, hoặc gõ ghi chú':
+    '💬 Your speech is not being recorded — press "Record me", join Voice Chat, or type notes',
+  '🎙 Ghi lời tôi': '🎙 Record me',
+  "Chưa có âm thanh từ Tab — hãy tích chọn 'Chia sẻ âm thanh tab' (Share tab audio) khi chọn cửa sổ Live Stream!":
+    "No audio from the tab — tick 'Share tab audio' when choosing the Live Stream window!",
+  'Nguồn chép lời': 'Transcription source',
+  '📁 Chép lời File Audio/Video': '📁 Transcribe audio/video file',
+  'Dùng File Audio/Video trên thiết bị này, hoặc mở bằng trình duyệt máy tính để chép lời Tab.':
+    'Use an audio/video file on this device, or open a desktop browser to transcribe a tab.',
+  'AI Offline: Sẵn sàng ✅': 'Offline AI: Ready ✅',
+  'Đang tải gói AI Offline': 'Downloading Offline AI pack',
+  'AI Offline (~40MB): Chưa tải': 'Offline AI (~40MB): Not downloaded',
+  '⬇ Tải gói Offline': '⬇ Download offline pack',
+  '📴 Đang chạy Offline — tự lưu trên thiết bị': '📴 Running offline — saved on this device',
+  'Đang chép lời': 'Transcribing',
+  'đoạn': 'parts',
+  'Tiến độ chép lời file': 'File transcription progress',
+  '📺 Tab / Live Stream': '📺 Tab / Live Stream',
+  '🎙 Mic Offline (AI)': '🎙 Offline mic (AI)',
+  '📺 Ghi chú Tab / Live': '📺 Transcribe Tab / Live',
+  'Ghi chú Offline & Live Stream': 'Offline & Live Stream notes',
+  'Không thể lưu ghi chú trên thiết bị này.': 'Could not save notes on this device.',
+  'Không kết nối được dịch vụ nhận diện giọng nói — đang tự thử lại. Bạn có thể tải gói AI Offline để ghi ngay, hoặc nhập ghi chú bên dưới.':
+    'Could not reach the speech recognition service — retrying automatically. You can download the Offline AI pack to record right away, or type notes below.',
+  'Trình duyệt đang chặn mic — hãy bấm biểu tượng ổ khoá trên thanh địa chỉ, cho phép Micro rồi bấm "🎙 Giọng nói" để thử lại.':
+    'The browser is blocking the microphone — click the lock icon in the address bar, allow Microphone, then press "🎙 Speech" to try again.',
+  'Không tìm thấy micro — hãy cắm hoặc bật micro rồi bấm "🎙 Giọng nói" để thử lại.':
+    'No microphone found — plug in or turn on a microphone, then press "🎙 Speech" to try again.',
+  'Đang nghe nhưng chưa thấy tiếng bạn. Nếu bạn đang nói, hãy kiểm tra xem đã chọn đúng micro và micro có bị tắt tiếng không.':
+    'Listening, but nothing heard from you yet. If you are speaking, check that the right microphone is selected and not muted.',
+  'Micro đang mở nhưng không có tiếng. Hãy kiểm tra xem đã chọn đúng micro và micro có bị tắt tiếng không.':
+    'The microphone is open but silent. Check that the right microphone is selected and not muted.',
+  'Câu vừa nói chưa lưu được vào biên bản. Hãy kiểm tra kết nối, rồi nói lại hoặc gõ ghi chú.':
+    'What was just said could not be saved to the minutes. Check your connection, then say it again or type a note.',
+  'Chưa lưu được ghi chú. Hãy thử lại.': 'The note could not be saved. Please try again.',
+  'Cần tải gói AI một lần khi có mạng.': 'The AI pack must be downloaded once while online.',
+  'Không thể mở gói AI Offline. Hãy kết nối mạng và thử tải lại.':
+    'Could not open the Offline AI pack. Connect to the internet and download it again.',
+  'Không thể chép lời đoạn âm thanh này.': 'Could not transcribe this audio segment.',
+  'Không thể lấy âm thanh từ Tab.': 'Could not capture audio from the tab.',
+  'Không thể mở mic. Hãy kiểm tra quyền truy cập mic.':
+    'Could not open the microphone. Check the microphone permission.',
+  'Không tìm thấy lời nói trong file này.': 'No speech found in this file.',
+  'Không thể chép lời file này. Hãy thử một file âm thanh khác.':
+    'Could not transcribe this file. Try another audio file.',
+  'Bấm lần nữa để xoá hết': 'Press again to erase everything',
+  'Tóm tắt nhanh nội dung, thành viên tham gia và kết quả cuộc họp...':
+    'Briefly summarize the topics, participants and outcome...',
+  'Mỗi ý trao đổi chính trên 1 dòng...': 'One key point per line...',
+  'Mỗi quyết định đã chốt trên 1 dòng...': 'One decision per line...',
+  'Nhiệm vụ mới': 'New task',
+  'Chưa phân công': 'Unassigned',
+  'Tiến độ nhiệm vụ': 'Task progress',
+  'Xong {done}/{total}': 'Done {done}/{total}',
+  'Quá hạn: {n}': 'Overdue: {n}',
+  'Chưa có người nhận: {n}': 'Unassigned: {n}',
+  'Quá hạn {n} ngày': 'Overdue by {n} d',
+  'Hạn hôm nay': 'Due today',
+  'Còn {n} ngày': '{n} d left',
+  'Chưa có nhiệm vụ phân giao. Hãy nói "Giao cho <Tên>..." hoặc nhấn "+ Thêm nhiệm vụ".':
+    'No tasks yet. Say "Giao cho <Name>..." or press "+ Add task".',
+  'Mô tả nhiệm vụ': 'Description of task',
+  'Nhập đầu việc cần thực hiện...': 'What needs to be done...',
+  'Xoá nhiệm vụ': 'Delete task',
+  'Chọn nhanh người phụ trách nhiệm vụ': 'Pick the assignee for task',
+  'Tên người phụ trách nhiệm vụ': 'Assignee name for task',
+  'Nhập tên người nhận việc...': 'Type an assignee name...',
+  'Hạn hoàn thành nhiệm vụ': 'Due date for task',
+  'VD: Thứ 6, 15/12...': 'E.g. 15/12...',
+  'Chọn ngày hết hạn cho nhiệm vụ': 'Pick a due date for task',
+  'Trạng thái nhiệm vụ': 'Status of task',
+  'Chưa có lượt phát biểu hay ghi chú nào. Hãy nhấn "📝 Ghi biên bản" và trò chuyện qua Voice Chat hoặc gõ ghi chú nhanh bên dưới!':
+    'Nothing said or noted yet. Press "📝 Record minutes" and talk in Voice Chat, or type a quick note below!',
+  'Nhập ghi chú nhanh hoặc đầu việc (vd: Giao cho Lan kiểm tra UI trước thứ 6)...':
+    'Type a quick note or a task (e.g. Giao cho Lan kiểm tra UI trước thứ 6)...',
+  'Nhập ghi chú họp thủ công': 'Type a meeting note',
+  '🎙 Mic Offline': '🎙 Offline mic',
+  '📺 Live Stream': '📺 Live Stream',
+  '📁 File ghi âm': '📁 Audio file',
   'Trò chuyện & Tương tác': 'Chat & reactions',
   'Ẩn Chat': 'Hide chat',
   'Kéo để co giãn khung Bảng trắng và khung Chat': 'Drag to resize the whiteboard and chat panels',

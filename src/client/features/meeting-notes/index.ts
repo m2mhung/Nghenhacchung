@@ -3,6 +3,9 @@ export const OPEN_MEETING_MINUTES_MODAL_EVENT = 'nnc:open-meeting-minutes-modal'
 export {
   getSpeechRecognitionConstructor,
   SPEECH_LANG_UNSUPPORTED_NOTICE,
+  SPEECH_MIC_BLOCKED_NOTICE,
+  SPEECH_NO_MIC_NOTICE,
+  SPEECH_NOTHING_HEARD_NOTICE,
   SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE,
   useVoiceMeetingRecorder,
   type UseVoiceMeetingRecorderOptions,

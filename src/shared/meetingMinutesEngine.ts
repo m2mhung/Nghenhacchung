@@ -1,5 +1,6 @@
 import type {
   MeetingActionAck,
+  MeetingEditableSection,
   MeetingEntryAddPayload,
   MeetingMinutesDocument,
   MeetingMinutesUpdatePayload,
@@ -26,6 +27,9 @@ const MAX_POINT_CHARS = 400;
 const MAX_TASK_TITLE_CHARS = 240;
 const MAX_TASK_ASSIGNEE_CHARS = 64;
 const MAX_TASK_DUE_CHARS = 64;
+const MAX_TASK_ORIGIN_CHARS = 320;
+const MAX_DISMISSED_TASKS = 300;
+const EDITABLE_SECTIONS: MeetingEditableSection[] = ['summary', 'discussionPoints', 'decisions'];
 
 const DEFAULT_VI_TITLE = 'Biên bản họp & Phân giao nhiệm vụ';
 const DEFAULT_UNASSIGNED_VI = 'Chưa phân công';
@@ -232,8 +236,13 @@ export function cloneRoomMeetingNotes(
         ...(typeof t.sourceEntryId === 'string' && t.sourceEntryId
           ? { sourceEntryId: t.sourceEntryId }
           : {}),
+        ...(typeof t.originKey === 'string' && t.originKey ? { originKey: t.originKey } : {}),
       }))
     : [];
+  const editedSections = EDITABLE_SECTIONS.filter((section) => srcMinutes?.editedSections?.includes(section));
+  const dismissedTasks = Object.entries(srcMinutes?.dismissedTasks ?? {})
+    .filter(([key, at]) => key && typeof at === 'number' && Number.isFinite(at))
+    .slice(-MAX_DISMISSED_TASKS);
 
   const minutes: MeetingMinutesDocument = {
     title: cleanSingleLine(srcMinutes?.title, MAX_TITLE_CHARS) || fallbackMinutes.title,
@@ -265,6 +274,8 @@ export function cloneRoomMeetingNotes(
     ...(typeof srcMinutes?.updatedBy === 'string' && srcMinutes.updatedBy
       ? { updatedBy: srcMinutes.updatedBy }
       : {}),
+    ...(editedSections.length > 0 ? { editedSections } : {}),
+    ...(dismissedTasks.length > 0 ? { dismissedTasks: Object.fromEntries(dismissedTasks) } : {}),
   };
 
   return {
@@ -377,6 +388,101 @@ const GENERIC_ROLE_TOKENS = new Set([
 const ACTION_START_FOLDED_REGEX =
   /^(?:se|phu trach|dam nhan|chiu trach nhiem|lam|xu ly|chuan bi|kiem tra|kiem thu|gui|hoan thanh|thiet ke|viet|sua|tao|cap nhat|trien khai|review|deploy|test|build|fix|check|update|prepare|finish|handle|write|to\s+\w+)\b/;
 
+/** Verbs that open an assigned action. Kept accented so the name "Việt" is never read as "viết". */
+const ACTION_VERBS = [
+  'phụ trách', 'đảm nhận', 'chịu trách nhiệm', 'làm', 'xử lý', 'xử lí', 'chuẩn bị', 'kiểm tra', 'kiểm thử',
+  'kiểm kê', 'gửi', 'hoàn thành', 'hoàn thiện', 'thiết kế', 'viết', 'sửa', 'tạo', 'cập nhật', 'triển khai',
+  'gọi', 'liên hệ', 'nộp', 'soạn', 'lập', 'lên kế hoạch', 'lên lịch', 'đọc', 'đặt', 'mua', 'in ấn', 'đăng',
+  'tìm', 'tổng hợp', 'theo dõi', 'báo cáo', 'báo giá', 'báo lại', 'hỗ trợ', 'phối hợp', 'quản lý', 'nghiên cứu',
+  'khảo sát', 'rà soát', 'tổ chức', 'đánh giá', 'bổ sung', 'chỉnh', 'dịch', 'vẽ', 'quay', 'chụp', 'dựng',
+  'thanh toán', 'cài', 'cấu hình', 'hướng dẫn', 'đào tạo', 'phân tích', 'đề xuất', 'mời', 'nhắn', 'nhắc',
+  'giải quyết', 'trình bày', 'duyệt', 'chạy', 'trao đổi', 'bàn giao', 'giao hàng', 'lấy', 'mang', 'nhập liệu',
+  'tính', 'ghi', 'dọn', 'gặp', 'ký', 'review', 'deploy', 'test', 'build', 'fix', 'check', 'update', 'prepare',
+  'finish', 'handle', 'write', 'send', 'call', 'design', 'upload',
+  'lo phần', 'lo việc', 'lo khâu', 'lo mảng', 'lo vụ', 'lo chuyện', 'lo liệu', 'lo cho',
+  'sắp xếp', 'thu tiền', 'thu thập', 'lắp đặt', 'sao lưu', 'chuyển khoản', 'book', 'order', 'post',
+];
+/** Without accents these read as other words ("đo" → "do", "in", "trả" → "tra"). */
+const ACCENTED_ONLY_VERBS = [
+  'đóng', 'in', 'thuê', 'đón', 'trả', 'tuyển', 'lắp', 'xin', 'chọn', 'lọc', 'hẹn', 'thêm', 'xoá', 'xóa', 'đổi',
+  'treo', 'dán', 'chuyển', 'xuất', 'đo', 'nhập',
+];
+const ACTION_VERB_REGEX = new RegExp(`^(${[...ACTION_VERBS, ...ACCENTED_ONLY_VERBS].join('|')})(?=\\s|$)`, 'iu');
+const ACTION_VERB_FOLDED_REGEX = new RegExp(
+  `^(${ACTION_VERBS.map((verb) => stripVietnameseDiacritics(verb)).join('|')})(?=\\s|$)`,
+  'i'
+);
+
+function hasDiacritics(text: string): boolean {
+  const nfc = text.normalize('NFC');
+  return nfc !== stripVietnameseDiacritics(nfc);
+}
+
+/** The verb `text` opens with, or ''. Accents only count when the speaker's text carries any. */
+function leadingActionVerb(text: string): string {
+  const nfc = text.normalize('NFC');
+  const regex = hasDiacritics(nfc) ? ACTION_VERB_REGEX : ACTION_VERB_FOLDED_REGEX;
+  return regex.exec(nfc)?.[1] ?? '';
+}
+
+/** `[À-Ỹ]` alone will not do: that range also holds "đ", "ý" and every other lower-case accented letter. */
+function startsWithCapital(token: string): boolean {
+  return /^\p{Lu}/u.test(token.normalize('NFC'));
+}
+
+/** One capitalised Vietnamese syllable ("Anh", "Hùng"), which rules out "UI", "Excel" or "Facebook". */
+function looksLikeNameSyllable(token: string): boolean {
+  return startsWithCapital(token) && /^[A-ZÀ-Ỹ][a-zà-ỹ]*$/u.test(token.normalize('NFC')) &&
+    /^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnpqrstvx])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$/.test(
+      stripVietnameseDiacritics(token).toLowerCase()
+    );
+}
+
+/** "… chưa", "… không"; but in "kiểm tra xem web có chạy không" the question is the work itself. */
+function endsAsQuestion(action: string): boolean {
+  const text = action.normalize('NFC').toLowerCase().trim();
+  return hasDiacritics(text)
+    ? /\s(?:chưa|không|hả)(?:\s+(?:nhé|nha|ạ|đó|đấy|mà|anh|chị|em|bạn))*$/u.test(text) && !/\s(?:xem|liệu|có|đã)\s/u.test(text)
+    : /\s(?:chua|khong)(?:\s+(?:nhe|nha|a|do|day))*$/.test(text) && !/\s(?:xem|lieu|co|da)\s/.test(text);
+}
+
+const PERSONAL_PLAN =
+  /^(?:về|đi|đến|ở|nghe|hát|ngủ|ăn|uống|xem(?!\s+(?:lại|xét|qua))|chơi|nghỉ|là|được|bị|thích|biết|quay lại|vào|ra|thấy|nghĩ)(?=\s|$)/u;
+
+/** "làm rất tốt", "viết hay quá", "làm việc ở Hà Nội": talk about someone's work, not work to do. */
+function isRemarkOnWork(text: string): boolean {
+  const verb = leadingActionVerb(text);
+  if (!verb) return false;
+  const rest = text.slice(verb.length).trim();
+  return /^(?:rất|khá|quá|hơi)\s/u.test(rest) ||
+    /^(?:tốt|hay|đẹp|giỏi|ổn|nhanh|chậm|dở|kém)(?:\s+(?:đó|đấy|nhỉ))*$/u.test(rest) ||
+    /(?:^|\s)(?:tốt|hay|đẹp|giỏi|ổn|nhanh|chậm|dở|kém)\s+(?:lắm|quá|ghê|thật)(?:\s+(?:đó|đấy|nhỉ))*$/u.test(rest) ||
+    (verb === 'làm' && /^việc\s+(?:ở|tại|với|cùng|cho|trong|từ|được)\s/u.test(rest));
+}
+
+/** Work already done, declined, or merely asked about is not an assignment. */
+function isNotAnAssignment(action: string): boolean {
+  const text = action.normalize('NFC').toLowerCase().trim();
+  if (endsAsQuestion(text) || isRemarkOnWork(text)) return true;
+  // "mình sẽ về trước 9 giờ" is a plan, not work; "mình sẽ đi mua hoa" is work.
+  const outing = PERSONAL_PLAN.exec(text);
+  if (outing && !leadingActionVerb(text.slice(outing[0].length).trim())) return true;
+  return hasDiacritics(text)
+    ? /^(?:(?:làm|gửi|viết)\s+)?(?:không|chưa|chẳng|đừng|đã|đang|vừa)\s/u.test(text) ||
+        /\srồi(?:\s+(?:nhé|nha|ạ|đó|đấy|mà|anh|chị|em|bạn))*$/u.test(text)
+    : /^(?:khong|chua|chang)\s/.test(text) || /\sroi(?:\s+(?:nhe|nha|a|do|day))*$/.test(text);
+}
+
+/** The words before "giao cho …" that refuse it ("không cần") or ask about it ("có"). */
+function findDelegationDoubt(head: string): { index: number; refused: boolean } | null {
+  const text = head.normalize('NFC').toLowerCase();
+  // "chốt vậy được không | giao cho Lan …": that "không" closes the previous question.
+  const match = hasDiacritics(text)
+    ? /(?:^|(?<!(?:được|xong|ổn|hết))\s)(không|chưa|đừng|khỏi|chẳng|có)(?:\s+(?:cần|phải|nên|được|muốn|định))*\s*$/u.exec(text)
+    : /(?:^|(?<!(?:duoc|xong|on|het))\s)(khong|chua|dung|khoi|chang|co|don't|do not|never)(?:\s+(?:can|phai|nen|duoc|muon|dinh))*\s*$/.exec(text);
+  return match && { index: match.index + match[0].search(/\S/), refused: !/^c[oó]$/.test(match[1]) };
+}
+
 function isFillerClause(clause: string): boolean {
   const folded = normalizeComparisonKey(clause);
   const compactChars = folded.replace(/\s+/g, '');
@@ -401,6 +507,11 @@ interface ParticipantMatcher {
   exactMap: Map<string, string>;
   tokenMap: Map<string, string>;
   sortedAliases: CandidateAlias[];
+}
+
+/** A file or live stream carries many voices under one label, so "mình sẽ…" there names nobody. */
+function isPersonalSource(source: MeetingTranscriptSource): boolean {
+  return source !== 'file' && source !== 'livestream';
 }
 
 function buildParticipantMatcher(
@@ -438,7 +549,7 @@ function buildParticipantMatcher(
     }
   }
   for (const e of entries) {
-    if (e && typeof e.speakerName === 'string') {
+    if (e && typeof e.speakerName === 'string' && isPersonalSource(e.source)) {
       registerName(e.speakerName);
     }
   }
@@ -507,10 +618,27 @@ function cleanTrailingParticles(input: string): string {
   return input
     .trim()
     .replace(/[\s,.\-:;]+$/g, '')
-    .replace(/\s+(?:nhé|nha|nhá|nhỉ|ạ|hen|nghen|luôn)(?:\s+mọi\s+người)?$/iu, '')
+    .replace(/(?:^|\s+)(?:nhé|nha|nhá|nhỉ|ạ|hen|nghen|luôn|cho)(?:\s+mọi\s+người)?$/iu, '')
     .replace(/[\s,.\-:;]+$/g, '')
     .trim();
 }
+
+const DUE_CLOCK = String.raw`\d{1,2}\s*(?:gio|h|:)(?:\s*(?:\d{2}|ruoi))?(?:\s*phut)?`;
+const DUE_PART = '(?:sang|trua|chieu|toi|dem)';
+const DUE_NUMERIC = String.raw`\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?`;
+const DUE_DAY = [
+  'hom nay', 'hom sau', 'ngay (?:mai|kia|mot)', 'mai', `${DUE_PART} nay`,
+  String.raw`thu\s*(?:hai|ba|tu|nam|sau|bay|[2-7])`, 'chu nhat',
+  '(?:dau|giua|cuoi) (?:tuan|thang|nam|quy)(?: (?:nay|sau|toi))?', '(?:tuan|thang|quy|nam) (?:nay|sau|toi)',
+  String.raw`\d{4}-\d{2}-\d{2}`, `(?:ngay )?${DUE_NUMERIC}`,
+  String.raw`(?:(?:ngay|mung|mong) )?\d{1,2} thang \d{1,2}(?: nam \d{4})?`, String.raw`(?:ngay|mung|mong) \d{1,2}`,
+].join('|');
+const DUE_PHRASE = `(?:(?:${DUE_CLOCK}\\s+)?(?:${DUE_PART}\\s+)?(?:${DUE_DAY})(?:\\s+(?:tuan|thang) (?:nay|sau|toi))?` +
+  `(?:\\s*[(,]?\\s*(?:ngay )?${DUE_NUMERIC}\\)?)?|${DUE_CLOCK}(?:\\s+${DUE_PART})?)(?![a-z0-9])`;
+const DUE_PHRASE_AT_START = new RegExp(`^\\s*${DUE_PHRASE}`, 'i');
+/** After "bài Hùng viết …" these mean the verb has no object, so the words describe the thing. */
+const VERB_WITHOUT_OBJECT =
+  /^\s*(?:$|(?:trước|hạn|deadline|vào|trong|ngày|hôm|sáng|chiều|tối|thứ|tuần|tháng|lúc|khi|ở|tại|cho|từ|với|để|bằng|theo|rồi|xong|by|before|truoc|han|ngay|hom|thu|tuan)(?=\s|$))/iu;
 
 interface DueDateExtraction {
   dueDate: string;
@@ -538,9 +666,19 @@ function extractDueDateWithSpan(input: string): DueDateExtraction {
       canStripWholeMatch: true,
     },
     {
-      regex: /\btruoc\s+(?:ngay\s+)?([^.,;!?]{2,28})/i,
+      regex: /\btruoc\s+(?:ngay\s+(?=\d{1,2}(?:\s*[/-]|\s+thang)))?([^.,;!?]{2,28})/i,
       groupIdx: 1,
       rejectGroupRegex: /^(?:khi|luc|do|day|nay|tien|mat)\b/i,
+      canStripWholeMatch: true,
+    },
+    {
+      regex: new RegExp(`\\b(?:vao|trong|luc)\\s+(${DUE_PHRASE})`, 'i'),
+      groupIdx: 1,
+      canStripWholeMatch: true,
+    },
+    {
+      regex: /\b(?:ngay\s+)?(\d{1,2}\s+thang\s+\d{1,2}(?:\s+nam\s+\d{4})?)\b/i,
+      groupIdx: 1,
       canStripWholeMatch: true,
     },
     {
@@ -597,10 +735,16 @@ function extractDueDateWithSpan(input: string): DueDateExtraction {
     }
 
     const fullStart = execRes.index;
-    const fullEnd = fullStart + execRes[0].length;
+    let fullEnd = fullStart + execRes[0].length;
     const relGroupIdx = execRes[0].lastIndexOf(rawGroupFolded);
     const groupStart = relGroupIdx >= 0 ? fullStart + relGroupIdx : fullStart;
-    const groupEnd = groupStart + rawGroupFolded.length;
+    let groupEnd = groupStart + rawGroupFolded.length;
+    // Speech has no punctuation, so stop at the end of a recognisable date instead of at a comma.
+    const exactPhrase = DUE_PHRASE_AT_START.exec(folded.slice(groupStart));
+    if (exactPhrase && groupStart + exactPhrase[0].length !== groupEnd) {
+      groupEnd = groupStart + exactPhrase[0].length;
+      fullEnd = groupEnd;
+    }
 
     let dueOrig = cleanTrailingParticles(sliceOriginalByFoldedRange(ftm, groupStart, groupEnd));
     dueOrig = dueOrig.replace(/^on\s+/i, '').trim();
@@ -613,6 +757,8 @@ function extractDueDateWithSpan(input: string): DueDateExtraction {
       // Strip if the deadline phrase sits near the end of the task sentence
       if (!after && before.length >= 4) {
         cleanedText = cleanTrailingParticles(before);
+      } else if (!before && after.length >= 4) {
+        cleanedText = after;
       }
     }
 
@@ -668,7 +814,11 @@ function stripLeadingConversationalPrefix(clause: string): string {
   return out;
 }
 
-function stripLeadingSubjectAuxVerb(actionClause: string): string {
+function stripLeadingSubjectAuxVerb(rawActionClause: string): string {
+  const actionClause = rawActionClause
+    .normalize('NFC')
+    .trim()
+    .replace(/^(?:(?:sẽ|phải|cần|nhớ|hãy|giúp|cố gắng)\s+)+(?=\S)/iu, '');
   const ftm = foldWithIndexMap(actionClause);
   // Strip auxiliary framing verbs ("sẽ", "will") while keeping content verbs ("thiết kế", "gửi", "prepare")
   const auxMatch = /^(?:se\s+|nhan\s+(?=(?:lam|phu trach|xu ly|viet|thiet ke|kiem tra|gui|chuan bi)\b)|will\s+|is\s+going\s+to\s+|is\s+responsible\s+for\s+)/i.exec(
@@ -707,7 +857,7 @@ function extractTaskFromClause(
     const bodyStart = prefixMatch.index + prefixMatch[1].length;
     const bodyOrig = sliceOriginalByFoldedRange(ftm, bodyStart, ftm.folded.length).trim();
     const nested = extractCoreTaskPatterns(bodyOrig, speakerName, matcher);
-    if (nested) return nested;
+    if (nested) return { ...nested, assignee: nested.assignee || defaultUnassigned };
 
     const mentionedParticipant = findMentionedParticipant(bodyOrig, matcher);
     const { title, dueDate } = normalizeExtractedTaskTitle(bodyOrig);
@@ -720,11 +870,11 @@ function extractTaskFromClause(
   }
 
   const core = extractCoreTaskPatterns(clause, speakerName, matcher);
-  if (core) return core;
+  if (core) return { ...core, assignee: core.assignee || defaultUnassigned };
 
   // 4b. General obligation without explicit subject ("cần phải ...", "phải hoàn thành ...", "nhớ hoàn thành ...")
   const obligationMatch =
-    /\b((?:can phai|phai hoan thanh|nho hoan thanh|can hoan thanh)\s+)(.+)/i.exec(ftm.folded);
+    /(?<!khong (?:can )?)\b((?:can phai|can co (?:nguoi|ai do|mot ban)|phai hoan thanh|nho hoan thanh|can hoan thanh)\s+)(.+)/i.exec(ftm.folded);
   if (obligationMatch) {
     const actionStart = obligationMatch.index + obligationMatch[1].length;
     const actionOrig = sliceOriginalByFoldedRange(ftm, actionStart, ftm.folded.length).trim();
@@ -738,26 +888,471 @@ function extractTaskFromClause(
     };
   }
 
+  // 4c. "hoàn thành dự án trước tháng sau": work with a stated deadline that nobody was named for
+  if (/(?:^|\s)(?:truoc|han|deadline|by|before)\s/.test(ftm.folded) && leadingActionVerb(clause) && !isNotAnAssignment(clause)) {
+    const { title, dueDate } = normalizeExtractedTaskTitle(clause);
+    if (title && dueDate) return { title, assignee: defaultUnassigned, dueDate };
+  }
+
   return null;
+}
+
+/** Words that turn a name into something else: "hoàn thành", "ngày mai", "chúng mình". */
+const NOT_A_NAME_AFTER: Record<string, RegExp> = {
+  thanh: /(?:^|\s)(?:hoan|am)$/,
+  mai: /(?:^|\s)(?:ngay|sang|trua|chieu|toi|dem|som)$/,
+  minh: /(?:^|\s)(?:chung|tui|tu)$/,
+};
+const NAME_FOLLOWS = /(?:^|\s)(?:anh|chi|em|ban|co|chu|va|voi|cung|con|cho|giao|nho)$|,$/;
+
+/**
+ * The folded text with look-alikes of this name blanked out. Folding accents lets "Hung" stand for
+ * "Hùng", but it also makes "thành", "lần" or "mình" look like Thanh, Lan and Minh.
+ */
+function foldedWithRealNames(ftm: FoldedTextMap, { aliasFolded, canonicalName }: CandidateAlias): string {
+  let { folded } = ftm;
+  const canonical = ` ${canonicalName.normalize('NFC').toLowerCase()} `;
+  const accented = hasDiacritics(ftm.nfc);
+  for (let at = folded.indexOf(aliasFolded); at >= 0; at = folded.indexOf(aliasFolded, at + 1)) {
+    const end = at + aliasFolded.length;
+    if (/[a-z0-9]/.test(folded[at - 1] ?? '') || /[a-z0-9]/.test(folded[end] ?? '')) continue;
+    const spoken = sliceOriginalByFoldedRange(ftm, at, end);
+    const lower = spoken.toLowerCase();
+    const before = folded.slice(0, at).trimEnd();
+    const misspelt = accented && !canonical.includes(` ${lower} `);
+    const ordinaryWord = spoken === lower &&
+      (NOT_A_NAME_AFTER[aliasFolded]?.test(before) || (misspelt && before && !NAME_FOLLOWS.test(before)));
+    if (lower === 'mình' || ordinaryWord) {
+      folded = folded.slice(0, at) + '_'.repeat(aliasFolded.length) + folded.slice(end);
+    }
+  }
+  return folded;
 }
 
 function findMentionedParticipant(text: string, matcher: ParticipantMatcher): string | null {
   const ftm = foldWithIndexMap(text);
   for (const candidate of matcher.sortedAliases) {
     const re = new RegExp(`(^|\\s)(${escapeRegex(candidate.aliasFolded)})(?=$|\\s)`, 'i');
-    const m = re.exec(ftm.folded);
-    if (m) {
-      const nameStart = m.index + m[1].length;
-      const origName = sliceOriginalByFoldedRange(
-        ftm,
-        nameStart,
-        nameStart + m[2].length
-      ).toLowerCase();
-      if (origName === 'mình') continue;
+    const m = re.exec(foldedWithRealNames(ftm, candidate));
+    if (!m) continue;
+    // "mua hoa", "thanh toán": in passing, a lower-case word is a name only where one is expected.
+    const start = m.index + m[1].length;
+    const spoken = sliceOriginalByFoldedRange(ftm, start, start + m[2].length);
+    if (spoken !== spoken.toLowerCase() || NAME_FOLLOWS.test(ftm.folded.slice(0, start).trimEnd())) {
       return candidate.canonicalName;
     }
   }
   return null;
+}
+
+const DELEGATION_CUE_REGEX =
+  /\b(giao\s+(?:(?:viec|nhiem vu|cong viec|phan viec)\s+)?cho|phan\s+cong\s+(?:(?:viec|nhiem vu|cong viec)\s+)?cho|phan\s+cong|giao|nho|assign(?:ed)?\s+to|delegate(?:d)?\s+to)\s+(?:(anh|chi|ban|em|co|chu|cau)\s+)?/gi;
+const HONORIFICS = new Set(['anh', 'chị', 'bạn', 'em', 'cô', 'chú', 'cậu']);
+const GROUP_ASSIGNEE_REGEX =
+  /^((?:mọi người|tất cả(?: mọi người)?|cả (?:nhóm|team|đội|phòng|nhà|lớp)|toàn (?:đội|nhóm|team|bộ)|moi nguoi|tat ca(?: moi nguoi)?|ca (?:nhom|team|doi|phong)|everyone|everybody))[,:]?\s+(.+)/iu;
+const DEPARTMENT_REGEX = /^(?:nhóm|team|đội|phòng|bộ phận|khối|nhom|doi|phong|bo phan)\s+/iu;
+const NOT_A_NAME_AFTER_CHO = new Set(['đó', 'này', 'việc', 'nhiệm', 'lại', 'cái', 'bài', 'phần', 'bên', 'ai', 'khách', 'người', 'do', 'nay', 'viec']);
+
+const LABEL_IS_NOT_A_NAME = /^(?:sáng|trưa|chiều|tối|đêm|thứ|ngày|tuần|tháng|chú ý|ghi chú|lưu ý|nhắc|cần|bước|mục|phần|ưu tiên|kết luận)(?=\s|$)/iu;
+
+interface Delegation {
+  /** Empty when the speaker addressed someone without naming them ("giao cho bạn kiểm tra…"). */
+  assignee: string;
+  action: string;
+}
+
+/** Known participant whose name opens `text`, plus what follows it. */
+function matchKnownNameAtStart(text: string, matcher: ParticipantMatcher): { name: string; rest: string } | null {
+  const ftm = foldWithIndexMap(text);
+  for (const candidate of matcher.sortedAliases) {
+    if (!ftm.folded.startsWith(candidate.aliasFolded)) continue;
+    const separator = /^(?:[,:-]?\s+|[,:-]?$)/.exec(ftm.folded.slice(candidate.aliasFolded.length));
+    if (!separator) continue;
+    // "mình" is a pronoun, not the person called Minh.
+    if (sliceOriginalByFoldedRange(ftm, 0, candidate.aliasFolded.length).toLowerCase() === 'mình') continue;
+    const rest = sliceOriginalByFoldedRange(ftm, candidate.aliasFolded.length + separator[0].length, ftm.folded.length);
+    // "Lan" must not swallow "Lan Anh", who may simply not be in the room.
+    const [next = ''] = rest.split(/\s+/);
+    if (looksLikeNameSyllable(next) && !leadingActionVerb(rest) && /\s/.test(rest.trim())) continue;
+    return { name: candidate.canonicalName, rest };
+  }
+  return null;
+}
+
+/** Name of someone outside the room: "Tuấn", "Thanh Hùng", or an uncapitalised "thanh hùng" before a verb. */
+function matchSpokenNameAtStart(text: string): { name: string; rest: string } | null {
+  const tokens = text.trim().split(/\s+/);
+  const first = (tokens[0] ?? '').replace(/[,:]$/, '');
+  if (tokens.length < 2 || !/^[\p{L}0-9_-]{2,25}$/u.test(first)) return null;
+  const restFrom = (index: number) => tokens.slice(index).join(' ');
+  let end = 1;
+  if (first === tokens[0]) {
+    if (looksLikeNameSyllable(first)) {
+      while (end < 4 && end < tokens.length - 1 && looksLikeNameSyllable(tokens[end]) && !leadingActionVerb(restFrom(end))) {
+        end += 1;
+      }
+    } else if (first === first.toLowerCase() && !leadingActionVerb(restFrom(1))) {
+      const fillers = /^(?:cho|phần|việc|cái|phải|sẽ|cần|nhớ|hãy|ngay|luôn|bản|bài|công|những|các|một|đi|và|với|cùng|to)$/iu;
+      for (let next = 2; next <= 3 && next < tokens.length; next += 1) {
+        if (fillers.test(tokens[next - 1])) break;
+        if (leadingActionVerb(restFrom(next))) {
+          end = next;
+          break;
+        }
+      }
+    }
+  }
+  return { name: [...tokens.slice(0, end - 1), tokens[end - 1].replace(/[,:]$/, '')].join(' '), rest: restFrom(end) };
+}
+
+/** Reads who gets the work and what it is from the words after a cue such as "giao cho". */
+function parseDelegation(
+  text: string,
+  cue: { word: string; honorific: string },
+  speakerName: string,
+  matcher: ParticipantMatcher
+): Delegation | null {
+  const group = GROUP_ASSIGNEE_REGEX.exec(text);
+  if (group) return { assignee: capitalizeFirst(group[1].toLowerCase()), action: group[2] };
+
+  if (DEPARTMENT_REGEX.test(text)) {
+    const tokens = text.split(/\s+/);
+    for (let i = 1; i < Math.min(tokens.length, 6); i += 1) {
+      const action = tokens.slice(i).join(' ');
+      const verb = leadingActionVerb(action);
+      // "team thiết kế gửi banner": the first verb is the team's name.
+      if (verb && !leadingActionVerb(action.slice(verb.length).trim())) return { assignee: capitalizeFirst(tokens.slice(0, i).join(' ')), action };
+    }
+    return { assignee: '', action: text };
+  }
+
+  const verb = leadingActionVerb(text);
+  // "giao cho bạn kiểm tra…": the honorific was the whole address, so nobody is named.
+  if (cue.honorific && verb && (verb.includes(' ') || verb[0] === verb[0].toLowerCase())) {
+    return { assignee: '', action: text };
+  }
+  const self = /^(mình|tôi|tớ)\s+(.+)/iu.exec(text.normalize('NFC'));
+  if (self) return { assignee: speakerName, action: self[2] };
+
+  const names: string[] = [];
+  let rest = text;
+  for (;;) {
+    const known = matchKnownNameAtStart(rest, matcher);
+    let next = known;
+    if (!known) {
+      next = matchSpokenNameAtStart(rest);
+      if (!next) break;
+      const token = next.name.split(' ')[0];
+      const explicit = /cho$|to$/.test(cue.word);
+      const blocked = explicit
+        ? NOT_A_NAME_AFTER_CHO.has(token.toLowerCase())
+        : NON_PERSON_AFTER_GIAO.has(normalizeComparisonKey(token));
+      const capitalised = startsWithCapital(token);
+      const followedByWork = Boolean(leadingActionVerb(next.rest)) ||
+        (explicit && /^(?:phần|việc|cái|to)\s/iu.test(next.rest));
+      if (blocked || !(cue.honorific || capitalised || followedByWork)) break;
+      if (names.length > 0 && !capitalised) break;
+      next = { name: resolveSpokenAssignee(next.name, matcher), rest: next.rest };
+    }
+    if (!next || names.length >= 4) break;
+    if (!names.includes(next.name)) names.push(next.name);
+    rest = next.rest;
+    // "giao cho Lan và Hùng …": keep collecting while another person follows.
+    const joined = /^(?:và|với|cùng|and|&)\s+(?:(?:anh|chị|bạn|em|cô|chú)\s+)?(?=\S)/iu.exec(rest);
+    if (!joined) break;
+    const after = rest.slice(joined[0].length);
+    if (!matchKnownNameAtStart(after, matcher) && !looksLikeNameSyllable(after.split(/\s+/)[0])) break;
+    rest = after;
+  }
+  return names.length > 0 && rest.trim() ? { assignee: names.join(', '), action: rest } : null;
+}
+
+/** The first delegation cue in `clause` that really names someone; "giao diện" and the like are skipped. */
+function findDelegation(
+  clause: string,
+  speakerName: string,
+  matcher: ParticipantMatcher,
+  fromIndex = 0
+): (Delegation & { index: number }) | null {
+  const ftm = foldWithIndexMap(clause);
+  const accented = hasDiacritics(clause);
+  DELEGATION_CUE_REGEX.lastIndex = 0;
+  for (const match of ftm.folded.matchAll(DELEGATION_CUE_REGEX)) {
+    if (match.index < fromIndex) continue;
+    let end = match.index + match[0].length;
+    let honorific = match[2] ?? '';
+    if (honorific && accented) {
+      const spoken = sliceOriginalByFoldedRange(ftm, end - match[0].length + match[0].lastIndexOf(honorific), end)
+        .trim()
+        .toLowerCase();
+      if (!HONORIFICS.has(spoken)) {
+        end -= match[0].length - match[0].lastIndexOf(honorific);
+        honorific = '';
+      }
+    }
+    const found = parseDelegation(
+      sliceOriginalByFoldedRange(ftm, end, ftm.folded.length).trim(),
+      { word: match[1].replace(/\s+/g, ' ').toLowerCase(), honorific },
+      speakerName,
+      matcher
+    );
+    if (found) return { ...found, index: ftm.map[match.index] ?? 0 };
+  }
+  return null;
+}
+
+/** "giao phần thiết kế cho Lan": the work comes before the person. */
+function parseObjectFirstDelegation(
+  clause: string,
+  matcher: ParticipantMatcher
+): (Delegation & { index: number }) | null {
+  const match =
+    /(?:^|\s)giao\s+(?:cái\s+)?(\S.{2,99}?)\s+cho\s+(?:(?:anh|chị|bạn|em|cô|chú)\s+)?(\S.*)$/iu.exec(clause.normalize('NFC'));
+  if (!match) return null;
+  const firstWord = normalizeComparisonKey(match[1].split(/\s+/)[0]);
+  if (NON_PERSON_AFTER_GIAO.has(firstWord) && !['viec', 'phan', 'nhiem', 'bai', 'cai'].includes(firstWord)) return null;
+  const known = matchKnownNameAtStart(match[2], matcher);
+  let name = known?.name ?? '';
+  let rest = known?.rest ?? '';
+  if (!known) {
+    const tokens = match[2].split(/\s+/);
+    let end = 0;
+    while (end < 4 && end < tokens.length && looksLikeNameSyllable(tokens[end])) end += 1;
+    if (end === 0) return null;
+    name = tokens.slice(0, end).join(' ');
+    rest = tokens.slice(end).join(' ');
+  }
+  const { dueDate, cleanedText } = extractDueDateWithSpan(rest);
+  const tail = dueDate ? textBeforeDueDate(rest, dueDate) : cleanedText;
+  const action = leadingActionVerb(tail) ? `${tail} ${match[1]}` : match[1];
+  return { assignee: name, action: dueDate ? `${action} trước ${dueDate}` : action, index: match.index };
+}
+
+const WORK_NOUN = '(?:việc|công việc|nhiệm vụ|phần|khâu|mảng)';
+const WORK_FIRST_START = new RegExp(`^(?:(?:còn|và|rồi)\\s+)?(?:cái\\s+)?(${WORK_NOUN})\\s+(?=\\S)`, 'iu');
+const WORK_BEFORE_NAME = new RegExp(`(?:^|\\s)${WORK_NOUN}\\s+\\S`, 'iu');
+/** "… còn phần âm thanh để Hùng lo" in the middle of a turn. */
+const NEXT_WORK_FIRST = new RegExp(`\\s(?=(?:còn|và|rồi)\\s+(?:cái\\s+)?${WORK_NOUN}\\s)`, 'giu');
+const TAKES_IT_ON = /^(?:sẽ\s+)?(?:lo|làm|phụ trách|đảm nhận|xử lý|xử lí|nhận|chịu trách nhiệm)(?=\s|$)/iu;
+
+/**
+ * "phần quay phim thì Minh Anh lo nhé", "việc viết bài giao cho Lan hạn thứ 6": the work comes first,
+ * then who takes it. `after` is what remains for the next assignment.
+ */
+function parseWorkFirst(clause: string, matcher: ParticipantMatcher): (Delegation & { after: string }) | null {
+  const nfc = clause.normalize('NFC').trim();
+  const start = WORK_FIRST_START.exec(nfc);
+  if (!start) return null;
+  const tokens = nfc.slice(start[0].length).split(/\s+/);
+  for (let i = 1; i < Math.min(tokens.length, 16); i += 1) {
+    const tail = tokens.slice(i).join(' ');
+    const cue = /^(thì\s+)?(?:(giao|nhờ|phân công|để)(?:\s+(?:lại|luôn))?(?:\s+cho)?\s+)?(?:(?:anh|chị|bạn|em|cô|chú)\s+)?(?=\S)/iu.exec(tail);
+    const known = cue && matchKnownNameAtStart(tail.slice(cue[0].length), matcher);
+    if (!cue || !known) continue;
+    let rest = known.rest;
+    const takes = TAKES_IT_ON.exec(rest);
+    // "phần âm thanh …" is not about somebody called Thành.
+    if (!cue[2] && (!takes || !(cue[1] || startsWithCapital(tail.slice(cue[0].length)) || !hasDiacritics(nfc)))) continue;
+    if (takes && !isNotAnAssignment(rest)) rest = rest.slice(takes[0].length).trim();
+    else if (takes || cue[2].toLowerCase() === 'để') return null;
+    if (findDelegationDoubt(tokens.slice(0, i).join(' '))) return null;
+
+    rest = rest.replace(/^(?:(?:nhé|nha|ạ|đi|luôn|giúp)(?=\s|$)\s*)+/iu, '');
+    let after = '';
+    for (const next of rest.matchAll(new RegExp(`(?:^|\\s)(?=(?:(?:còn|và|rồi)\\s+)?(?:cái\\s+)?${WORK_NOUN}\\s)`, 'giu'))) {
+      if (!parseWorkFirst(rest.slice(next.index), matcher)) continue;
+      after = rest.slice(next.index).trim();
+      rest = rest.slice(0, next.index).trim();
+      break;
+    }
+    const noun = start[1].toLowerCase();
+    const work = tokens.slice(0, i).join(' ');
+    const { dueDate, cleanedText } = extractDueDateWithSpan(rest);
+    const extra = dueDate ? textBeforeDueDate(rest, dueDate) : cleanedText;
+    if (extra && !leadingActionVerb(extra)) return null;
+    // "phần quay phim" already says what to do; "phần nội dung" does not.
+    const action = !extra && leadingActionVerb(work) ? work : `${extra || 'phụ trách'} ${noun} ${work}`;
+    return { assignee: known.name, action: dueDate ? `${action} trước ${dueDate}` : action, after };
+  }
+  return null;
+}
+
+function textBeforeDueDate(text: string, dueDate: string): string {
+  return text.slice(0, text.indexOf(dueDate)).replace(/\s*(?:trước|vào|trong|hạn(?:\s+chót)?(?:\s+là)?|ngày)\s*$/iu, '').trim();
+}
+
+/** Words that open a sentence with a capital letter without being anyone's name. */
+const NOT_A_NAME_AT_START = new Set([
+  'mai', 'sáng', 'trưa', 'chiều', 'tối', 'đêm', 'anh', 'chị', 'em', 'bạn', 'mình', 'tôi', 'tớ', 'ai', 'khách', 'bên',
+  'ban', 'sau', 'phải', 'cần', 'nhớ', 'hãy', 'xong', 'rồi', 'còn', 'và', 'thì', 'cả', 'nếu', 'khi', 'để', 'cho', 'nhờ',
+  'giao', 'con', 'ông', 'bà', 'họ', 'cứ', 'nên', 'đang', 'đã', 'sẽ', 'không', 'chưa', 'phần', 'việc', 'team', 'nhóm',
+]);
+const CERTAIN_DUTY = /^(?:thì\s+)?(?:(?:phải|cần|nhớ|có nhiệm vụ|có trách nhiệm)\s+(?=\S)|phụ trách|đảm nhận|chịu trách nhiệm)/iu;
+
+function isKnownName(name: string, matcher: ParticipantMatcher): boolean {
+  const key = normalizeComparisonKey(name);
+  return matcher.exactMap.has(key) || matcher.tokenMap.has(key);
+}
+
+/**
+ * People given work in `clause` who are not in the room: "Hùng phải đặt phòng", "Lan làm slide Hùng đặt
+ * phòng". A lone "Sơn Tùng viết bài này" is talk about a song, so one name needs a duty, a deadline or
+ * an earlier "giao cho"; two people with two jobs are a list.
+ */
+function findAbsentDoers(clause: string, matcher: ParticipantMatcher): string[] {
+  const tokens = clause.normalize('NFC').split(/\s+/);
+  const likely: string[] = [];
+  const certain: string[] = [];
+  let doers = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!looksLikeNameSyllable(tokens[i]) || (i === 0 && NOT_A_NAME_AT_START.has(tokens[i].toLowerCase()))) continue;
+    let end = i + 1;
+    while (end < i + 4 && end < tokens.length && looksLikeNameSyllable(tokens[end])) end += 1;
+    const name = tokens.slice(i, end).join(' ');
+    const rest = tokens.slice(end).join(' ');
+    const work = stripLeadingSubjectAuxVerb(rest.replace(/^(?:thì|cùng)\s+/iu, ''));
+    i = end - 1;
+    const takesPart = WORK_BEFORE_NAME.test(tokens.slice(0, end - 1).join(' ')) && TAKES_IT_ON.test(rest);
+    if (leadingActionVerb(name) || !(leadingActionVerb(work) || takesPart) || isNotAnAssignment(work)) continue;
+    doers += 1;
+    if (isKnownName(name, matcher)) continue;
+    likely.push(name);
+    if (takesPart || CERTAIN_DUTY.test(rest)) certain.push(name);
+  }
+  if (likely.length === 0) return [];
+  const isList = doers > 1 || /(?:^|\s)(?:giao|phân công|nhờ)\s/iu.test(clause) || Boolean(extractDueDateMention(clause));
+  return isList ? likely : certain;
+}
+
+/** Treats `names` like people in the room, except those the room already has. */
+function withAbsentees(matcher: ParticipantMatcher, names: string[]): ParticipantMatcher {
+  const added = names.filter((name) => name.split(' ').every(looksLikeNameSyllable) && !isKnownName(name, matcher));
+  if (added.length === 0) return matcher;
+  return buildParticipantMatcher([...matcher.canonicalNames, ...added].map((nickname) => ({ nickname })), []);
+}
+
+/** "và Hùng làm slide" → "làm slide", for the words after the first of several names. */
+function skipCoSubjects(rest: string, matcher: ParticipantMatcher): string {
+  const joined = /^(?:và|với|cùng|and)\s+(?:(?:anh|chị|bạn|em)\s+)?(?=\S)/iu.exec(rest);
+  const next = joined && matchKnownNameAtStart(rest.slice(joined[0].length), matcher);
+  return next ? skipCoSubjects(next.rest, matcher) : rest;
+}
+
+function isNameOrJoiner(word: string, matcher: ParticipantMatcher): boolean {
+  return /^(?:va|voi|cung|and)$/.test(word) || matcher.tokenMap.has(word) || matcher.exactMap.has(word) ||
+    GENERIC_ROLE_TOKENS.has(word);
+}
+
+const STRONG_SUBJECT_VERB = '(?:se|phu trach|dam nhan|chiu trach nhiem|phai|can phai|will)';
+/** After these a name is an object or an owner ("gọi Lan", "bài Hùng viết"), not the start of a new task. */
+const NAME_IS_NOT_SUBJECT_AFTER = new RegExp(
+  '(?:^|\\s)(?:goi|hoi|bao|nhac|gap|moi|cua|voi|cung|giup|tro|doi|cho|nho|va|gui|keu|de|la|ten|theo|tu|den|toi|do|' +
+  'phan|ban|cai|viec|gi|ma|anh|chi|em|co|chu|sau|truoc|khi|neu|cau|nghi|xem|nghe|thay|' +
+  'and|to|for|with|from|of|by|ask|tell|remind|if|when|that)$'
+);
+
+/** "giao cho Lan 3 việc là đặt phòng, mua hoa và in vé" is three tasks. */
+function expandTaskList(piece: string, speakerName: string, matcher: ParticipantMatcher): string[] {
+  const found = findDelegation(piece, speakerName, matcher);
+  const list = found?.assignee &&
+    /^(?:\d{1,2}|hai|ba|bốn|năm|mấy|các|những|vài)\s+(?:đầu\s+|công\s+)?(?:việc|nhiệm vụ)(?:\s+(?:sau đây|sau|này|gồm|là))*\s*:?\s*(\S.*)$/iu.exec(found.action);
+  if (!found || !list || findDelegationDoubt(piece.slice(0, found.index))) return [piece];
+  const { dueDate, cleanedText } = extractDueDateWithSpan(list[1]);
+  const items: string[] = [];
+  for (const item of cleanedText.split(/\s*,\s*(?:và\s+)?|\s+và\s+/iu).filter(Boolean)) {
+    if (items.length === 0 || leadingActionVerb(item)) items.push(item);
+    else items[items.length - 1] += `, ${item}`;
+  }
+  if (items.length < 2) return [piece];
+  const who = found.assignee.split(', ').join(' và ');
+  return items.map((item) => `giao cho ${who} ${item}${dueDate ? ` trước ${dueDate}` : ''}`);
+}
+
+/**
+ * Splits "giao cho Lan … giao cho Minh …" or "Lan phụ trách … còn Hùng phụ trách …" into one piece per
+ * assignment. Speech recognition returns no punctuation, so a whole turn arrives as a single clause.
+ */
+function splitAssignments(clause: string, speakerName: string, matcher: ParticipantMatcher): string[] {
+  const nfc = clause.normalize('NFC');
+  const workFirst = parseWorkFirst(nfc, matcher);
+  if (workFirst) {
+    const { after } = workFirst;
+    if (!after) return [nfc];
+    return [nfc.slice(0, nfc.length - after.length).trim(), ...splitAssignments(after, speakerName, matcher)];
+  }
+  for (const next of nfc.matchAll(NEXT_WORK_FIRST)) {
+    if (!parseWorkFirst(nfc.slice(next.index), matcher)) continue;
+    return [nfc.slice(0, next.index), nfc.slice(next.index).trim()]
+      .flatMap((part) => splitAssignments(part, speakerName, matcher));
+  }
+  const ftm = foldWithIndexMap(nfc);
+  const cuts = new Set<number>();
+  /** Cuts at "…, Hùng mua hoa": said on its own that is no assignment, but in a list of them it is. */
+  const listed = new Set<number>();
+  const opening = matchKnownNameAtStart(stripLeadingConversationalPrefix(nfc), matcher);
+  const opensWithAssignment = Boolean(
+    (opening && leadingActionVerb(stripLeadingSubjectAuxVerb(skipCoSubjects(opening.rest, matcher)))) || findDelegation(nfc, speakerName, matcher)
+  );
+
+  for (let from = 1; ; ) {
+    const next = findDelegation(nfc, speakerName, matcher, from);
+    if (!next) break;
+    const start = findDelegationDoubt(nfc.slice(0, next.index))?.index ?? next.index;
+    if (start > 0) cuts.add(start);
+    const foldedIndex = ftm.map.indexOf(next.index);
+    from = Math.max(from, foldedIndex) + 1;
+  }
+  for (const alias of matcher.sortedAliases) {
+    const { aliasFolded } = alias;
+    const subject = new RegExp(
+      `(?:^|\\s)((?:con|va|roi|dong thoi|and|while)\\s+)?(?:(?:anh|chi|ban|em)\\s+)?${escapeRegex(aliasFolded)}\\s+(${STRONG_SUBJECT_VERB}\\s)?`,
+      'g'
+    );
+    for (const match of foldedWithRealNames(ftm, alias).matchAll(subject)) {
+      const start = match.index + (match[0].startsWith(' ') ? 1 : 0);
+      const head = ftm.folded.slice(0, start).trimEnd();
+      if (!head || /\b(?:cho|giao|nho|phan cong|to|anh|chi|ban|em|va|voi|cung|and)$|@$/.test(head)) continue;
+      const rest = nfc.slice(ftm.map[match.index + match[0].length] ?? nfc.length).replace(/^(?:thì|cùng)\s+/iu, '');
+      const verb = leadingActionVerb(rest);
+      const connected = Boolean(match[1]) || head.endsWith(',') ||
+        // "Thành làm slide Hùng đặt phòng": speech has no comma between the two.
+        (opensWithAssignment && !NAME_IS_NOT_SUBJECT_AFTER.test(head) &&
+          !VERB_WITHOUT_OBJECT.test(cleanTrailingParticles(rest.slice(verb.length))));
+      if (!match[2] && !(connected && verb)) continue;
+      // "Lan và Hùng phụ trách …" and "giao cho Lan và Hùng …" are one shared task, not two.
+      const words = head.split(/[\s,]+/).filter(Boolean);
+      while (words.length > 0 && isNameOrJoiner(words[words.length - 1], matcher)) words.pop();
+      if (words.length > 0 && !/^(?:cho|giao|nho|cong|to)$/.test(words[words.length - 1])) {
+        cuts.add(ftm.map[start]);
+        if (opensWithAssignment && !match[2]) listed.add(ftm.map[start]).add(0);
+      }
+    }
+  }
+
+  const bounds = [0, ...[...cuts].sort((a, b) => a - b), nfc.length];
+  const pieces: string[] = [];
+  let deadlineFirst = '';
+  for (let i = 0; i + 1 < bounds.length; i += 1) {
+    let piece = nfc
+      .slice(bounds[i], bounds[i + 1])
+      .trim()
+      .replace(/^(?:và|còn|rồi|đồng thời|sau đó|and|while|then|va|roi)\s+/iu, '');
+    if (i + 2 < bounds.length) {
+      piece = piece.replace(/(?:^|[\s,]+)(?:và|còn|rồi|đồng thời|sau đó|and|while|then|va|roi)?$/iu, '');
+      // "trước thứ 6 | Lan phải nộp …": a leading deadline belongs to what follows.
+      const due = extractDueDateMention(piece);
+      if (due && piece.length - due.length <= 10) {
+        deadlineFirst = `${piece} `;
+        continue;
+      }
+    }
+    const doer = listed.has(bounds[i]) && matchKnownNameAtStart(stripLeadingConversationalPrefix(piece), matcher);
+    const work = doer ? stripLeadingSubjectAuxVerb(doer.rest.replace(/^(?:thì|cùng)\s+/iu, '')) : '';
+    if (doer && leadingActionVerb(work) && !isNotAnAssignment(work)) piece = `giao cho ${doer.name} ${work}`;
+    if (piece) pieces.push(...expandTaskList(deadlineFirst + piece, speakerName, matcher));
+    deadlineFirst = '';
+  }
+  return pieces;
 }
 
 function extractCoreTaskPatterns(
@@ -778,93 +1373,72 @@ function extractCoreTaskPatterns(
     }
   }
 
-  // Pattern 1b: Explicit Vietnamese & English delegation
-  // Check known multi-word or single-word participants first after delegation cues
-  const delegationCueMatch =
-    /\b(giao\s+cho|phan\s+cong\s+cho|phan\s+cong|giao|nho|assign(?:ed)?\s+to|delegate(?:d)?\s+to)\s+(?:(anh|chi|ban|em)\s+)?/i.exec(
-      ftm.folded
-    );
-  if (delegationCueMatch) {
-    const cueWord = delegationCueMatch[1].replace(/\s+/g, ' ').toLowerCase();
-    const hasHonorific = Boolean(delegationCueMatch[2]);
-    const afterCueIdx = delegationCueMatch.index + delegationCueMatch[0].length;
-    const afterCueFolded = ftm.folded.slice(afterCueIdx);
+  // Pattern 1a': "Lan: kiểm tra UI", the way people type it
+  const labelled = /^(\S[^:]{0,40}?)\s*(?::|\s-)\s+(\S.*)$/u.exec(clause);
+  if (labelled && leadingActionVerb(stripLeadingSubjectAuxVerb(labelled[2]))) {
+    const label = labelled[1].replace(/^(?:anh|chị|bạn|em|cô|chú)\s+(?=\S)/iu, '');
+    const known = matcher.exactMap.get(normalizeComparisonKey(label)) ?? matcher.tokenMap.get(normalizeComparisonKey(label));
+    const words = label.split(/\s+/);
+    const isName = words.length <= 4 && words.every(looksLikeNameSyllable) && !leadingActionVerb(label) &&
+      !LABEL_IS_NOT_A_NAME.test(label);
+    const assignee = known ?? (isName ? label : '');
+    const action = stripLeadingSubjectAuxVerb(labelled[2]);
+    const { title, dueDate } = isNotAnAssignment(action) ? { title: '', dueDate: '' } : normalizeExtractedTaskTitle(action);
+    if (assignee && title) return { title, assignee, dueDate };
+  }
 
-    // First try matching a known participant alias (handles multi-word nicknames like "Minh Host" or "Lan Anh")
-    for (const candidate of matcher.sortedAliases) {
-      const aliasRe = new RegExp(`^${escapeRegex(candidate.aliasFolded)}(?:[,:\\-]?\\s+)(.+)`, 'i');
-      const m = aliasRe.exec(afterCueFolded);
-      if (m) {
-        const restStart = afterCueIdx + afterCueFolded.indexOf(m[1]);
-        const restOrig = stripLeadingSubjectAuxVerb(
-          sliceOriginalByFoldedRange(ftm, restStart, ftm.folded.length)
-        );
-        const { title, dueDate } = normalizeExtractedTaskTitle(restOrig);
-        if (title) {
-          return {
-            title,
-            assignee: candidate.canonicalName,
-            dueDate,
-          };
-        }
-      }
+  const workFirst = parseWorkFirst(clause, matcher);
+  if (workFirst) {
+    const { title, dueDate } = normalizeExtractedTaskTitle(workFirst.action);
+    if (title) return { title, assignee: workFirst.assignee, dueDate };
+  }
+
+  // Pattern 1c: "mọi người nộp ảnh trước tối nay", "team thiết kế phải gửi banner"
+  if (GROUP_ASSIGNEE_REGEX.test(clause) || DEPARTMENT_REGEX.test(clause)) {
+    const group = parseDelegation(clause, { word: 'cho', honorific: '' }, speakerName, matcher);
+    const obliged = /^(?:phải|cần|nhớ|hãy)\s/iu.test(group?.action ?? '');
+    const action = stripLeadingSubjectAuxVerb(group?.action ?? '');
+    if (group?.assignee && leadingActionVerb(action) && !isNotAnAssignment(action)) {
+      const { title, dueDate } = normalizeExtractedTaskTitle(action);
+      if (title && (dueDate || obliged)) return { title, assignee: group.assignee, dueDate };
     }
+  }
 
-    // Otherwise capture single-word spoken name token [2..25 chars]
-    const afterCueOrig = sliceOriginalByFoldedRange(ftm, afterCueIdx, ftm.folded.length);
-    const singleTokenMatch = /^([A-ZÀ-Ỹa-zà-ỹ0-9_-]{2,25})(?:[,:\-]?\s+)(.+)/u.exec(afterCueOrig);
-    if (singleTokenMatch) {
-      const rawNameToken = singleTokenMatch[1];
-      const foldedNameToken = normalizeComparisonKey(rawNameToken);
-      const rawActionOrig = singleTokenMatch[2];
-      const foldedAction = normalizeComparisonKey(rawActionOrig);
-      const isExplicitPreposition =
-        cueWord === 'giao cho' ||
-        cueWord === 'phan cong cho' ||
-        cueWord === 'phan cong' ||
-        cueWord.startsWith('assign') ||
-        cueWord.startsWith('delegate');
-      const isBlockedCompound = NON_PERSON_AFTER_GIAO.has(foldedNameToken);
-      const isCapitalized = /^[A-ZÀ-Ỹ]/u.test(rawNameToken);
-      const looksLikePersonDelegation =
-        !isBlockedCompound &&
-        (isExplicitPreposition ||
-          hasHonorific ||
-          isCapitalized ||
-          ACTION_START_FOLDED_REGEX.test(foldedAction));
-
-      if (looksLikePersonDelegation) {
-        const assignee = resolveSpokenAssignee(rawNameToken, matcher);
-        const cleanedAction = stripLeadingSubjectAuxVerb(rawActionOrig);
-        const { title, dueDate } = normalizeExtractedTaskTitle(cleanedAction);
-        if (assignee && title) {
-          return { title, assignee, dueDate };
-        }
-      }
+  // Pattern 1b: Explicit Vietnamese & English delegation ("giao cho …", "nhờ …", "assign to …")
+  const delegation = findDelegation(clause, speakerName, matcher) ?? parseObjectFirstDelegation(clause, matcher);
+  if (delegation) {
+    const doubt = findDelegationDoubt(clause.slice(0, delegation.index));
+    if (doubt?.refused) return null;
+    // "… được không?" is a polite way to assign; "có giao cho Lan … không?" is not.
+    const action = stripLeadingSubjectAuxVerb(delegation.action)
+      .replace(/\s+(?:được|ok|okay|ổn)\s+(?:không|chứ)(?:\s+(?:nhé|nha|ạ|anh|chị|em))*$/iu, '');
+    if (endsAsQuestion(action)) return null;
+    const { title, dueDate } = normalizeExtractedTaskTitle(action);
+    // "giao cho Lan rồi" only says that it happened.
+    if (title && !/^(?:rồi|xong|chưa)(?:\s|$)/iu.test(title)) {
+      return { title, assignee: delegation.assignee, dueDate: dueDate || extractDueDateMention(clause) };
     }
   }
 
   // Pattern 2: Named subject responsibility (<KnownParticipantName> + responsibility/action verb)
   const subjectVerbFoldedPattern =
-    '(?:se|phu trach|dam nhan|chiu trach nhiem|lam|xu ly|chuan bi|kiem tra|kiem thu|gui|hoan thanh|thiet ke|viet|sua|tao|cap nhat|trien khai|review|deploy|test|will|takes care of|handles|is responsible for|prepares|finishes)';
+    '(?:se|phu trach|dam nhan|chiu trach nhiem|lam|xu ly|chuan bi|kiem tra|kiem thu|gui|hoan thanh|thiet ke|viet|sua|tao|cap nhat|trien khai|lo(?= (?:phan|viec|khau|mang|vu|chuyen|lieu|cho) )|nhan(?= (?:phan(?! thuong)|viec|khau) )|review|deploy|test|will|takes care of|handles|is responsible for|prepares|finishes)';
 
+  // "Lan kiểm tra bài Hùng viết": whoever is named first does the work.
+  let subject: (ExtractedTaskCandidate & { at: number }) | null = null;
+  const notNeeded = (nameStart: number) =>
+    /^(?:nếu|giả sử|if)\s/iu.test(clause) || /(?:^|\s)(?:không|khỏi|đừng|khong|khoi)\s+(?:cần|phải|nên|để|cho|can|phai|nen|de)\s+(?:(?:anh|chị|bạn|em|cô|chú)\s+)?$/iu
+      .test(sliceOriginalByFoldedRange(ftm, 0, nameStart));
   for (const candidate of matcher.sortedAliases) {
     const subjRe = new RegExp(
-      `(^|\\b(?:anh|chi|ban|em)\\s+|\\b)(${escapeRegex(candidate.aliasFolded)})(\\s+)(${subjectVerbFoldedPattern})(\\s+)(.+)`,
+      `(^|\\b(?:anh|chi|ban|em)\\s+|\\b)(${escapeRegex(candidate.aliasFolded)})(\\s+(?:(?:thi|cung nhau|cung)\\s+)?)(${subjectVerbFoldedPattern})(\\s+)(.+)`,
       'i'
     );
-    const m = subjRe.exec(ftm.folded);
+    const m = subjRe.exec(foldedWithRealNames(ftm, candidate));
     if (!m) continue;
 
-    const nameStartInFolded = m.index + m[1].length;
-    const origSubject = sliceOriginalByFoldedRange(
-      ftm,
-      nameStartInFolded,
-      nameStartInFolded + m[2].length
-    ).toLowerCase();
-    // Never confuse Vietnamese first-person pronoun "mình" with proper name "Minh"
-    if (origSubject === 'mình') continue;
-
+    const at = m.index + m[1].length;
+    if ((subject && subject.at <= at) || notNeeded(at)) continue;
     const matchedVerbFolded = m[4].toLowerCase();
     const tailFolded = m[6];
     const verbStartInFolded = m.index + m[1].length + m[2].length + m[3].length;
@@ -885,15 +1459,39 @@ function extractCoreTaskPatterns(
     const actionOrig = stripLeadingSubjectAuxVerb(
       sliceOriginalByFoldedRange(ftm, sliceStart, ftm.folded.length)
     );
+    if (isNotAnAssignment(actionOrig)) continue;
     const { title, dueDate } = normalizeExtractedTaskTitle(actionOrig);
     if (title) {
-      return {
-        title,
-        assignee: candidate.canonicalName,
-        dueDate,
-      };
+      const assignee = withCoSubjects(ftm.folded.slice(0, at), candidate.canonicalName, matcher);
+      subject = { title, assignee, dueDate, at };
     }
   }
+
+  // Pattern 2b: "Lan phải nộp …", "Lan ơi em gửi …", or a named person + action + deadline
+  for (const candidate of matcher.sortedAliases) {
+    const m = new RegExp(
+      `(?:^|\\s)(${escapeRegex(candidate.aliasFolded)}),?\\s+(oi[,\\s]+(?:(?:em|anh|chi|ban|cau)\\s+)?|` +
+      `(?:can phai|phai|can|nho|hay|co nhiem vu|co trach nhiem|please|needs? to|has to|have to|should|must)\\s+)?(?=\\S)`
+    ).exec(foldedWithRealNames(ftm, candidate));
+    if (!m) continue;
+    const nameStart = m.index + m[0].indexOf(m[1]);
+    if ((subject && subject.at <= nameStart) || notNeeded(nameStart)) continue;
+    const action = stripLeadingSubjectAuxVerb(
+      sliceOriginalByFoldedRange(ftm, m.index + m[0].length, ftm.folded.length)
+    );
+    const clauseDue = extractDueDateMention(clause);
+    const told = /(?:^|\s)(?:nhắc|bảo|kêu|yêu cầu|đề nghị|remind|ask|tell)\s+(?:(?:anh|chị|bạn|em|cô|chú)\s+)?$/iu
+      .test(sliceOriginalByFoldedRange(ftm, 0, nameStart)) ||
+      // "Lan đặt phòng nhé" tells Lan to; "Lan đổi bài nhé" is only about the music.
+      (/\s(?:nhé|nha|nhá)$/iu.test(clause) && !/^\S+\s+(?:bài|nhạc)(?=\s|$)/iu.test(action));
+    if (!leadingActionVerb(action) || isNotAnAssignment(action) || !(m[2] || told || clauseDue)) continue;
+    const { title, dueDate } = normalizeExtractedTaskTitle(action);
+    if (title) {
+      const assignee = withCoSubjects(ftm.folded.slice(0, nameStart), candidate.canonicalName, matcher);
+      subject = { title, assignee, dueDate: dueDate || clauseDue, at: nameStart };
+    }
+  }
+  if (subject) return { title: subject.title, assignee: subject.assignee, dueDate: subject.dueDate };
 
   // Pattern 3: First-person commitment ("mình sẽ ...", "tôi phụ trách ...", "em nhận ...", "I'll handle ...")
   // 3a. English contractions "I'll <verb> ..."
@@ -908,7 +1506,7 @@ function extractCoreTaskPatterns(
     if (title) {
       return {
         title,
-        assignee: resolveSpokenAssignee(speakerName, matcher) || speakerName,
+        assignee: speakerName && (resolveSpokenAssignee(speakerName, matcher) || speakerName),
         dueDate,
       };
     }
@@ -916,7 +1514,7 @@ function extractCoreTaskPatterns(
 
   // 3b. Vietnamese & English first-person pronoun + verb
   const firstPersonRe =
-    /\b(minh|toi|em|to|anh|chi|i)(\s+)(se|nhan|phu trach|dam nhan|chiu trach nhiem|lam|xu ly|chuan bi|kiem tra|kiem thu|gui|hoan thanh|thiet ke|viet|sua|tao|cap nhat|review|deploy|test|will|can\s+(?:take care of|handle|prepare|finish|review)|take care of|handle|finish|prepare)(\s+)(.+)/i;
+    /\b(minh|toi|em|to|anh|chi|i)(\s+)(se|nhan|phu trach|dam nhan|chiu trach nhiem|lam|xu ly|chuan bi|kiem tra|kiem thu|gui|hoan thanh|thiet ke|viet|sua|tao|cap nhat|lo(?= (?:phan|viec|khau|mang|vu|chuyen|lieu|cho) )|review|deploy|test|will|can\s+(?:take care of|handle|prepare|finish|review)|take care of|handle|finish|prepare)(\s+)(.+)/i;
   const fpMatch = firstPersonRe.exec(ftm.folded);
   if (fpMatch) {
     const pronounFolded = fpMatch[1].toLowerCase();
@@ -967,11 +1565,13 @@ function extractCoreTaskPatterns(
       const actionOrig = stripLeadingSubjectAuxVerb(
         sliceOriginalByFoldedRange(ftm, sliceStart, ftm.folded.length)
       );
-      const { title, dueDate } = normalizeExtractedTaskTitle(actionOrig);
+      const { title, dueDate } = isNotAnAssignment(actionOrig)
+        ? { title: '', dueDate: '' }
+        : normalizeExtractedTaskTitle(actionOrig);
       if (title) {
         return {
           title,
-          assignee: resolveSpokenAssignee(speakerName, matcher) || speakerName,
+          assignee: speakerName && (resolveSpokenAssignee(speakerName, matcher) || speakerName),
           dueDate,
         };
       }
@@ -979,6 +1579,22 @@ function extractCoreTaskPatterns(
   }
 
   return null;
+}
+
+/** Adds the people named right before the matched one: "Lan và Hùng phụ trách …". */
+function withCoSubjects(foldedHead: string, name: string, matcher: ParticipantMatcher): string {
+  const names = [name];
+  let head = foldedHead.replace(/(?:anh|chi|ban|em)\s+$/, '');
+  for (;;) {
+    const joined = /^(.*?)\s*(?:,|\s(?:va|voi|cung|and))\s*$/.exec(head);
+    if (!joined) break;
+    const owner = matcher.sortedAliases.find(({ aliasFolded }) =>
+      joined[1] === aliasFolded || joined[1].endsWith(` ${aliasFolded}`));
+    if (!owner || names.includes(owner.canonicalName)) break;
+    names.unshift(owner.canonicalName);
+    head = joined[1].slice(0, -owner.aliasFolded.length).replace(/(?:anh|chi|ban|em)\s+$/, '');
+  }
+  return names.join(', ');
 }
 
 function isDecisionClause(clause: string): boolean {
@@ -995,9 +1611,88 @@ function isDecisionClause(clause: string): boolean {
 export interface GenerateMeetingMinutesOptions {
   lang?: MeetingSpeechLang;
   roomTitle?: string;
-  existingTasks?: MeetingTaskItem[];
+  /** Minutes being regenerated: hand-made tasks and edited sections are carried over. */
+  previous?: MeetingMinutesDocument;
   nowMs?: number;
   updatedBy?: string;
+}
+
+function splitClauses(text: string): string[] {
+  return text
+    .split(/(?:[!?;\n]|\.(?!\d))+/)
+    .map((c) => c.replace(/^[\s\-•*]+/, '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+/**
+ * Adds the assignments heard in `entries` to `minutes.tasks`. Existing tasks always stay, with their
+ * edits; a deleted one only returns when it is said again after the deletion.
+ */
+function mergeTasksFromEntries(
+  entries: MeetingTranscriptEntry[],
+  minutes: Pick<MeetingMinutesDocument, 'tasks' | 'dismissedTasks'>,
+  roomMatcher: ParticipantMatcher,
+  defaultUnassigned: string
+): MeetingTaskItem[] {
+  const tasks = minutes.tasks.map((task) => ({ ...task }));
+  // Whoever already has a task can be given the next one by name alone.
+  let known = withAbsentees(roomMatcher, tasks.flatMap(({ assignee }) => assignee.split(', ')));
+  const claimed = new Set<string>();
+  const taskKey = (assignee: string, title: string) =>
+    `${normalizeComparisonKey(assignee)}::${normalizeComparisonKey(title)}`;
+
+  for (const entry of entries) {
+    if (!entry || typeof entry.text !== 'string') continue;
+    const speaker = isPersonalSource(entry.source) ? sanitizeSpeakerName(entry.speakerName) : '';
+    for (const clause of splitClauses(entry.text)) {
+      if (isFillerClause(clause)) continue;
+      const matcher = withAbsentees(known, findAbsentDoers(clause, known));
+      for (const piece of splitAssignments(clause, speaker, matcher)) {
+        const found = extractTaskFromClause(piece, speaker, matcher, defaultUnassigned);
+        if (!found) continue;
+        const assignee = found.assignee.slice(0, MAX_TASK_ASSIGNEE_CHARS);
+        const originKey = taskKey(assignee, found.title);
+        const titleKey = originKey.slice(originKey.indexOf('::'));
+        const same =
+          tasks.find((task) => task.originKey === originKey) ??
+          tasks.find((task) => taskKey(task.assignee, task.title) === originKey) ??
+          // The name can resolve differently once that person joins ("Lan" → "Lan Anh").
+          tasks.find((task) =>
+            task.sourceEntryId === entry.id && !claimed.has(task.id) && task.originKey?.endsWith(titleKey));
+        if (same) {
+          claimed.add(same.id);
+          if (same.originKey && same.originKey !== originKey &&
+            same.originKey === taskKey(same.assignee, titleKey)) {
+            same.assignee = assignee;
+          }
+          same.originKey ??= originKey;
+          if (!same.dueDate && same.sourceEntryId !== entry.id) same.dueDate = found.dueDate;
+          continue;
+        }
+        if ((minutes.dismissedTasks?.[originKey] ?? -1) >= entry.createdAt) continue;
+        if (tasks.length >= MAX_MEETING_TASKS) return tasks;
+        const task: MeetingTaskItem = {
+          id: createSafeId('task'),
+          title: found.title,
+          assignee,
+          dueDate: found.dueDate,
+          status: 'todo',
+          sourceEntryId: entry.id,
+          originKey,
+        };
+        claimed.add(task.id);
+        tasks.push(task);
+        known = withAbsentees(known, assignee.split(', '));
+      }
+    }
+  }
+  return tasks;
+}
+
+/** Keeps the lines someone edited and adds only what was said after the last generation. */
+function mergeEditedPoints(kept: string[], fresh: string[], limit: number): string[] {
+  const seen = new Set(kept.map(normalizeComparisonKey));
+  return [...kept, ...fresh.filter((point) => !seen.has(normalizeComparisonKey(point)))].slice(0, limit);
 }
 
 export function generateMeetingMinutesFromTranscript(
@@ -1012,15 +1707,10 @@ export function generateMeetingMinutesFromTranscript(
 
   const matcher = buildParticipantMatcher(participants, entries);
 
-  // Index existing tasks by normalized assignee + title to preserve status & ID across re-generations
-  const existingTaskLookup = new Map<string, MeetingTaskItem>();
-  if (Array.isArray(options.existingTasks)) {
-    for (const prevTask of options.existingTasks) {
-      if (!prevTask || typeof prevTask.title !== 'string') continue;
-      const key = `${normalizeComparisonKey(prevTask.assignee)}::${normalizeComparisonKey(prevTask.title)}`;
-      existingTaskLookup.set(key, prevTask);
-    }
-  }
+  const previous = options.previous;
+  const isEdited = (section: MeetingEditableSection) => Boolean(previous?.editedSections?.includes(section));
+  const isNewSinceEdit = (section: MeetingEditableSection, entry: MeetingTranscriptEntry) =>
+    !isEdited(section) || entry.createdAt > (previous?.generatedAt ?? -1);
 
   const speakersInOrder: string[] = [];
   const seenSpeakers = new Set<string>();
@@ -1028,8 +1718,6 @@ export function generateMeetingMinutesFromTranscript(
   const seenDiscussionKeys = new Set<string>();
   const decisions: string[] = [];
   const seenDecisionKeys = new Set<string>();
-  const tasks: MeetingTaskItem[] = [];
-  const taskIndexByKey = new Map<string, number>();
 
   for (const entry of entries) {
     if (!entry || typeof entry.text !== 'string') continue;
@@ -1040,16 +1728,11 @@ export function generateMeetingMinutesFromTranscript(
       speakersInOrder.push(speaker);
     }
 
-    const rawClauses = entry.text
-      .split(/[.!?;\n]+/)
-      .map((c) => c.replace(/^[\s\-•*]+/, '').replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
-
-    for (const clause of rawClauses) {
+    for (const clause of splitClauses(entry.text)) {
       if (isFillerClause(clause)) continue;
 
       // 1. Discussion points (up to 12 deduplicated items)
-      if (discussionPoints.length < 12) {
+      if (discussionPoints.length < 12 && isNewSinceEdit('discussionPoints', entry)) {
         const formattedPoint = `${speaker}: ${clause}`.slice(0, MAX_POINT_CHARS);
         const pointKey = `${speakerKey}::${normalizeComparisonKey(clause)}`;
         if (!seenDiscussionKeys.has(pointKey)) {
@@ -1059,7 +1742,7 @@ export function generateMeetingMinutesFromTranscript(
       }
 
       // 2. Decisions
-      if (decisions.length < MAX_DECISION_ITEMS && isDecisionClause(clause)) {
+      if (decisions.length < MAX_DECISION_ITEMS && isNewSinceEdit('decisions', entry) && isDecisionClause(clause)) {
         const cleanDecision = capitalizeFirst(cleanTrailingParticles(clause)).slice(0, MAX_POINT_CHARS);
         const decKey = normalizeComparisonKey(cleanDecision);
         if (decKey && !seenDecisionKeys.has(decKey)) {
@@ -1067,57 +1750,41 @@ export function generateMeetingMinutesFromTranscript(
           decisions.push(cleanDecision);
         }
       }
-
-      // 3. Action items & task assignments
-      if (tasks.length < MAX_MEETING_TASKS) {
-        const extracted = extractTaskFromClause(clause, speaker, matcher, defaultUnassigned);
-        if (extracted) {
-          const taskKey = `${normalizeComparisonKey(extracted.assignee)}::${normalizeComparisonKey(extracted.title)}`;
-          const existingIdx = taskIndexByKey.get(taskKey);
-          if (existingIdx !== undefined) {
-            if (!tasks[existingIdx].dueDate && extracted.dueDate) {
-              tasks[existingIdx].dueDate = extracted.dueDate;
-            }
-          } else {
-            const preserved = existingTaskLookup.get(taskKey);
-            const preservedStatus: MeetingTaskStatus =
-              preserved?.status === 'done' || preserved?.status === 'in-progress'
-                ? preserved.status
-                : 'todo';
-            const taskItem: MeetingTaskItem = {
-              id: preserved?.id || createSafeId('task'),
-              title: extracted.title,
-              assignee: extracted.assignee.slice(0, MAX_TASK_ASSIGNEE_CHARS) || defaultUnassigned,
-              dueDate: extracted.dueDate || preserved?.dueDate || '',
-              status: preservedStatus,
-              sourceEntryId: entry.id,
-            };
-            taskIndexByKey.set(taskKey, tasks.length);
-            tasks.push(taskItem);
-          }
-        }
-      }
     }
   }
 
-  const summary = buildMinutesSummary({
+  const tasks = mergeTasksFromEntries(entries, previous ?? { tasks: [] }, matcher, defaultUnassigned);
+  const finalDiscussion = previous && isEdited('discussionPoints')
+    ? mergeEditedPoints(previous.discussionPoints, discussionPoints, MAX_DISCUSSION_ITEMS)
+    : discussionPoints;
+  const finalDecisions = previous && isEdited('decisions')
+    ? mergeEditedPoints(previous.decisions, decisions, MAX_DECISION_ITEMS)
+    : decisions;
+
+  const summary = previous && isEdited('summary') ? previous.summary : buildMinutesSummary({
     lang,
     entryCount: entries.length,
     speakers: speakersInOrder,
-    decisionCount: decisions.length,
+    decisionCount: finalDecisions.length,
     tasks,
   });
 
   return {
     title,
     summary,
-    discussionPoints,
-    decisions,
+    discussionPoints: finalDiscussion,
+    decisions: finalDecisions,
     tasks,
     generatedAt: nowMs,
     updatedAt: nowMs,
     ...(options.updatedBy ? { updatedBy: sanitizeSpeakerName(options.updatedBy) } : {}),
+    ...(previous?.editedSections ? { editedSections: previous.editedSections } : {}),
+    ...(previous?.dismissedTasks ? { dismissedTasks: previous.dismissedTasks } : {}),
   };
+}
+
+export function isUnassigned(assignee: string): boolean {
+  return !assignee.trim() || assignee === DEFAULT_UNASSIGNED_VI || assignee === DEFAULT_UNASSIGNED_EN;
 }
 
 function buildMinutesSummary(params: {
@@ -1140,7 +1807,9 @@ function buildMinutesSummary(params: {
       : lang === 'en-US'
         ? 'room participants'
         : 'các thành viên trong phòng';
-  const uniqueAssignees = Array.from(new Set(tasks.map((t) => t.assignee).filter(Boolean)));
+  const uniqueAssignees = Array.from(
+    new Set(tasks.map((t) => t.assignee).filter((name) => name && !isUnassigned(name)))
+  );
 
   if (lang === 'en-US') {
     const s1 = `The meeting involved ${speakerLabel} across ${entryCount} discussion ${entryCount === 1 ? 'turn' : 'turns'}.`;
@@ -1205,7 +1874,8 @@ export function applyMeetingEntryAdd(
   current: RoomMeetingNotesState | undefined | null,
   caller: { userId: string; nickname: string },
   payload: unknown,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  participants: Array<{ nickname: string }> = []
 ):
   | {
       ok: true;
@@ -1268,9 +1938,17 @@ export function applyMeetingEntryAdd(
   };
 
   const nextEntries = [...base.entries, entry].slice(-MAX_MEETING_ENTRIES);
+  // Assignments show up as they are spoken; the rest of the minutes waits for "generate".
+  const tasks = mergeTasksFromEntries(
+    [entry],
+    base.minutes,
+    buildParticipantMatcher(participants, nextEntries),
+    base.lang === 'en-US' ? DEFAULT_UNASSIGNED_EN : DEFAULT_UNASSIGNED_VI
+  );
   const next: RoomMeetingNotesState = {
     ...base,
     entries: nextEntries,
+    minutes: { ...base.minutes, tasks },
   };
 
   return {
@@ -1297,7 +1975,7 @@ export function applyMeetingStop(
     nextMinutes = generateMeetingMinutesFromTranscript(base.entries, participants, {
       lang: base.lang,
       roomTitle: base.minutes.title,
-      existingTasks: base.minutes.tasks,
+      previous: base.minutes,
       nowMs,
       updatedBy: actor,
     });
@@ -1333,7 +2011,7 @@ export function applyMeetingGenerate(
   const nextMinutes = generateMeetingMinutesFromTranscript(base.entries, participants, {
     lang: base.lang,
     roomTitle: base.minutes.title,
-    existingTasks: base.minutes.tasks,
+    previous: base.minutes,
     nowMs,
     updatedBy: actor,
   });
@@ -1411,6 +2089,7 @@ export function applyMeetingMinutesUpdate(
         typeof t.sourceEntryId === 'string' && t.sourceEntryId.trim()
           ? t.sourceEntryId.trim().slice(0, 64)
           : undefined;
+      const originKey = cleanSingleLine(t.originKey, MAX_TASK_ORIGIN_CHARS);
 
       sanitizedTasks.push({
         id,
@@ -1419,10 +2098,34 @@ export function applyMeetingMinutesUpdate(
         dueDate,
         status,
         ...(sourceEntryId ? { sourceEntryId } : {}),
+        ...(originKey ? { originKey } : {}),
       });
     }
-    nextMinutes.tasks = sanitizedTasks;
+    if (Array.isArray(raw.touchedTaskIds)) {
+      const touched = new Set(raw.touchedTaskIds.filter((id): id is string => typeof id === 'string'));
+      const incoming = new Map(sanitizedTasks.filter(({ id }) => touched.has(id)).map((task) => [task.id, task]));
+      const dismissed: Record<string, number> = { ...base.minutes.dismissedTasks };
+      const merged: MeetingTaskItem[] = [];
+      for (const task of base.minutes.tasks) {
+        const replacement = incoming.get(task.id);
+        incoming.delete(task.id);
+        if (replacement) merged.push(replacement);
+        else if (!touched.has(task.id)) merged.push(task);
+        else if (task.originKey) dismissed[task.originKey] = nowMs;
+      }
+      nextMinutes.tasks = [...merged, ...incoming.values()].slice(0, MAX_MEETING_TASKS);
+      nextMinutes.dismissedTasks = dismissed;
+    } else {
+      nextMinutes.tasks = sanitizedTasks;
+    }
   }
+
+  const edited = new Set(base.minutes.editedSections);
+  for (const section of EDITABLE_SECTIONS) {
+    if (nextMinutes[section].length === 0) edited.delete(section);
+    else if (JSON.stringify(nextMinutes[section]) !== JSON.stringify(base.minutes[section])) edited.add(section);
+  }
+  nextMinutes.editedSections = [...edited];
 
   nextMinutes.updatedAt = nowMs;
   nextMinutes.updatedBy = sanitizeSpeakerName(caller.nickname);

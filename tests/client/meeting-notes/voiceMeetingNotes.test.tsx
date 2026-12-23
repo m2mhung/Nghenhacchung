@@ -12,6 +12,7 @@ import { CommsPanel } from '../../../src/client/features/comms/CommsPanel.js';
 import {
   getSpeechRecognitionConstructor,
   SPEECH_LANG_UNSUPPORTED_NOTICE,
+  SPEECH_NO_MIC_NOTICE,
   SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE,
   useVoiceMeetingRecorder,
   type WebSpeechErrorEventLike,
@@ -449,14 +450,12 @@ describe('T-28 — Voice-Chat Web Speech Recorder, Privacy Banner, Editable Meet
       });
       expect(blockedHook.result.current.degradedNotice).toBeNull();
 
-      // 'audio-capture' blocks retries and displays degraded notice
+      // 'audio-capture' means there is no microphone: blocks retries and says so
       act(() => {
         firstRec.emitError('audio-capture');
       });
       expect(blockedHook.result.current.isListening).toBe(false);
-      expect(blockedHook.result.current.degradedNotice).toBe(
-        SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE
-      );
+      expect(blockedHook.result.current.degradedNotice).toBe(SPEECH_NO_MIC_NOTICE);
 
       act(() => {
         vi.advanceTimersByTime(1000);
@@ -714,9 +713,11 @@ describe('T-28 — Voice-Chat Web Speech Recorder, Privacy Banner, Editable Meet
       expect(modal.parentElement?.parentElement).toBe(document.body);
 
       // Verify auto-generated summary, decision, and 2 extracted tasks assigned to Lan
-      expect(
-        (screen.getByTestId('minutes-summary-input') as HTMLTextAreaElement).value
-      ).toContain('Minh, Lan');
+      await waitFor(() => {
+        expect(
+          (screen.getByTestId('minutes-summary-input') as HTMLTextAreaElement).value
+        ).toContain('Minh, Lan');
+      });
       expect(
         (screen.getByTestId('minutes-decisions-input') as HTMLTextAreaElement).value
       ).toMatch(/chốt ra mắt tính năng mới/i);

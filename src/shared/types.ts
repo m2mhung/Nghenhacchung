@@ -219,7 +219,11 @@ export interface MeetingTaskItem {
   dueDate: string;
   status: MeetingTaskStatus;
   sourceEntryId?: string;
+  /** `assignee::title` as first heard, so edits survive regenerating the minutes. */
+  originKey?: string;
 }
+
+export type MeetingEditableSection = 'summary' | 'discussionPoints' | 'decisions';
 
 export interface MeetingMinutesDocument {
   title: string;
@@ -230,6 +234,10 @@ export interface MeetingMinutesDocument {
   generatedAt: number | null;
   updatedAt: number | null;
   updatedBy?: string;
+  /** Sections someone typed into; regenerating must not overwrite them. */
+  editedSections?: MeetingEditableSection[];
+  /** `originKey` → when it was deleted, so earlier speech does not bring the task back. */
+  dismissedTasks?: Record<string, number>;
 }
 
 export interface RoomMeetingNotesState {
@@ -630,6 +638,11 @@ export interface MeetingMinutesUpdatePayload {
   discussionPoints?: string[];
   decisions?: string[];
   tasks?: MeetingTaskItem[];
+  /**
+   * When present, only these tasks change (missing from `tasks` = deleted) and every other task
+   * keeps the room's copy, so two people editing at once do not undo each other.
+   */
+  touchedTaskIds?: string[];
 }
 
 export interface MeetingActionAck {

@@ -6,6 +6,20 @@ import { decodeMediaFileToPcm16kChunks, startMediaStreamPcm16kCapture } from './
 import { getStoredOfflineModelReadyMeta } from './offlineNotesStore.js';
 import { offlineWhisperEngine } from './offlineWhisperEngine.js';
 
+const SPEECH_SERVICE_RETRY_MS = 15_000;
+export const SPEECH_SERVICE_UNREACHABLE_NOTICE =
+  'Không kết nối được dịch vụ nhận diện giọng nói — đang tự thử lại. Bạn có thể tải gói AI Offline để ghi ngay, hoặc nhập ghi chú bên dưới.';
+
+export const ENTRY_NOT_SAVED_NOTICE =
+  'Câu vừa nói chưa lưu được vào biên bản. Hãy kiểm tra kết nối, rồi nói lại hoặc gõ ghi chú.';
+export const MIC_SILENT_NOTICE =
+  'Micro đang mở nhưng không có tiếng. Hãy kiểm tra xem đã chọn đúng micro và micro có bị tắt tiếng không.';
+const ENTRY_RETRIES = 3;
+const ENTRY_RETRY_MS = 2000;
+const MIC_SILENT_MS = 12_000;
+/** Even a quiet room is louder than this; a muted or wrong device is not. */
+const DEAD_MIC_RMS = 0.0004;
+
 export type MeetingCaptureMode = 'voice-mic' | 'offline-mic' | 'livestream-tab';
 type Action = () => Promise<MeetingActionAck | void> | void;
 type CaptureSession = {
@@ -36,6 +50,8 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
   const [activeMode, setActiveMode] = useState<CaptureSession['mode'] | null>(null);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [speechNetworkFailed, setSpeechNetworkFailed] = useState(false);
+  // Outside Voice Chat only the person who asks for it is recorded, never the whole room.
+  const [recordsAlone, setRecordsAlone] = useState(false);
   const [captureNotice, setCaptureNotice] = useState<string | null>(null);
   const [noTabAudio, setNoTabAudio] = useState(false);
   const [modelStatus, setModelStatus] = useState(() =>
@@ -51,6 +67,7 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
   const mounted = useRef(false);
   const canCaptureTab = detectPlatformCapabilities().canCaptureTabAudio;
   const speechSupported = Boolean(getSpeechRecognitionConstructor());
+  const usesOwnMic = options.inVoice || recordsAlone;
   const effectiveMode = mode === 'voice-mic' && (!online || !speechSupported || speechNetworkFailed)
     ? 'offline-mic' : mode;
 
@@ -77,14 +94,33 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
     }
   }
 
+  /** After a dropped connection the room refuses entries until it has let this person back in. */
+  async function saveEntry(entry: MeetingEntryAddPayload, retries = ENTRY_RETRIES) {
+    let ack = await latest.current.onTranscriptEntry(entry);
+    for (let left = retries; ack?.ok === false && left > 0; left -= 1) {
+      await new Promise((resolve) => { window.setTimeout(resolve, ENTRY_RETRY_MS); });
+      if (!mounted.current || !latest.current.isRecording) break;
+      ack = await latest.current.onTranscriptEntry(entry);
+    }
+    if (!mounted.current) return;
+    if (ack?.ok === false) setCaptureNotice(ENTRY_NOT_SAVED_NOTICE);
+    else setCaptureNotice((notice) => (notice === ENTRY_NOT_SAVED_NOTICE ? null : notice));
+  }
+
   async function stopCapture(discard = false) {
+    const unfinished = speech.takeInterim();
+    const lastSentence = unfinished && !discard
+      ? saveEntry({ text: unfinished, source: 'speech' }, 0) : undefined;
+    // Detach before any await: the caller may start another source right away.
     const session = live.current;
-    if (!session) return;
-    live.current = null;
-    session.discard = discard;
-    if (mounted.current) setActiveMode(null);
-    await session.release?.(discard);
-    if (!discard) await session.pending;
+    if (session) {
+      live.current = null;
+      session.discard = discard;
+      if (mounted.current) setActiveMode(null);
+      await session.release?.(discard);
+      if (!discard) await session.pending;
+    }
+    await lastSentence;
   }
 
   async function startCapture(target: CaptureSession['mode'], startMeeting: boolean) {
@@ -131,7 +167,17 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
       const lang = latest.current.lang;
       const eligible = () => !session.discard && !latest.current.isSleeping &&
         (target !== 'offline-mic' || !latest.current.inVoice || !latest.current.isMuted);
+      let lastSoundAt = Date.now();
       const recorder = startMediaStreamPcm16kCapture(new MediaStream([audio]), {
+        onAudioLevel: (rms) => {
+          if (target !== 'offline-mic' || !mounted.current) return;
+          if (rms > DEAD_MIC_RMS) {
+            lastSoundAt = Date.now();
+            setCaptureNotice((notice) => (notice === MIC_SILENT_NOTICE ? null : notice));
+          } else if (Date.now() - lastSoundAt > MIC_SILENT_MS) {
+            setCaptureNotice((notice) => notice ?? MIC_SILENT_NOTICE);
+          }
+        },
         onChunk: (chunk) => {
           if (!eligible()) return;
           session.pending = session.pending.then(async () => {
@@ -139,7 +185,7 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
             if (ack?.ok === false || !(await model) || !eligible()) return;
             const text = await offlineWhisperEngine.transcribePcm16k({ ...chunk, lang });
             if (text && eligible()) {
-              await latest.current.onTranscriptEntry(target === 'livestream-tab'
+              await saveEntry(target === 'livestream-tab'
                 ? { text, source: 'livestream', speakerName: '📺 Live Stream' }
                 : { text, source: 'offline-mic' });
             }
@@ -182,14 +228,19 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
 
   const speech = useVoiceMeetingRecorder({
     ...options,
+    inVoice: usesOwnMic,
+    isMuted: options.inVoice && options.isMuted,
     isRecording: options.isRecording && effectiveMode === 'voice-mic',
-    onFinalTranscript: (text) => { void latest.current.onTranscriptEntry({ text, source: 'speech' }); },
+    onFinalTranscript: (text) => { void saveEntry({ text, source: 'speech' }); },
     onNetworkError: () => setSpeechNetworkFailed(true),
   });
 
   useEffect(() => {
     mounted.current = true;
-    const update = () => setOnline(navigator.onLine);
+    const update = () => {
+      setOnline(navigator.onLine);
+      if (navigator.onLine) setSpeechNetworkFailed(false);
+    };
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     return () => {
@@ -201,16 +252,42 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
     };
   }, []);
 
+  // Leaving Voice Chat, or the end of the recording, also ends recording alone.
+  const wasInVoice = useRef(options.inVoice);
+  const wasRecording = useRef(options.isRecording);
+  useEffect(() => {
+    const left = wasInVoice.current && !options.inVoice;
+    const ended = wasRecording.current && !options.isRecording;
+    wasInVoice.current = options.inVoice;
+    wasRecording.current = options.isRecording;
+    if (left || ended) setRecordsAlone(false);
+  }, [options.inVoice, options.isRecording]);
+
+  // Web Speech changes the phone's audio route just like a call does, so give music its route back.
+  const speechAlone = recordsAlone && !options.inVoice && options.isRecording && effectiveMode === 'voice-mic';
+  useEffect(() => {
+    if (!speechAlone) return;
+    return () => {
+      void recoverPlatformAudioAfterVoiceExit({ isStillInVoice: () => latest.current.inVoice });
+    };
+  }, [speechAlone]);
+
+  useEffect(() => {
+    if (!speechNetworkFailed || !options.isRecording || modelStatus === 'ready') return;
+    const timer = window.setTimeout(() => setSpeechNetworkFailed(false), SPEECH_SERVICE_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [speechNetworkFailed, options.isRecording, modelStatus]);
+
   useEffect(() => {
     if (options.isSleeping || (live.current?.mode === 'offline-mic' && options.inVoice && options.isMuted)) {
       void stopCapture(true);
     } else if (options.isRecording && effectiveMode === 'offline-mic' &&
-      (options.inVoice || options.standalone || mode === 'offline-mic') && modelStatus === 'ready') {
+      (usesOwnMic || options.standalone || mode === 'offline-mic') && modelStatus === 'ready') {
       void startCapture('offline-mic', false);
     } else if (!options.isRecording && activeMode) {
       void stopCapture(true);
     }
-  }, [options.isRecording, options.inVoice, options.isMuted, options.isSleeping, effectiveMode, modelStatus]);
+  }, [options.isRecording, usesOwnMic, options.isMuted, options.isSleeping, effectiveMode, modelStatus]);
 
   function selectMode(next: MeetingCaptureMode) {
     if (next === mode) return;
@@ -221,12 +298,21 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
     setMode(next);
   }
 
-  function start(next = effectiveMode) {
-    if (next === 'offline-mic' && mode === 'voice-mic' && !latest.current.standalone &&
-      (!latest.current.inVoice || modelStatus !== 'ready')) return latest.current.onStart();
-    selectMode(next);
-    if (next === 'voice-mic') return latest.current.onStart();
-    return startCapture(next, true);
+  async function start(next = effectiveMode) {
+    const { standalone, inVoice, isRecording, onStart } = latest.current;
+    const speechFallback = next === 'offline-mic' && mode === 'voice-mic' && !standalone &&
+      (!inVoice || modelStatus !== 'ready');
+    if (!speechFallback) selectMode(next);
+    if (next !== 'voice-mic' && !speechFallback) return startCapture(next, true);
+    setSpeechNetworkFailed(false);
+    speech.retry();
+    if (!inVoice) setRecordsAlone(true);
+    // Joining a recording someone else started must not restart it under this person's name.
+    if (isRecording) return;
+    const ack = await onStart();
+    // Otherwise a recording someone else starts later would open this mic unasked.
+    if (ack?.ok === false) setRecordsAlone(false);
+    return ack;
   }
 
   async function transcribeAudioVideoFile(file: File) {
@@ -269,8 +355,13 @@ export function useMultiSourceMeetingCapture(options: CaptureOptions) {
 
   return {
     ...speech,
-    degradedNotice: options.isRecording && options.inVoice && mode === 'voice-mic' && !speechSupported &&
-      modelStatus !== 'ready' ? SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE : speech.degradedNotice,
+    degradedNotice: options.isRecording && usesOwnMic && mode === 'voice-mic' &&
+      effectiveMode === 'offline-mic' && modelStatus !== 'ready'
+      ? speechSupported ? SPEECH_SERVICE_UNREACHABLE_NOTICE : SPEECH_UNSUPPORTED_OR_BLOCKED_NOTICE
+      : speech.degradedNotice,
+    usesOwnMic,
+    isMuted: options.inVoice && options.isMuted,
+    lang: options.lang,
     mode, activeMode, canCaptureTab, online, noTabAudio, captureNotice,
     modelStatus, modelProgressPct, modelError, downloadOfflineModel, fileProgress,
     selectMode, start, stopCapture, transcribeAudioVideoFile,

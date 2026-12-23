@@ -379,18 +379,6 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
     [effectiveMeetingNotes.isRecording, handleStartMeeting]
   );
 
-  const handleFinalSpeechTranscript = useCallback(
-    (finalText: string) => {
-      const cleaned = finalText.trim();
-      if (!cleaned) return;
-      void handleAddMeetingEntry({
-        text: cleaned,
-        source: 'speech',
-      });
-    },
-    [handleAddMeetingEntry]
-  );
-
   const capture = useMultiSourceMeetingCapture({
     isRecording: effectiveMeetingNotes.isRecording,
     lang: effectiveMeetingNotes.isRecording ? effectiveMeetingNotes.lang : selectedLang,
@@ -399,9 +387,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
     isSleeping,
     onStart: handleStartMeeting,
     onStop: handleStopMeeting,
-    onTranscriptEntry: (entry) => entry.source === 'speech'
-      ? handleFinalSpeechTranscript(entry.text)
-      : handleAddMeetingEntry(entry),
+    onTranscriptEntry: handleAddMeetingEntry,
     onAutoGenerateMinutes: handleGenerateMeetingMinutes,
   });
 
@@ -638,14 +624,16 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
         meetingNotesSlot={
           <MeetingNotesStrip
             meetingNotes={effectiveMeetingNotes}
-            inVoice={voice.inVoice}
-            isMuted={voice.isMuted}
+            inVoice={capture.usesOwnMic}
+            isMuted={capture.isMuted}
             isListening={capture.isListening}
             interimText={capture.interimText}
             degradedNotice={capture.degradedNotice}
             localSpeakerName={localDisplayName}
             isBusy={meetingBusy}
             livestreamActive={capture.activeMode === 'livestream-tab'}
+            offlineMicActive={capture.activeMode === 'offline-mic'}
+            onRecordMyself={() => void capture.start('voice-mic')}
             onStartLivestream={capture.canCaptureTab ? () => void capture.start('livestream-tab') : undefined}
             captureFeedback={!meetingModalOpen && <MeetingCaptureNotice capture={capture} /> }
             onStartRecording={() => {
@@ -664,7 +652,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
         }
       />
 
-      <div className="flex shrink-0 flex-wrap gap-2">
+      <div data-testid="comms-tools" className="comms-tools flex shrink-0 flex-wrap gap-2">
         {!boardOpen && <VideoControls video={video} />}
         <WhiteboardRoom key={room?.roomId} comms={{
           video, onBoardOpen: setBoardOpen, messages: mergedMessages, floatingReactions, shareTeamFile,

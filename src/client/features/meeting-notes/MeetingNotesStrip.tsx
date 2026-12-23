@@ -1,9 +1,11 @@
 import React from 'react';
 import type { RoomMeetingNotesState } from '../../../shared/types.js';
 import { t } from '../../i18n/index.js';
+import { getCaptureStatusText } from './captureStatus.js';
 
 export interface MeetingNotesStripProps {
   meetingNotes: RoomMeetingNotesState;
+  /** In Voice Chat, or recording alone at their own request. */
   inVoice: boolean;
   isMuted: boolean;
   isListening: boolean;
@@ -12,6 +14,8 @@ export interface MeetingNotesStripProps {
   localSpeakerName: string;
   isBusy?: boolean;
   livestreamActive?: boolean;
+  offlineMicActive?: boolean;
+  onRecordMyself?: () => void;
   onStartLivestream?: () => void;
   captureFeedback?: React.ReactNode;
   onStartRecording: () => void;
@@ -37,6 +41,8 @@ export function MeetingNotesStrip({
   localSpeakerName,
   isBusy = false,
   livestreamActive,
+  offlineMicActive,
+  onRecordMyself,
   onStartLivestream,
   captureFeedback,
   onStartRecording,
@@ -49,22 +55,9 @@ export function MeetingNotesStrip({
   const hasCounts = entryCount > 0 || taskCount > 0;
   const latestEntry = entryCount > 0 ? entries[entryCount - 1] : null;
 
-  let captureStatusText: string;
-  if (livestreamActive) {
-    captureStatusText = t('📺 Đang nghe & chép lời Tab / Live Stream');
-  } else if (!inVoice) {
-    captureStatusText = t(
-      '💬 Tham gia Voice Chat để ghi giọng nói, hoặc mở Biên bản để gõ ghi chú'
-    );
-  } else if (isMuted) {
-    captureStatusText = t('🔇 Mic đang tắt — tạm dừng ghi lời bạn');
-  } else if (degradedNotice) {
-    captureStatusText = t(degradedNotice);
-  } else if (isListening) {
-    captureStatusText = `${t('🎙 Đang ghi lời bạn nói')} (${lang})`;
-  } else {
-    captureStatusText = `${t('🎙 Sẵn sàng ghi lời bạn nói')} (${lang})`;
-  }
+  const captureStatusText = getCaptureStatusText({
+    livestreamActive, offlineMicActive, usesOwnMic: inVoice, isMuted, isListening, degradedNotice, lang,
+  });
 
   return (
     <div className="flex min-w-0 flex-col gap-2 border-t border-slate-800/80 pt-2.5">
@@ -79,7 +72,7 @@ export function MeetingNotesStrip({
           className={`inline-flex min-h-[40px] min-w-0 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
             isRecording
               ? 'w-full border-rose-400/60 bg-rose-600 text-white shadow-md shadow-rose-600/25 hover:bg-rose-700 sm:w-auto sm:flex-1'
-              : 'flex-1 border-indigo-500/45 bg-slate-900 text-slate-100 hover:border-indigo-400/70 hover:bg-slate-800'
+              : 'min-w-[8.5rem] flex-1 border-indigo-500/45 bg-slate-900 text-slate-100 hover:border-indigo-400/70 hover:bg-slate-800'
           }`}
         >
           {isRecording ? (
@@ -113,19 +106,19 @@ export function MeetingNotesStrip({
             </span>
           )}
         </button>
-      </div>
 
-      {onStartLivestream && !livestreamActive && (
-        <button
-          type="button"
-          data-testid="meeting-livestream-record-btn"
-          onClick={onStartLivestream}
-          disabled={isBusy}
-          className="min-h-[40px] self-start rounded-xl border border-indigo-400/60 bg-indigo-950 px-3 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-300"
-        >
-          {t('📺 Ghi chú Tab / Live')}
-        </button>
-      )}
+        {onStartLivestream && !livestreamActive && (
+          <button
+            type="button"
+            data-testid="meeting-livestream-record-btn"
+            onClick={onStartLivestream}
+            disabled={isBusy}
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center whitespace-nowrap rounded-xl border border-indigo-400/60 bg-indigo-950 px-3 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-300"
+          >
+            {t('📺 Ghi chú Tab / Live')}
+          </button>
+        )}
+      </div>
       {captureFeedback}
 
       {/* Room-Wide Unmistakable Privacy Banner whenever recording is active */}
@@ -152,6 +145,16 @@ export function MeetingNotesStrip({
           >
             {captureStatusText}
           </div>
+          {onRecordMyself && !inVoice && !livestreamActive && !offlineMicActive && (
+            <button
+              type="button"
+              data-testid="meeting-record-myself-btn"
+              onClick={onRecordMyself}
+              className="min-h-[40px] cursor-pointer touch-manipulation self-start rounded-xl border border-rose-300/50 bg-slate-950/70 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-rose-200"
+            >
+              {t('🎙 Ghi lời tôi')}
+            </button>
+          )}
 
           {interimText ? (
             <div

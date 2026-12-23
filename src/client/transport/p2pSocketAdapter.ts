@@ -2921,7 +2921,8 @@ export class P2PRoomCoordinator {
       this.state.meetingNotes,
       { userId: caller.userId, nickname: caller.nickname },
       payload,
-      this.nowFn()
+      this.nowFn(),
+      this.getParticipantsList()
     );
     if (!res.ok) return res;
 

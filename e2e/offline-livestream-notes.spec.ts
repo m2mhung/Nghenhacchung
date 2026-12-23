@@ -108,8 +108,10 @@ test('true offline reload, local WAV transcription, persistence, and Markdown ex
     name: 'dao-tao.wav', mimeType: 'audio/wav', buffer: wavFixture(),
   });
   await expect(page.getByTestId('meeting-file-progress')).toBeVisible();
-  await expect(page.getByTestId('task-assignee-input-1')).toHaveValue('Hùng');
-  await expect(page.getByTestId('task-due-input-1')).toHaveValue(/thứ 3/i);
+  // "đào tạo nội bộ" is not a task for a person called "dao-tao.wav".
+  await expect(page.getByTestId('task-assignee-input-0')).toHaveValue('Hùng');
+  await expect(page.getByTestId('task-due-input-0')).toHaveValue(/thứ 3/i);
+  await expect(page.getByTestId('task-row-1')).toHaveCount(0);
   await expect(page.getByTestId('minutes-decisions-input')).toHaveValue(/lịch đào tạo/i);
   await page.getByTestId('meeting-tab-transcript').click();
   await expect(page.getByTestId('transcript-entry-item')).toContainText('📁 File ghi âm');
@@ -117,7 +119,7 @@ test('true offline reload, local WAV transcription, persistence, and Markdown ex
   await page.reload();
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByTestId('open-offline-notes-btn').click();
-  await expect(page.getByTestId('task-assignee-input-1')).toHaveValue('Hùng');
+  await expect(page.getByTestId('task-assignee-input-0')).toHaveValue('Hùng');
   await page.getByTestId('meeting-copy-md-btn').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(fileTranscript);
   await page.getByTestId('meeting-tab-transcript').click();
