@@ -10,13 +10,15 @@ import {
 } from '../../../src/client/context/RoomContext';
 import type { RoomSnapshot } from '../../../src/shared/types';
 
+let inVoice = true;
+
 vi.mock('../../../src/client/features/comms/useVoiceChat.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../../src/client/features/comms/useVoiceChat.js')>();
   return {
     ...original,
     useVoiceChat: () => ({
       ...original.useVoiceChat(),
-      inVoice: true,
+      inVoice,
       voiceDspEnabled: true,
       voiceDspMode: 'wasm-worklet',
     }),
@@ -105,6 +107,8 @@ describe('Active voice chat and room utilities', () => {
   });
 
   afterEach(() => {
+    inVoice = true;
+    vi.unstubAllGlobals();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -118,6 +122,26 @@ describe('Active voice chat and room utilities', () => {
     render(<RoomContext.Provider value={buildRoomCtx(room)}><App /></RoomContext.Provider>);
   }
 
+  it('groups idle voice, mixer, broadcasts, workspace and minutes without duplicate actions', () => {
+    inVoice = false;
+    vi.stubGlobal('navigator', { userAgent: 'Desktop', mediaDevices: { getDisplayMedia: vi.fn() } });
+    renderRoom();
+    const group = (id: string, ...children: string[]) => {
+      const row = screen.getByTestId(id);
+      for (const child of children) expect(row).toContainElement(screen.getByTestId(child));
+      return row;
+    };
+    expect(screen.getByTestId('comms-panel-header')).toBeVisible();
+    expect(group('voice-primary-row', 'voice-join-btn', 'voice-dsp-toggle-btn')).toHaveClass('flex-nowrap');
+    expect(group('voice-mixer-row', 'voice-volume-slider', 'auto-duck-toggle')).toHaveClass('sm:flex-nowrap');
+    group('comms-tools', 'comms-media-row', 'comms-workspace-row', 'meeting-record-toggle-btn',
+      'meeting-open-modal-btn', 'meeting-livestream-record-btn');
+    group('comms-media-row', 'toggle-camera-btn', 'toggle-screen-share-btn', 'share-tab-audio-btn');
+    const workspace = screen.getByTestId('comms-workspace-row');
+    expect(workspace).toHaveTextContent('Bảng trắng');
+    expect(workspace).toHaveTextContent('Kho file');
+  });
+
   it('reserves chat space below three participants, WASM voice and meeting controls', () => {
     renderRoom();
     const panel = screen.getByTestId('comms-panel');
@@ -125,6 +149,11 @@ describe('Active voice chat and room utilities', () => {
     expect(panel).not.toHaveClass('h-full');
     expect(panel).not.toHaveClass('overflow-hidden');
     expect(screen.getByTestId('online-count')).toHaveTextContent('3');
+    const controls = screen.getByTestId('voice-mute-btn').parentElement;
+    expect(controls).toHaveClass('grid-cols-3');
+    expect(controls).toContainElement(screen.getByTestId('voice-deafen-btn'));
+    expect(controls).toContainElement(screen.getByTestId('voice-dsp-toggle-btn'));
+    expect(screen.getByTestId('voice-dsp-status')).toBeVisible();
     expect(screen.getByTestId('voice-dsp-status')).toHaveTextContent('Rust WASM');
     expect(screen.getByTestId('meeting-open-modal-btn')).toBeVisible();
     const list = screen.getByTestId('chat-message-list');
