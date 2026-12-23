@@ -104,10 +104,19 @@ it('keeps the drawing canvas and split chat mounted while sharing and collapsing
   vi.stubGlobal('innerWidth', 1536);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
     new Proxy({}, { get: () => vi.fn() }) as CanvasRenderingContext2D);
-  const video = fixture();
-  render(<WhiteboardModal open onClose={vi.fn()} comms={{
+  const video = { ...fixture(), pin: 'me' };
+  const close = vi.fn();
+  render(<WhiteboardModal open onClose={close} comms={{
     video, messages: [], onSendMessage: vi.fn(), onSendReaction: vi.fn(),
   }} />);
+  const pinned = get('pinned-camera-video');
+  click('video-zoom-3x');
+  click('video-fullscreen-btn');
+  expect(get('video-fullscreen-btn').textContent).toContain('Thoát Full');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(close).not.toHaveBeenCalled();
+  expect(get('video-zoom-viewport').dataset.fullView).toBe('false');
+  expect(get('pinned-camera-video')).toBe(pinned);
   const canvas = get('whiteboard-canvas');
   const chat = get('whiteboard-chat-input');
   click('whiteboard-toggle-screen-btn');
@@ -115,4 +124,43 @@ it('keeps the drawing canvas and split chat mounted while sharing and collapsing
   click('video-collapse-btn');
   expect(get('whiteboard-canvas')).toBe(canvas);
   expect(get('whiteboard-chat-input')).toBe(chat);
+});
+
+it('clamps pan across zoom steps and resets on target changes without replacing the feed', () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  const v = fixture();
+  const video = { ...v, videoState: { ...v.videoState, screenShare: share } };
+  const { rerender } = render(<VideoStageDock video={video} />);
+  const feed = get('screen-share-video');
+  const view = get('video-zoom-viewport');
+  const transform = () => get('video-zoom-content').style.transform;
+  for (const level of [1, 2, 3, 4]) {
+    click('video-zoom-' + level + 'x');
+    expect(transform()).toContain('scale(' + level + ')');
+  }
+  fireEvent.pointerDown(view, { clientX: 10, clientY: 10 });
+  fireEvent.pointerMove(view, { clientX: 1000, clientY: -1000 });
+  fireEvent.pointerUp(view);
+  expect(transform()).toContain('480px, -270px');
+  click('video-zoom-2x');
+  expect(transform()).toContain('160px, -90px');
+  expect(get('video-zoom-reset-pill').textContent).toContain('Đặt lại 1x');
+  click('video-zoom-reset-pill');
+  expect(transform()).toBe('translate3d(0px, 0px, 0) scale(1)');
+  fireEvent.doubleClick(view);
+  expect(view.dataset.zoom).toBe('2');
+  fireEvent.doubleClick(view);
+  expect(view.dataset.zoom).toBe('1');
+  fireEvent.wheel(view, { deltaY: -1 });
+  expect(view.dataset.zoom).toBe('1');
+  fireEvent.wheel(view, { deltaY: -1, ctrlKey: true });
+  expect(view.dataset.zoom).toBe('2');
+  click('video-fullscreen-btn');
+  expect(get('screen-share-video')).toBe(feed);
+  fireEvent.wheel(view, { deltaY: -1 });
+  expect(view.dataset.zoom).toBe('3');
+  click('video-fullscreen-btn');
+  expect(get('screen-share-video')).toBe(feed);
+  rerender(<VideoStageDock video={{ ...video, pin: 'me' }} />);
+  expect(view.dataset.zoom).toBe('1');
 });
