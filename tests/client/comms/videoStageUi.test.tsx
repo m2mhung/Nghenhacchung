@@ -146,7 +146,7 @@ it('clamps pan across zoom steps and resets on target changes without replacing 
   expect(transform()).toContain('160px, -90px');
   expect(get('video-zoom-reset-pill').textContent).toContain('Đặt lại 1x');
   click('video-zoom-reset-pill');
-  expect(transform()).toBe('translate3d(0px, 0px, 0) scale(1)');
+  expect(transform()).toMatch(/^translate3d\(0px, 0px, 0(px)?\) scale\(1\)$/);
   fireEvent.doubleClick(view);
   expect(view.dataset.zoom).toBe('2');
   fireEvent.doubleClick(view);

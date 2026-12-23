@@ -133,21 +133,25 @@ export function VideoStageDock({ video: v, board }: Props) {
     };
   }, [target, collapsed, zoom, isFullView, board]);
 
+  // Register before the whiteboard's window capture listener, even when Full opens later.
+  React.useLayoutEffect(() => {
+    function escape(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || stage.current?.dataset.fullView !== 'true') return;
+      e.stopImmediatePropagation();
+      setFull(false);
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, []);
+
   useEffect(() => {
     if (!isFullView) return;
     const root = section.current;
-    function escape(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setFull(false);
-    }
     function sync() {
       if (document.fullscreenElement !== root) setFull(false);
     }
-    window.addEventListener('keydown', escape, true);
     document.addEventListener('fullscreenchange', sync);
     return () => {
-      window.removeEventListener('keydown', escape, true);
       document.removeEventListener('fullscreenchange', sync);
       if (root && document.fullscreenElement === root) void document.exitFullscreen?.()?.catch(() => {});
     };
