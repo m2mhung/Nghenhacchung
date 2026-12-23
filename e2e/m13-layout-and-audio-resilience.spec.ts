@@ -45,7 +45,54 @@ async function enter(page: Page, name = 'Hưng', invite?: string) {
   return (await room.innerText()).trim();
 }
 
-for (const [width, height] of [[1536, 864], [1280, 768]]) {
+test('Studio geometry with camera and populated minutes from 375 to 1920px', async ({ page }) => {
+  const errors = monitor([page]);
+  await enter(page);
+  const byId = (id: string) => page.getByTestId(id);
+  const box = async (id: string) => {
+    await expect(byId(id)).toBeVisible();
+    return (await byId(id).boundingBox())!;
+  };
+  const aligned = async (tolerance: number, ...ids: string[]) => {
+    const boxes = await Promise.all(ids.map(box));
+    const centers = boxes.map(b => b.y + b.height / 2);
+    expect(Math.max(...centers) - Math.min(...centers), ids.join(', ')).toBeLessThanOrEqual(tolerance);
+    boxes.slice(1).forEach((b, i) => expect(boxes[i].x + boxes[i].width).toBeLessThanOrEqual(b.x + 0.1));
+  };
+  await byId('meeting-open-modal-btn').click();
+  for (let i = 0; i < 7; i++) {
+    await byId('meeting-manual-note-input').fill(i ? `Bản thu số ${i}` : 'Giao cho Lan chuẩn bị tài liệu hướng dẫn trước thứ 6.');
+    await byId('meeting-manual-note-submit').click();
+    await expect(byId('meeting-manual-note-input')).toHaveValue('');
+  }
+  await byId('meeting-generate-btn').click();
+  await expect(byId('task-row-0')).toBeVisible();
+  await byId('meeting-modal-close-btn').click();
+  await expect(byId('meeting-counts-badge')).toHaveText('7 mục · 1 việc');
+  await byId('toggle-camera-btn').click();
+  await expect(byId('flip-camera-btn')).toBeVisible();
+  for (const [width, height] of [[1536, 864], [1280, 800], [1920, 1080], [375, 812]]) {
+    await page.setViewportSize({ width, height });
+    if (width < 640) await byId('mobile-tab-comms').click();
+    const panel = byId('comms-panel');
+    await panel.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await aligned(4, 'voice-join-btn', 'voice-dsp-toggle-btn');
+    if (width >= 640) {
+      await aligned(6, 'voice-volume-slider', 'auto-duck-toggle');
+      await aligned(4, 'meeting-record-toggle-btn', 'meeting-open-modal-btn', 'meeting-livestream-record-btn');
+    }
+    await aligned(4, 'toggle-camera-btn', 'flip-camera-btn', 'toggle-screen-share-btn', 'share-tab-audio-btn');
+    expect((await box('flip-camera-btn')).width).toBeLessThanOrEqual(46);
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    const cluster = (await box('chat-message-list')).y - (await box('comms-panel')).y;
+    console.log({ width, cluster });
+    await panel.screenshot({ path: `test-results/m13/studio-${width}.png` });
+    if (width === 1536) expect(cluster).toBeLessThanOrEqual(340);
+  }
+  expect(errors).toEqual([]);
+});
+
+for (const [width, height] of [[1536, 864], [1280, 768], [1280, 800]]) {
   for (const p2p of [false, true]) {
     const mode = p2p ? 'P2P' : 'Socket.IO';
     test(`three-way voice and chat at ${width}x${height} over ${mode}`, async ({ browser, page }) => {
@@ -76,9 +123,9 @@ for (const [width, height] of [[1536, 864], [1280, 768]]) {
           await expect(list).toBeVisible();
           expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(120);
           if (peer === page) {
-            await peer.screenshot({ path: `test-results/m13/initial-${mode}-${width}.png` });
+            await peer.screenshot({ path: `test-results/m13/initial-${mode}-${width}-${height}.png` });
           }
-          if (height === 768) {
+          if (height <= 800) {
             await peer.getByTestId('comms-panel-pane').evaluate(el => el.scrollTop = el.scrollHeight);
           }
           for (const id of ['chat-input', 'chat-send-btn']) {

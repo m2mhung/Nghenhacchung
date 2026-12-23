@@ -177,8 +177,122 @@ export function VoiceChatBar({
         className="hidden"
       />
 
-      {/* Primary Voice Join / Active Controls Row */}
-      <div data-testid="voice-primary-row" className="flex flex-nowrap items-center gap-1.5">
+      {inVoice && (
+        <>
+          <div className="flex flex-nowrap items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="relative flex h-2.5 w-2.5">
+                <span
+                  className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                    isRecoveringVoice
+                      ? 'bg-amber-400'
+                      : isDegraded
+                        ? 'bg-rose-400'
+                        : 'bg-emerald-400'
+                  }`}
+                />
+                <span
+                  className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                    isRecoveringVoice
+                      ? 'bg-amber-400'
+                      : isDegraded
+                        ? 'bg-rose-400'
+                        : 'bg-emerald-400'
+                  }`}
+                />
+              </span>
+              <span
+                className={`truncate text-xs font-semibold ${
+                  isRecoveringVoice
+                    ? 'text-amber-300'
+                    : isDegraded
+                      ? 'text-rose-300'
+                      : 'text-emerald-300'
+                }`}
+              >
+                {t('Voice trực tiếp')}
+                {isRecoveringVoice ? (
+                  <span data-testid="voice-recovery-status">
+                    {' · '}
+                    {t('Đang tự kết nối lại âm thanh...')}
+                  </span>
+                ) : connectedCount > 0 ? (
+                  t(` · ${connectedCount} peer đã kết nối`)
+                ) : connectingCount > 0 ? (
+                  t(` · Đang ghép nối (${connectingCount})...`)
+                ) : failedCount > 0 || recoveryFailed ? (
+                  t(' · Lỗi kết nối P2P')
+                ) : (
+                  t(' · Sẵn sàng')
+                )}
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!isDegraded && onReconnectVoice && (
+                <button
+                  type="button"
+                  data-testid="voice-reconnect-btn"
+                  title={t('Làm mới kết nối âm thanh Voice 1 chạm')}
+                  onClick={() => {
+                    void unlockPlatformAudio();
+                    onReconnectVoice();
+                  }}
+                  className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
+                  />
+                  <span>{t('Kết nối lại Voice')}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="voice-leave-btn"
+                onClick={onLeaveVoice}
+                className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 transition hover:bg-rose-500/25"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>{t('Rời Voice')}</span>
+              </button>
+            </div>
+          </div>
+
+          {isDegraded && (
+            <div
+              role="status"
+              data-testid="voice-degraded-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>
+                  {t('Âm thanh Voice bị gián đoạn — hãy bấm Kết nối lại Voice để khôi phục ngay.')}
+                </span>
+              </div>
+              {onReconnectVoice && (
+                <button
+                  type="button"
+                  data-testid="voice-reconnect-btn"
+                  onClick={() => {
+                    void unlockPlatformAudio();
+                    onReconnectVoice();
+                  }}
+                  className="inline-flex min-h-[36px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-amber-400"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{t('Kết nối lại Voice')}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <div data-testid="voice-primary-row" className={inVoice
+        ? `grid gap-1.5 ${onToggleVoiceDsp ? 'grid-cols-3' : 'grid-cols-2'}`
+        : 'flex flex-nowrap items-center gap-1.5'}>
         {!inVoice ? (
           <button
             type="button"
@@ -194,180 +308,68 @@ export function VoiceChatBar({
             <span className="truncate">{isJoining ? t('Đang kết nối micro...') : 'Tham gia Voice Chat'}</span>
           </button>
         ) : (
-          <div className="flex min-w-0 w-full flex-col gap-1.5">
-            <div className="flex flex-nowrap items-center justify-between gap-1.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="relative flex h-2.5 w-2.5">
-                  <span
-                    className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
-                      isRecoveringVoice
-                        ? 'bg-amber-400'
-                        : isDegraded
-                          ? 'bg-rose-400'
-                          : 'bg-emerald-400'
-                    }`}
-                  />
-                  <span
-                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
-                      isRecoveringVoice
-                        ? 'bg-amber-400'
-                        : isDegraded
-                          ? 'bg-rose-400'
-                          : 'bg-emerald-400'
-                    }`}
-                  />
-                </span>
-                <span
-                  className={`truncate text-xs font-semibold ${
-                    isRecoveringVoice
-                      ? 'text-amber-300'
-                      : isDegraded
-                        ? 'text-rose-300'
-                        : 'text-emerald-300'
-                  }`}
-                >
-                  {t('Voice trực tiếp')}
-                  {isRecoveringVoice ? (
-                    <span data-testid="voice-recovery-status">
-                      {' · '}
-                      {t('Đang tự kết nối lại âm thanh...')}
-                    </span>
-                  ) : connectedCount > 0 ? (
-                    t(` · ${connectedCount} peer đã kết nối`)
-                  ) : connectingCount > 0 ? (
-                    t(` · Đang ghép nối (${connectingCount})...`)
-                  ) : failedCount > 0 || recoveryFailed ? (
-                    t(' · Lỗi kết nối P2P')
-                  ) : (
-                    t(' · Sẵn sàng')
-                  )}
-                </span>
-              </div>
+          <>
+            <button
+              type="button"
+              data-testid="voice-mute-btn"
+              aria-pressed={isMuted}
+              onClick={onToggleMute}
+              className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
+                isMuted
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                  : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
+              }`}
+            >
+              {isMuted ? (
+                <>
+                  <MicOff className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="truncate">{t('Đã tắt Mic')}</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-3.5 w-3.5 text-emerald-400" />
+                  <span className="truncate">{t('Mic đang bật')}</span>
+                </>
+              )}
+            </button>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                {!isDegraded && onReconnectVoice && (
-                  <button
-                    type="button"
-                    data-testid="voice-reconnect-btn"
-                    title={t('Làm mới kết nối âm thanh Voice 1 chạm')}
-                    onClick={() => {
-                      void unlockPlatformAudio();
-                      onReconnectVoice();
-                    }}
-                    className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200"
-                  >
-                    <RefreshCw
-                      className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
-                    />
-                    <span>{t('Kết nối lại Voice')}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  data-testid="voice-leave-btn"
-                  onClick={onLeaveVoice}
-                  className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 transition hover:bg-rose-500/25"
-                >
-                  <PhoneOff className="h-3.5 w-3.5" />
-                  <span>{t('Rời Voice')}</span>
-                </button>
-              </div>
-            </div>
-
-            {isDegraded && (
-              <div
-                role="status"
-                data-testid="voice-degraded-banner"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
-              >
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span>
-                    {t('Âm thanh Voice bị gián đoạn — hãy bấm Kết nối lại Voice để khôi phục ngay.')}
-                  </span>
-                </div>
-                {onReconnectVoice && (
-                  <button
-                    type="button"
-                    data-testid="voice-reconnect-btn"
-                    onClick={() => {
-                      void unlockPlatformAudio();
-                      onReconnectVoice();
-                    }}
-                    className="inline-flex min-h-[36px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-amber-400"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>{t('Kết nối lại Voice')}</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className={`grid gap-1.5 ${onToggleVoiceDsp ? 'grid-cols-3' : 'grid-cols-2'}`}>
-              <button
-                type="button"
-                data-testid="voice-mute-btn"
-                aria-pressed={isMuted}
-                onClick={onToggleMute}
-                className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
-                  isMuted
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                    : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
-                }`}
-              >
-                {isMuted ? (
-                  <>
-                    <MicOff className="h-3.5 w-3.5 text-amber-400" />
-                    <span className="truncate">{t('Đã tắt Mic')}</span>
-                  </>
-                ) : (
-                  <>
-                    <Mic className="h-3.5 w-3.5 text-emerald-400" />
-                    <span className="truncate">{t('Mic đang bật')}</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                data-testid="voice-deafen-btn"
-                aria-pressed={isDeafened}
-                onClick={onToggleDeafen}
-                className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
-                  isDeafened
-                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
-                    : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
-                }`}
-              >
-                {isDeafened ? (
-                  <>
-                    <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                    <span className="truncate">{t('Đã tắt loa Voice')}</span>
-                  </>
-                ) : (
-                  <>
-                    <Headphones className="h-3.5 w-3.5 text-indigo-400" />
-                    <span className="truncate">Nghe Voice</span>
-                  </>
-                )}
-              </button>
-              {dspButton}
-            </div>
-            {onToggleVoiceDsp && (
-              <div className="flex items-center justify-between px-0.5 text-[11px] leading-tight text-slate-400">
-                <span data-testid="voice-dsp-status" className="truncate text-slate-300 tabular-nums">
-                  {!voiceDspEnabled ? t('Đã tắt khử ồn') : voiceDspMode !== 'wasm-worklet'
-                    ? t('Mic gốc') : <>Rust WASM{voiceDspTelemetry && (
-                      <> · {t('Khử ồn')} {Math.abs(voiceDspTelemetry.reductionDb).toFixed(0)} dB · AGC {voiceDspTelemetry.gainDb.toFixed(0)} dB</>
-                    )}</>}
-                </span>
-              </div>
-            )}
-          </div>
+            <button
+              type="button"
+              data-testid="voice-deafen-btn"
+              aria-pressed={isDeafened}
+              onClick={onToggleDeafen}
+              className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
+                isDeafened
+                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                  : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
+              }`}
+            >
+              {isDeafened ? (
+                <>
+                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                  <span className="truncate">{t('Đã tắt loa Voice')}</span>
+                </>
+              ) : (
+                <>
+                  <Headphones className="h-3.5 w-3.5 text-indigo-400" />
+                  <span className="truncate">Nghe Voice</span>
+                </>
+              )}
+            </button>
+          </>
         )}
-        {!inVoice && dspButton}
+        {dspButton}
       </div>
+      {inVoice && onToggleVoiceDsp && (
+        <div className="flex items-center justify-between px-0.5 text-[11px] leading-tight text-slate-400">
+          <span data-testid="voice-dsp-status" className="truncate text-slate-300 tabular-nums">
+            {!voiceDspEnabled ? t('Đã tắt khử ồn') : voiceDspMode !== 'wasm-worklet'
+              ? t('Mic gốc') : <>Rust WASM{voiceDspTelemetry && (
+                <> · {t('Khử ồn')} {Math.abs(voiceDspTelemetry.reductionDb).toFixed(0)} dB · AGC {voiceDspTelemetry.gainDb.toFixed(0)} dB</>
+              )}</>}
+          </span>
+        </div>
+      )}
 
       {/* Friendly Vietnamese Microphone Error Banner */}
       {errorMessage && (
@@ -396,7 +398,7 @@ export function VoiceChatBar({
 
       {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
       <div data-testid="voice-mixer-row" className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-slate-800/80 pt-1.5 sm:flex-nowrap">
-        <div className="flex min-w-[210px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
+        <div className="flex min-w-[145px] sm:min-w-[200px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
           <span className="shrink-0 text-slate-400">{t('Âm lượng Voice')}</span>
           <input
@@ -448,7 +450,7 @@ export function VoiceChatBar({
         </div>
 
       </div>
-        {!showDesktopTabShareButton && (
+      {!showDesktopTabShareButton && (
           <p
             data-testid="mobile-tab-audio-note"
             className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
