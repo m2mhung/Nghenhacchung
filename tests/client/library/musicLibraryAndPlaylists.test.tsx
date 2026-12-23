@@ -1,3 +1,4 @@
+import { resetLangForTests } from '../../../src/client/i18n/i18n.js';
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -538,6 +539,39 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
     });
   });
 
+  it.each(['vi', 'en'] as const)('keeps sync and save inline in %s', (lang) => {
+    resetLangForTests(lang);
+    try {
+      const { result } = renderHook(() => useMusicLibrary());
+      const track = { url: '/demo-tracks/dem-mua-sai-gon.wav', title: 'Demo', addedBy: 'Minh' };
+      const panel = (cloudSync: 'off' | 'syncing' | 'synced' | 'error') => (
+        <LibraryPanel library={{ ...result.current, cloudSync }} currentTrack={track} />
+      );
+      const { rerender } = render(panel('off'));
+      const header = screen.getByTestId('library-panel-header');
+      expect(header).toHaveClass('flex-nowrap');
+      expect(header).not.toHaveClass('flex-wrap');
+      expect(header).not.toHaveTextContent('bài đã lưu •');
+      expect(header).toContainElement(screen.getByTestId('library-panel-title'));
+      expect(header).toContainElement(screen.getByTestId('save-current-track-btn'));
+      expect(screen.queryByTestId('library-cloud-status')).toBeNull();
+      for (const [state, viLabel, enLabel] of [
+        ['syncing', 'Đang đồng bộ…', 'Syncing…'],
+        ['synced', 'Đã đồng bộ Google', 'Google synced'],
+        ['error', 'Lỗi đồng bộ', 'Sync error'],
+      ] as const) {
+        rerender(panel(state));
+        const status = screen.getByTestId('library-cloud-status');
+        expect(header).toContainElement(status);
+        expect(status).toHaveAttribute('data-status', state);
+        expect(status).toHaveTextContent(lang === 'en' ? enLabel : viLabel);
+        expect(status).toHaveAttribute('aria-label');
+      }
+    } finally {
+      resetLangForTests();
+    }
+  });
+
   it('T-23: renders 1-row 3-column segmented tabs, single-row high-contrast saved-track actions, and cloud sync error code badge', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     cloudMocks.readCloudLibraryImpl = () =>
@@ -631,6 +665,9 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
       expect(screen.getByTestId('library-cloud-status')).toHaveAttribute('data-status', 'error');
       expect(screen.getByTestId('library-cloud-error-code')).toHaveTextContent('(permission-denied)');
     });
+    expect(screen.getByTestId('library-panel-header')).toContainElement(
+      screen.getByTestId('library-cloud-error-code')
+    );
     expect(getLastCloudSyncError()).toBe('permission-denied');
 
     warnSpy.mockRestore();

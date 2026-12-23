@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createAppServer, type AppServerInstance } from '../src/server/index.js';
 
 function appendErrorsToVerifyMetricsIfPresent(
@@ -85,10 +85,38 @@ const VIEWPORTS = [
   { width: 390, height: 844, filename: 'library-panel-390.png' },
   { width: 430, height: 932, filename: 'library-panel-430.png' },
   { width: 768, height: 1024, filename: 'library-panel-768.png' },
+  { width: 1024, height: 768, filename: 'library-panel-1024.png' },
+  { width: 1920, height: 1080, filename: 'library-panel-1920.png' },
   { width: 1280, height: 800, filename: 'library-panel-1280.png' },
 ] as const;
 
-test('T-23 Mobile LibraryPanel UX — 1-row 3-column segmented tabs & single-row WCAG AA track card actions across 375/390/430/768/1280px', async ({
+async function checkHeader(page: Page, synced = false) {
+  const header = page.getByTestId('library-panel-header');
+  const save = header.getByTestId('save-current-track-btn');
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveText('Đã lưu bài đang phát');
+  const items = [header.getByTestId('library-panel-title')];
+  if (synced) {
+    const cloud = header.getByTestId('library-cloud-status');
+    await expect(cloud).toHaveAttribute('data-status', 'synced');
+    items.push(cloud);
+  }
+  items.push(save);
+  expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(48);
+  const centers: number[] = [];
+  let right = 0;
+  for (const item of items) {
+    await expect(item).toBeVisible();
+    const box = (await item.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(right - 1);
+    right = box.x + box.width;
+    centers.push(box.y + box.height / 2);
+  }
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(4);
+}
+
+test('T-23 Mobile LibraryPanel UX — 1-row 3-column segmented tabs & single-row WCAG AA track card actions across 375–1920px', async ({
   browser,
 }) => {
   const consoleErrors: string[] = [];
@@ -229,6 +257,7 @@ test('T-23 Mobile LibraryPanel UX — 1-row 3-column segmented tabs & single-row
           ?.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
       });
       await page.waitForTimeout(100);
+      await checkHeader(page);
 
       const tabSaved = libraryPanel.getByTestId('lib-tab-saved');
       const tabPlaylists = libraryPanel.getByTestId('lib-tab-playlists');
@@ -364,5 +393,67 @@ test('T-23 Mobile LibraryPanel UX — 1-row 3-column segmented tabs & single-row
   } finally {
     appendErrorsToVerifyMetricsIfPresent(consoleErrors, pageErrors);
     await context.close();
+  }
+});
+
+test('synced Google library and saved demo share one header row', async ({ page }) => {
+  // Use the real room server and sync hook, substituting only the account and cloud storage.
+  const { createServer } = await import('vite');
+  const server = await createServer({
+    server: {
+      host: '127.0.0.1', port: 0, hmr: false,
+      proxy: {
+        '/socket.io': { target: targetBaseUrl, ws: true },
+        '/api': targetBaseUrl,
+        '/demo-tracks': targetBaseUrl,
+      },
+    },
+  });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  try {
+    await server.listen();
+    await page.route('**/account/cloudLibrary.ts*', route => route.fulfill({
+      contentType: 'application/javascript',
+      body: `
+        export const getDeviceId = () => 'test-device';
+        export const readCloudLibrary = async () => null;
+        export const writeCloudLibrary = async () => {};
+        export const watchCloudLibrary = async () => () => {};
+      `,
+    }));
+    const url = server.resolvedUrls!.local[0];
+    await page.goto(url);
+    await page.getByTestId('nickname-input').fill('Minh');
+    await page.getByTestId('create-room-btn').click();
+    await expect(page.getByTestId('active-room-id')).toBeVisible();
+    await page.getByTestId('music-url-input').fill(url + 'demo-tracks/dem-mua-sai-gon.wav');
+    await page.getByTestId('play-now-btn').click();
+    await expect(page.getByTestId('save-current-track-btn')).toBeDisabled();
+    await page.evaluate(async () => {
+      const accountModule = '/src/client/features/account/accountStore.ts';
+      const { resetAccountForTests } = await import(accountModule);
+      resetAccountForTests({
+        configured: true, ready: true,
+        user: { uid: 'test-minh', displayName: 'Minh', email: 'minh@example.com', photoURL: null },
+      });
+    });
+    for (const { width, height } of VIEWPORTS) {
+      await page.setViewportSize({ width, height });
+      const header = page.getByTestId('library-panel-header');
+      await header.scrollIntoViewIfNeeded();
+      await checkHeader(page, true);
+      if (width === 375 || width === 1280) {
+        await page.getByTestId('library-panel').screenshot({
+          path: path.join(process.env.VERIFY_UI_OUTPUT_DIR ?? 'test-results', `synced-${width}.png`),
+        });
+      }
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await server.close();
   }
 });

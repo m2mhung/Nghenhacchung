@@ -663,6 +663,8 @@ export const EN: Record<string, string> = {
   'Đăng nhập Google để lưu playlist': 'Sign in with Google to save playlists',
   'Đăng xuất': 'Sign out',
   'Playlist được lưu vào tài khoản Google': 'Playlists are saved to your Google account',
+  'Đã đồng bộ Google': 'Google synced',
+  'Lỗi đồng bộ': 'Sync error',
   'Đã đồng bộ với tài khoản Google': 'Synced with your Google account',
   'Đang đồng bộ…': 'Syncing…',
   'Chưa đồng bộ được, sẽ thử lại khi có thay đổi': "Couldn't sync yet, will retry on the next change",

@@ -418,6 +418,13 @@ function LibraryPanelView({
     [library, showNotice]
   );
 
+  const lastCloudErr = library.cloudSync === 'error' && getLastCloudSyncError();
+  const fullCloudStatusText = library.cloudSync === 'synced'
+    ? t('Đã đồng bộ với tài khoản Google')
+    : library.cloudSync === 'syncing'
+      ? t('Đang đồng bộ…')
+      : t('Chưa đồng bộ được, sẽ thử lại khi có thay đổi');
+
   const LoopIcon =
     library.playbackMode.loopMode === 'one' ? Repeat1 : Repeat;
 
@@ -428,64 +435,88 @@ function LibraryPanelView({
       className="min-w-0 rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 px-2.5 py-3.5 shadow-xl sm:p-5"
     >
       {/* Header + Quick Save Current Track */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5 sm:pb-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
-            <Library className="h-4 w-4" />
+      <div data-testid="library-panel-header" className="flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5 sm:gap-2.5 sm:pb-[11px]">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
+            <Library className="h-3.5 w-3.5" />
           </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold tracking-tight text-white sm:text-base">{t('Thư viện cá nhân & Playlist')}</h3>
-            <p className="text-xs text-slate-400">
-              {library.savedTracks.length}{' '}{t('bài đã lưu •')}{' '}{library.playlists.length}{' '}{t(library.cloudSync === 'off' ? 'playlist • Tự lưu bền vững trên trình duyệt' : 'playlist')}</p>
-            {library.cloudSync !== 'off' && (
-              <p
-                data-testid="library-cloud-status"
-                data-status={library.cloudSync}
-                className={`mt-0.5 inline-flex items-center gap-1 text-xs ${
-                  library.cloudSync === 'error' ? 'text-rose-300' : library.cloudSync === 'synced' ? 'text-emerald-300' : 'text-slate-400'
-                }`}
-              >
-                {library.cloudSync === 'error' ? <CloudOff className="h-3 w-3" /> : <Cloud className="h-3 w-3" />}
+          <h3
+            data-testid="library-panel-title"
+            title={t('Thư viện cá nhân & Playlist')}
+            className="min-w-0 truncate whitespace-nowrap text-xs font-bold tracking-tight text-white sm:text-sm"
+          >
+            {t('Thư viện cá nhân & Playlist')}
+          </h3>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {library.cloudSync === 'off' ? (
+            <div className="hidden shrink-0 sm:inline-flex"><AccountButton variant="chip" /></div>
+          ) : (
+            <span
+              data-testid="library-cloud-status"
+              data-status={library.cloudSync}
+              title={
+                library.cloudSync === 'error' && lastCloudErr
+                  ? `${fullCloudStatusText} (${lastCloudErr})`
+                  : fullCloudStatusText
+              }
+              aria-label={fullCloudStatusText}
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-medium leading-none sm:text-xs ${
+                library.cloudSync === 'error'
+                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                  : library.cloudSync === 'synced'
+                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                    : 'border-slate-700/80 bg-slate-800/70 text-slate-300'
+              }`}
+            >
+              {library.cloudSync === 'error' ? (
+                <CloudOff className="h-3 w-3 shrink-0" />
+              ) : (
+                <Cloud className={`h-3 w-3 shrink-0 ${library.cloudSync === 'syncing' ? 'animate-pulse' : ''}`} />
+              )}
+              <span className="hidden sm:inline">
                 {library.cloudSync === 'synced'
-                  ? t('Đã đồng bộ với tài khoản Google')
+                  ? t('Đã đồng bộ Google')
                   : library.cloudSync === 'syncing'
                     ? t('Đang đồng bộ…')
-                    : t('Chưa đồng bộ được, sẽ thử lại khi có thay đổi')}
-                {library.cloudSync === 'error' && getLastCloudSyncError() && (
-                  <span data-testid="library-cloud-error-code" className="font-mono opacity-70">
-                    ({getLastCloudSyncError()})
-                  </span>
-                )}
-              </p>
-            )}
-          </div>
+                    : t('Lỗi đồng bộ')}
+              </span>
+              {library.cloudSync === 'error' && lastCloudErr && (
+                <span
+                  data-testid="library-cloud-error-code"
+                  className="max-w-[15vw] truncate font-mono opacity-80 sm:max-w-[7.5rem] xl:max-w-[10rem]"
+                >
+                  ({lastCloudErr})
+                </span>
+              )}
+            </span>
+          )}
+          {currentTrack && currentTrack.sourceType !== 'tab-stream' && (
+            <button
+              type="button"
+              data-testid="save-current-track-btn"
+              title={isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
+              aria-label={isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
+              onClick={handleSaveCurrentTrack}
+              disabled={isCurrentTrackSaved}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-semibold leading-tight transition sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs ${
+                isCurrentTrackSaved
+                  ? 'cursor-default border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+              }`}
+            >
+              <Bookmark className="h-3.5 w-3.5 shrink-0" />
+              <span>{isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}</span>
+            </button>
+          )}
         </div>
-
-        {library.cloudSync === 'off' && <AccountButton variant="chip" />}
-
-        {currentTrack && currentTrack.sourceType !== 'tab-stream' && (
-          <button
-            type="button"
-            data-testid="save-current-track-btn"
-            onClick={handleSaveCurrentTrack}
-            disabled={isCurrentTrackSaved}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-              isCurrentTrackSaved
-                ? 'cursor-default border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-            }`}
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-            {isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
-          </button>
-        )}
       </div>
 
       {/* Tab Navigation — 1-row 3-column segmented control */}
       <div
         role="tablist"
         aria-label={t('Chế độ xem thư viện')}
-        className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1"
+        className="mt-2.5 sm:mt-3 grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1"
       >
         <button
           type="button"
