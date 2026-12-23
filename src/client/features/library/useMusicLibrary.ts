@@ -108,6 +108,12 @@ export interface UseMusicLibraryResult {
   ) => SavedLibraryTrack[];
   removeSavedTrack: (trackKey: string) => void;
   createPlaylist: (name: string, createdBy?: string) => SavedPlaylist | null;
+  /** Save an imported set; importing the same one again refreshes it instead of adding a copy. */
+  importPlaylist: (
+    name: string,
+    tracks: readonly LibraryTrackInput[],
+    createdBy?: string
+  ) => SavedPlaylist | null;
   deletePlaylist: (id: string) => void;
   addTrackToPlaylist: (playlistId: string, track: LibraryTrackInput | string) => boolean;
   addTracksToPlaylist: (
@@ -515,6 +521,24 @@ export function useMusicLibrary(): UseMusicLibraryResult {
     [commitState]
   );
 
+  const importPlaylist = useCallback(
+    (
+      name: string,
+      tracks: readonly LibraryTrackInput[],
+      createdBy: string = 'Bạn'
+    ): SavedPlaylist | null => {
+      const keys = new Set(tracks.map((track) => getCanonicalTrackKey(track)));
+      const wanted = (name ?? '').trim().slice(0, 80).toLowerCase();
+      const target = stateRef.current.playlists.find((pl) =>
+        pl.name.trim().toLowerCase() === wanted &&
+        (pl.trackKeys.length === 0 || pl.trackKeys.some((key) => keys.has(key)))
+      ) ?? createPlaylist(name, createdBy);
+      if (target) addTracksToPlaylist(target.id, tracks, createdBy);
+      return target;
+    },
+    [addTracksToPlaylist, createPlaylist]
+  );
+
   const removeTrackFromPlaylist = useCallback(
     (playlistId: string, trackKey: string): void => {
       const current = stateRef.current;
@@ -678,6 +702,7 @@ export function useMusicLibrary(): UseMusicLibraryResult {
     saveTracksBatch,
     removeSavedTrack,
     createPlaylist,
+    importPlaylist,
     deletePlaylist,
     addTrackToPlaylist,
     addTracksToPlaylist,

@@ -18,6 +18,10 @@ export type PlaybackLayer = 'none' | 'audio' | 'iframe';
 export interface PlayerAdapter {
   getActiveLayer?(): PlaybackLayer;
   isPaused?(): boolean;
+  /** Loading after play/seek: silent, but not drifting. */
+  isBuffering?(): boolean;
+  /** Seconds of silence one seek costs, for sources that must reload to seek. */
+  getSeekLatencySec?(): number;
   readonly kind: TrackSourceType | 'html5';
   load(track: TrackItem, startPositionSec?: number): Promise<void>;
   play(): Promise<void>;

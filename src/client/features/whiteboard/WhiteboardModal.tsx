@@ -2,7 +2,7 @@ import { VideoControls, VideoStageDock } from '../comms/VideoStageDock.js';
 import type { WhiteboardCursorBroadcastPayload } from '../../../shared/types.js';
 import { ChatBox } from '../comms/ChatBox.js';
 import { ReactionOverlay } from '../comms/ReactionOverlay.js';
-import { QuickVoice, useBoardChat, usePinFile, type WhiteboardCommsBridge } from './collaboration.js';
+import { Caption, QuickVoice, useBoardChat, usePinFile, type WhiteboardCommsBridge } from './collaboration.js';
 export type { WhiteboardCommsBridge } from './collaboration.js';
 import { ColorPicker, colors, useRecentColors } from './ColorPicker.js';
 import { Fragment, useState, useEffect, useRef } from 'react';
@@ -372,20 +372,23 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
           className="wb-primary"
           disabled={!editable || (b.isShared && !control)}
           data-testid="whiteboard-share-room-btn"
+          title={t(b.isShared ? '🟢 Đang chia sẻ · Dừng' : '📢 Chia sẻ cho cả phòng')}
           onClick={() => r.setWhiteboardConfig?.({ isShared: !b.isShared })}
         >
-          {t(b.isShared ? '🟢 Đang chia sẻ · Dừng' : '📢 Chia sẻ cho cả phòng')}
+          <Caption rank={3} text={t(b.isShared ? '🟢 Đang chia sẻ · Dừng' : '📢 Chia sẻ cho cả phòng')} />
         </button>
         <button
           data-testid="whiteboard-lock-toggle"
+          title={t(b.locked ? '🔒 Chỉ người chia sẻ vẽ' : '🤝 Cho phép cùng vẽ & trao đổi')}
           disabled={!control}
           aria-pressed={!b.locked}
           onClick={() => r.setWhiteboardConfig?.({ locked: !b.locked })}
         >
-          {t(b.locked ? '🔒 Chỉ người chia sẻ vẽ' : '🤝 Cho phép cùng vẽ & trao đổi')}
+          <Caption rank={2} text={t(b.locked ? '🔒 Chỉ người chia sẻ vẽ' : '🤝 Cho phép cùng vẽ & trao đổi')} />
         </button>
         <button
           data-testid="whiteboard-copy-link-btn"
+          title={t('Link mời Bảng trắng')}
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(
@@ -397,17 +400,17 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             }
           }}
         >
-          🔗 {t('Link mời Bảng trắng')}
+          <Caption text={'🔗 ' + t('Link mời Bảng trắng')} />
         </button>
 
         {comms?.video && <VideoControls board video={comms.video} />}
         {voice && <QuickVoice voice={voice} speaking={speaking} />}
         <button data-testid="whiteboard-chat-toggle-btn" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
-          💬 {chatOpen ? t('Ẩn Chat') : 'Chat'}
+          <Caption rank={3} text={'💬 ' + (chatOpen ? t('Ẩn Chat') : 'Chat')} />
           {!chatOpen && unread > 0 && <span data-testid="whiteboard-chat-unread-badge">{unread > 99 ? '99+' : unread}</span>}
         </button>
-        <button data-testid="whiteboard-close-btn" onClick={onClose}>
-          ✕ {t(b.isShared ? 'Thu nhỏ' : 'Đóng')}
+        <button data-testid="whiteboard-close-btn" title={t(b.isShared ? 'Thu nhỏ' : 'Đóng')} onClick={onClose}>
+          <Caption rank={3} text={'✕ ' + t(b.isShared ? 'Thu nhỏ' : 'Đóng')} />
         </button>
       </div>
       {sender.feedback}
@@ -448,8 +451,8 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
                   onClick={() => setColorOpen(!colorOpen)}
                 >
                   <i data-testid="whiteboard-active-color-preview" style={{ background: color }} />
-                  {t('Màu')}
-                  <span aria-hidden>▾</span>
+                  <span className="wb-label wb-label-2">{t('Màu')}</span>
+                  <span className="wb-caret" aria-hidden>▾</span>
                 </button>
               )}
             </Fragment>
@@ -458,10 +461,12 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         <button
           disabled={!editable}
           data-testid="whiteboard-undo-btn"
+          title={t('Hoàn tác')}
           onClick={() => r.undoWhiteboard?.({ pageId })}
         >
-          ↩ {t('Hoàn tác')}
+          <Caption text={'↩ ' + t('Hoàn tác')} />
         </button>
+        <span className="wb-divider" />
         {colors.slice(0, 10).map((c, i) => (
           <button
             key={c}
@@ -475,9 +480,11 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             <i style={{ background: c }} />
           </button>
         ))}
+        <span className="wb-divider" />
         {[2, 4, 8, 14].map((n) => (
           <button
             key={n}
+            className="wb-width"
             data-testid={'whiteboard-width-' + n}
             aria-label={n + ' px'}
             aria-pressed={width === n}
@@ -489,6 +496,7 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
         <span className="wb-divider" />
         <button
           data-testid="whiteboard-pen-only-toggle"
+          title={t('Chỉ bút cảm ứng')}
           aria-pressed={penOnly}
           onClick={() => {
             toggle(!penOnly);
@@ -499,10 +507,11 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             }
           }}
         >
-          ✍️ {t('Chỉ bút cảm ứng')}
+          <Caption text={'✍️ ' + t('Chỉ bút cảm ứng')} />
         </button>
         <button
           data-testid="whiteboard-bg-toggle"
+          title={t(b.background.includes('light') ? 'Lưới tối' : 'Lưới sáng')}
           disabled={!editable}
           onClick={() => {
             const light = b.background.includes('light');
@@ -510,51 +519,7 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             void r.setWhiteboardConfig?.({ background: light ? 'dark-grid' : 'light-grid' });
           }}
         >
-          {t(b.background.includes('light') ? 'Lưới tối' : 'Lưới sáng')}
-        </button>
-        {sender.picker}
-        <button data-testid="whiteboard-send-file-btn" disabled={sender.busy} onClick={sender.pick}>📎 {t('Gửi file')}</button>
-        <VaultButton board />
-        <button
-          data-testid="whiteboard-export-png-btn"
-          onClick={() => {
-            const a = document.createElement('a');
-            a.download =
-              'bang-trang-' + room?.roomId + '-trang-' + (b.pages.indexOf(page) + 1) + '.png';
-            a.href = exportWhiteboardPageToPngDataUrl(page, b.background);
-            a.click();
-          }}
-        >
-          📷 {t('Lưu ảnh PNG')}
-        </button>
-        <button
-          data-testid="whiteboard-push-to-minutes-btn"
-          disabled={!b.pages.some((p) => p.elements.some((e) => e.kind === 'sticky'))}
-          onClick={async () => {
-            const ack = await r.addMeetingTranscriptEntry?.({
-              text: formatWhiteboardIdeasForMeetingNotes(b),
-              source: 'manual',
-            });
-            notify(
-              t(
-                ack?.ok
-                  ? 'Đã đẩy thẻ ý tưởng & hỏi đáp sang Biên bản họp!'
-                  : 'Không thể lưu biên bản',
-              ),
-            );
-          }}
-        >
-          📋 {t('Đẩy sang Biên bản')}
-        </button>
-        <button
-          disabled={!editable}
-          data-testid="whiteboard-clear-btn"
-          onClick={() => {
-            if (confirm) void r.clearWhiteboardPage?.(pageId);
-            setConfirm(!confirm);
-          }}
-        >
-          {t(confirm ? 'Xác nhận xoá?' : 'Xoá trang')}
+          <Caption text={b.background.includes('light') ? '🌙 ' + t('Lưới tối') : '☀️ ' + t('Lưới sáng')} />
         </button>
       </div>
       <div className="wb-body">
@@ -609,6 +574,7 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
             {(Object.keys(categories) as (keyof typeof categories)[]).map((category) => (
               <button
                 key={category}
+                title={t(categories[category])}
                 disabled={!editable}
                 data-testid={'whiteboard-add-sticky-' + category}
                 onClick={() => {
@@ -623,7 +589,7 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
                   });
                 }}
               >
-                {t(categories[category])}
+                <Caption rank={3} text={t(categories[category])} />
               </button>
             ))}
             <div className="wb-page-tools">
@@ -645,16 +611,66 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
               ))}
               <button
                 data-testid="whiteboard-add-page-btn"
+                title={t('Thêm trang')}
                 disabled={!editable || b.pages.length >= 10}
                 onClick={() => r.addWhiteboardPage?.()}
               >
-                + {t('Thêm trang')}
+                <Caption text={'+ ' + t('Thêm trang')} />
               </button>
               {b.pages.length > 1 && (
                 <button disabled={!editable} onClick={() => r.deleteWhiteboardPage?.(pageId)}>
                   {t('Xoá trang hiện tại')}
                 </button>
               )}
+            </div>
+            <div className="wb-board-actions">
+            {sender.picker}
+            <button data-testid="whiteboard-send-file-btn" title={t('Gửi file')} disabled={sender.busy} onClick={sender.pick}><Caption rank={2} text={'📎 ' + t('Gửi file')} /></button>
+            <VaultButton board />
+            <button
+              data-testid="whiteboard-export-png-btn"
+              title={t('Lưu ảnh PNG')}
+              onClick={() => {
+                const a = document.createElement('a');
+                a.download =
+                  'bang-trang-' + room?.roomId + '-trang-' + (b.pages.indexOf(page) + 1) + '.png';
+                a.href = exportWhiteboardPageToPngDataUrl(page, b.background);
+                a.click();
+              }}
+            >
+              <Caption rank={2} text={'🖼️ ' + t('Lưu ảnh PNG')} />
+            </button>
+            <button
+              data-testid="whiteboard-push-to-minutes-btn"
+              title={t('Đẩy sang Biên bản')}
+              disabled={!b.pages.some((p) => p.elements.some((e) => e.kind === 'sticky'))}
+              onClick={async () => {
+                const ack = await r.addMeetingTranscriptEntry?.({
+                  text: formatWhiteboardIdeasForMeetingNotes(b),
+                  source: 'manual',
+                });
+                notify(
+                  t(
+                    ack?.ok
+                      ? 'Đã đẩy thẻ ý tưởng & hỏi đáp sang Biên bản họp!'
+                      : 'Không thể lưu biên bản',
+                  ),
+                );
+              }}
+            >
+              <Caption rank={2} text={'📋 ' + t('Đẩy sang Biên bản')} />
+            </button>
+            <button
+              disabled={!editable}
+              data-testid="whiteboard-clear-btn"
+              title={t('Xoá trang')}
+              onClick={() => {
+                if (confirm) void r.clearWhiteboardPage?.(pageId);
+                setConfirm(!confirm);
+              }}
+            >
+              {confirm ? t('Xác nhận xoá?') : <Caption rank={2} text={'🧹 ' + t('Xoá trang')} />}
+            </button>
             </div>
           </div>
         </div>

@@ -379,11 +379,41 @@ export function sanitizeLibraryState(raw: unknown): MusicLibraryState | null {
 
   return {
     savedTracks,
-    playlists,
+    playlists: dedupePlaylists(playlists),
     recentHistory,
     playbackMode,
     updatedAt,
   };
+}
+
+/**
+ * The same playlist saved twice (same name, and one holds everything the other does) becomes one.
+ * Names with "::" carry a SoundCloud mix id, so an equal name is enough there. No track is lost.
+ */
+export function dedupePlaylists(playlists: readonly SavedPlaylist[]): SavedPlaylist[] {
+  const result: SavedPlaylist[] = [];
+  for (const pl of playlists) {
+    const name = pl.name.trim().toLowerCase();
+    const at = result.findIndex((other) => {
+      if (other.name.trim().toLowerCase() !== name) return false;
+      const [small, large] = pl.trackKeys.length < other.trackKeys.length ? [pl, other] : [other, pl];
+      return name.includes('::') || small.trackKeys.every((key) => large.trackKeys.includes(key));
+    });
+    if (at < 0) {
+      result.push(pl);
+      continue;
+    }
+    const other = result[at];
+    // Every device must keep the same copy, whatever order it met them in.
+    const [keep, drop] = pl.createdAt < other.createdAt || (pl.createdAt === other.createdAt && pl.id < other.id)
+      ? [pl, other] : [other, pl];
+    result[at] = {
+      ...keep,
+      trackKeys: [...new Set([...keep.trackKeys, ...drop.trackKeys])],
+      updatedAt: Math.max(keep.updatedAt, drop.updatedAt),
+    };
+  }
+  return result;
 }
 
 export function mergeLibraryStates(
@@ -466,7 +496,7 @@ export function mergeLibraryStates(
 
   return {
     savedTracks: mergedTracks,
-    playlists: Array.from(playlistMap.values()),
+    playlists: dedupePlaylists(Array.from(playlistMap.values())),
     recentHistory: mergedHistory,
     playbackMode: newerPlaybackMode,
     updatedAt: Math.max(base.updatedAt, incoming.updatedAt, Date.now()),

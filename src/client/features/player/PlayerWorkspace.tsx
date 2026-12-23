@@ -138,6 +138,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const [uploadingFile, setUploadingFile] = useState<boolean>(false);
   const [resolvingBatch, setResolvingBatch] = useState<boolean>(false);
   const [showYouTubeVideo, setShowYouTubeVideo] = useState<boolean>(true);
+  const isVideoVisible = isYouTube && showYouTubeVideo;
   const [feedback, setFeedback] = useState<FeedbackNotice | null>(null);
 
   const showNotice = useCallback((kind: 'info' | 'error', text: string) => {
@@ -372,10 +373,9 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             const actor = nickname?.trim() || 'Bạn';
             const withAddedBy = batch.tracks.map((t) => ({ ...t, addedBy: actor }));
             if (batch.playlistTitle) {
-              const createdPl = library.createPlaylist(batch.playlistTitle, actor);
-              if (createdPl) {
-                library.addTracksToPlaylist(createdPl.id, withAddedBy, actor);
-                activePlaylistIdRef.current = createdPl.id;
+              const savedPl = library.importPlaylist(batch.playlistTitle, withAddedBy, actor);
+              if (savedPl) {
+                activePlaylistIdRef.current = savedPl.id;
               } else {
                 library.saveTracksBatch(withAddedBy, actor);
               }
@@ -603,7 +603,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       className="flex min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/75 px-2 pt-2 pb-2.5 shadow-xl backdrop-blur max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-0 max-sm:pt-0 max-sm:shadow-none max-sm:backdrop-blur-none sm:px-2.5 sm:pt-2.5 sm:pb-4 [@media(min-height:560px)]:h-full [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:pb-0"
     >
       {/* Top Pinned Main Player Zone (remains stationary while lower pane scrolls underneath) */}
-      <div data-testid="player-pinned-main" className="shrink-0 space-y-2">
+      <div data-testid="player-pinned-main" className="@container shrink-0 space-y-2">
         {/* Browser Autoplay Blocked Unlock Banner */}
         {autoplayBlocked && (
           <div
@@ -626,6 +626,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
         {/* Now Playing Stage Card (spinning vinyl circle removed; top header displays NowPlayingEmblem) */}
         <div
           data-testid="now-playing-card"
+          data-video={isVideoVisible}
           className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/30 p-2.5"
         >
           {adapterError && (
@@ -650,7 +651,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             </div>
           )}
           {currentTrack ? (
-            <div className="space-y-2 sm:space-y-2.5">
+            <div className="nnc-np-info space-y-2 sm:space-y-2.5">
               {/* Full-Width Track Metadata & Badges */}
               <div
                 data-testid="now-playing-metadata"
@@ -718,7 +719,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 >
                   {currentTrack.title}
                 </h3>
-                <div className="mt-0.5 flex min-w-0 items-center gap-3">
+                <div className="nnc-np-byline mt-0.5 flex min-w-0 items-center gap-3">
                   <p className="min-w-0 truncate text-xs text-slate-400 sm:text-sm">
                     {currentTrack.artist ?? getSourceBadgeLabel(currentTrack.sourceType)}
                   </p>
@@ -784,14 +785,14 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             ref={stageContainerRef}
             data-testid="player-adapter-stage"
             className={
-              isYouTube && showYouTubeVideo && currentTrack
-                ? 'relative z-0 isolate mx-auto mt-2 aspect-video max-h-[156px] w-full overflow-hidden rounded-xl border border-slate-800 bg-black shadow-inner [transform:translateZ(0)]'
+              isVideoVisible
+                ? 'relative z-0 isolate mx-auto mt-2 aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black shadow-inner [transform:translateZ(0)]'
                 : 'pointer-events-none h-0 w-0 overflow-hidden opacity-0'
             }
           />
 
           {/* Transport, Seek Bar & Local Volume Controls */}
-          <div className="mt-2 space-y-1.5 border-t border-slate-800/80 pt-2">
+          <div className="nnc-np-controls mt-2 space-y-1.5 border-t border-slate-800/80 pt-2">
             <div className="flex items-center gap-3">
               <input
                 type="range"
@@ -813,7 +814,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               </span>
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+            <div className="nnc-np-buttons flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <div
                 data-testid="player-transport-row"
                 className="flex w-full items-center gap-2.5 sm:w-auto sm:shrink-0"
@@ -856,7 +857,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               </div>
 
               {/* Local Music Volume & Voice Ducking Status */}
-              <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
+              <div className="nnc-np-volume flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
                 <div
                   data-testid="player-volume-row"
                   className="flex w-full min-w-0 flex-nowrap items-center gap-2.5 sm:w-auto"

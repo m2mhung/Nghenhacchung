@@ -832,6 +832,12 @@ export const EN: Record<string, string> = {
   'Kéo để co giãn khung Bảng trắng và khung Chat': 'Drag to resize the whiteboard and chat panels',
   'Khử ồn & Cân bằng giọng': 'Noise suppression & voice leveling',
   'Khử ồn': 'Noise suppression',
+  'Kéo để co giãn khung phát nhạc và khung Voice Chat': 'Drag to resize the player and the voice chat',
+  'Kéo để co giãn hai khung, nhấp đúp để về mặc định': 'Drag to resize both sides, double-click to reset',
+  'Bài SoundCloud này được mã hoá bản quyền và trình duyệt đang dùng không giải mã được nên không có tiếng. Hãy mở phòng bằng Chrome, Edge hoặc Safari, hoặc bật nội dung được bảo vệ (DRM) trong cài đặt trình duyệt.':
+    'This SoundCloud track is copy-protected and this browser cannot decrypt it, so there is no sound. Open the room in Chrome, Edge or Safari, or turn on protected content (DRM) in the browser settings.',
+  'SoundCloud không phát ra tiếng bài này sau nhiều lần thử. Hãy bấm thử lại, kiểm tra mạng hoặc chọn bài khác.':
+    'SoundCloud produced no sound for this track after several tries. Try again, check your connection or pick another track.',
   'Đã tắt khử ồn': 'Noise suppression off',
   'Mic gốc': 'Unprocessed mic',
   'Vào Voice': 'Join voice',

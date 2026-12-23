@@ -235,6 +235,167 @@ body {
   );
 }
 
+/* ---- Now playing with the video open: a big 16:9 picture, small controls ---- */
+[data-testid='now-playing-card'][data-video='true'] {
+  /* Stacked (phones, upright tablets): full width, capped so the queue below stays in view. */
+  --nnc-video-h: max(156px, 26dvh);
+
+  [data-testid='player-adapter-stage'] {
+    width: min(100%, var(--nnc-video-h) * 16 / 9);
+  }
+
+  /* Play, next and volume share one row. */
+  .nnc-np-buttons {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+  }
+  [data-testid='player-transport-row'] {
+    flex: none;
+    width: auto;
+  }
+  :is([data-testid='play-pause-btn'], [data-testid='skip-next-btn']) {
+    flex: none;
+  }
+  [data-testid='skip-next-btn'] {
+    min-width: 44px;
+    padding-inline: 0;
+  }
+  [data-testid='skip-next-btn'] > span,
+  [data-testid='music-volume-percent'] {
+    display: none;
+  }
+  .nnc-np-volume {
+    flex: 0 1 14rem;
+    width: auto;
+  }
+  [data-testid='player-volume-row'] {
+    width: 100%;
+  }
+  [data-testid='music-volume-slider'] {
+    flex: 1 1 0;
+    width: auto;
+  }
+}
+
+@container (min-width: 600px) {
+  [data-testid='now-playing-card'][data-video='true'] {
+    --nnc-video-h: 36dvh;
+  }
+}
+
+/* Side by side on landscape screens: picture on the left, title and controls on the right. */
+@media (orientation: landscape) {
+  @container (min-width: 540px) {
+    [data-testid='now-playing-card'][data-video='true'] {
+      --nnc-video-h: max(236px, 44dvh);
+      --nnc-side-w: 14rem;
+      display: grid;
+      column-gap: 14px;
+      grid-template-columns:
+        min(100% - var(--nnc-side-w) - 14px, var(--nnc-video-h) * 16 / 9)
+        minmax(0, 1fr);
+      grid-template-rows: auto 1fr auto;
+
+      [data-testid='player-error-banner'] {
+        grid-area: 1 / 1 / 2 / -1;
+      }
+      [data-testid='player-adapter-stage'] {
+        grid-area: 2 / 1 / 4 / 2;
+        align-self: start;
+        width: 100%;
+        margin: 0;
+      }
+      .nnc-np-info {
+        grid-area: 2 / 2;
+        min-width: 0;
+      }
+      .nnc-np-controls {
+        grid-area: 3 / 2;
+        min-width: 0;
+      }
+      .nnc-np-byline {
+        flex-wrap: wrap;
+        gap: 0.25rem 0.5rem;
+      }
+      [data-testid='last-action-note'] {
+        display: none;
+      }
+      [data-testid='ducking-active-badge'] {
+        margin-left: 0;
+      }
+      [data-testid='skip-next-btn'] {
+        min-width: 38px;
+      }
+    }
+  }
+  @container (min-width: 540px) and (max-width: 699px) {
+    [data-testid='now-playing-card'][data-video='true'] [data-testid='play-pause-btn'] {
+      width: 44px;
+      padding-inline: 0;
+
+      > span {
+        display: none;
+      }
+    }
+  }
+  @container (min-width: 700px) {
+    [data-testid='now-playing-card'][data-video='true'] {
+      --nnc-side-w: 17.5rem;
+
+      [data-testid='now-playing-title'] {
+        font-size: 1.0625rem;
+        -webkit-line-clamp: 3;
+      }
+      [data-testid='last-action-note'] {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        margin-left: 0;
+        white-space: normal;
+      }
+    }
+  }
+}
+
+/* Handle between the two room columns */
+.nnc-room-split {
+  align-self: stretch;
+  place-items: center;
+  border-radius: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+
+  &::before {
+    content: '';
+    width: 4px;
+    height: 56px;
+    border-radius: 4px;
+    background: rgb(100 116 139 / 0.55);
+    transition: height 0.15s, background-color 0.15s;
+  }
+
+  &:hover::before,
+  &:focus-visible::before,
+  body[data-splitting] &::before {
+    height: 112px;
+    background: #818cf8;
+  }
+}
+@media (min-width: 1024px) {
+  .nnc-room-split { display: grid; }
+}
+body[data-splitting] {
+  cursor: col-resize;
+  user-select: none;
+}
+body[data-splitting] iframe {
+  pointer-events: none !important;
+}
+
 /* Subtle studio scrollbar styling */
 @media (min-height: 560px) {
   [data-testid='comms-panel-pane'] > aside {

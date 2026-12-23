@@ -84,20 +84,26 @@ export function useBoardChat(messages: ChatMessage[], userId: string, socketId?:
   return { chatOpen, setChatOpen, unread, preview };
 }
 
+/** "🔗 Link mời" → icon + words. Bars hide the words (lowest rank first) when they run out of room. */
+export function Caption({ text, rank = 1 }: { text: string; rank?: 1 | 2 | 3 }) {
+  const cut = text.indexOf(' ');
+  return <><span aria-hidden="true">{text.slice(0, cut)}</span>{' '}<span className={'wb-label wb-label-' + rank}>{text.slice(cut + 1)}</span></>;
+}
+
 export function QuickVoice({voice, speaking}: {voice: NonNullable<WhiteboardCommsBridge['voice']>; speaking: boolean}) {
-  if (!voice.inVoice) return <button data-testid="whiteboard-voice-join-btn" disabled={voice.isJoining} onClick={voice.onJoinVoice}>🎙 {t('Vào Voice')}</button>;
+  if (!voice.inVoice) return <button data-testid="whiteboard-voice-join-btn" title={t('Vào Voice')} disabled={voice.isJoining} onClick={voice.onJoinVoice}><Caption rank={3} text={'🎙 ' + t('Vào Voice')} /></button>;
   return <>
     <button data-testid="whiteboard-voice-mute-btn" aria-pressed={!voice.isMuted}
       className={voice.isMuted ? 'wb-muted' : speaking ? 'wb-speaking' : ''}
-      onClick={voice.onToggleMute}>{voice.isMuted ? '🔇 ' + t('Tắt mic') : '🎙 Mic'}</button>
+      title="Mic" onClick={voice.onToggleMute}><Caption rank={3} text={voice.isMuted ? '🔇 ' + t('Tắt mic') : '🎙 Mic'} /></button>
     {voice.onToggleVoiceDsp && <button type="button" data-testid="whiteboard-voice-dsp-toggle-btn"
-      aria-pressed={voice.voiceDspEnabled} onClick={voice.onToggleVoiceDsp}>
-      ✨ {t('Khử ồn')}
+      title={t('Khử ồn')} aria-pressed={voice.voiceDspEnabled} onClick={voice.onToggleVoiceDsp}>
+      <Caption rank={2} text={'✨ ' + t('Khử ồn')} />
       {voice.voiceDspEnabled && voice.voiceDspReductionDb != null &&
-        <span className="tabular-nums"> · {Math.abs(voice.voiceDspReductionDb).toFixed(0)} dB</span>}
+        <span className="wb-label wb-label-1 tabular-nums"> · {Math.abs(voice.voiceDspReductionDb).toFixed(0)} dB</span>}
     </button>}
     <button data-testid="whiteboard-voice-deafen-btn" aria-pressed={voice.isDeafened}
-      onClick={voice.onToggleDeafen}>🎧 {t('Loa')}</button>
-    <button data-testid="whiteboard-voice-leave-btn" onClick={voice.onLeaveVoice}>{t('Rời Voice')}</button>
+      title={t('Loa')} onClick={voice.onToggleDeafen}><Caption rank={2} text={'🎧 ' + t('Loa')} /></button>
+    <button data-testid="whiteboard-voice-leave-btn" title={t('Rời Voice')} onClick={voice.onLeaveVoice}><Caption rank={3} text={'📴 ' + t('Rời Voice')} /></button>
   </>;
 }

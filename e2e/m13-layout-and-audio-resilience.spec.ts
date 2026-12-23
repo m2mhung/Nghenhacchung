@@ -95,6 +95,63 @@ test('Studio geometry with camera and populated minutes from 375 to 1920px', asy
   expect(errors).toEqual([]);
 });
 
+test('Whiteboard shows every button without scrolling from 375px to 4K', async ({ page }) => {
+  const errors = monitor([page]);
+  await enter(page);
+  await page.getByTestId('open-whiteboard-header-btn').click();
+  await page.getByTestId('whiteboard-share-room-btn').click();
+  for (const [width, height] of [[375, 740], [820, 1180], [1024, 768], [1366, 768], [1920, 1000], [3840, 2000]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByTestId('whiteboard-clear-btn')).toBeInViewport({ ratio: 1 });
+    const hidden = await page.locator('.wb-top button, .wb-row button').evaluateAll(buttons => buttons
+      .filter(button => button.getClientRects().length > 0)
+      .filter(button => {
+        const box = button.getBoundingClientRect();
+        const bar = button.closest('.wb-top, .wb-row')!.getBoundingClientRect();
+        return box.left < 0 || box.right > Math.min(innerWidth, bar.right) + 0.5 || box.bottom > innerHeight + 0.5 ||
+          button.scrollWidth > button.clientWidth + 1;
+      }).map(button => (button as HTMLElement).dataset.testid ?? button.textContent));
+    expect(hidden, `${width}px`).toEqual([]);
+    if (width >= 1024) {
+      for (const bar of await page.locator('.wb-top, .wb-row').all()) {
+        expect((await bar.boundingBox())!.height, `one line at ${width}px`).toBeLessThanOrEqual(56);
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Room columns resize by dragging, keep readable widths and are remembered', async ({ page }) => {
+  const errors = monitor([page]);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await enter(page);
+  const width = async (id: string) => (await page.getByTestId(id).boundingBox())!.width;
+  const drag = async (dx: number) => {
+    const handle = (await page.getByTestId('room-splitter').boundingBox())!;
+    const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  const [player, comms] = [await width('player-workspace-pane'), await width('comms-panel-pane')];
+  await drag(-150);
+  expect(await width('player-workspace-pane')).toBeCloseTo(player - 150, -1);
+  expect(await width('comms-panel-pane')).toBeCloseTo(comms + 150, -1);
+  await enter(page);
+  expect(await width('player-workspace-pane')).toBeCloseTo(player - 150, -1);
+  await drag(-2000);
+  expect(await width('player-workspace-pane')).toBeGreaterThanOrEqual(479);
+  await drag(2000);
+  expect(await width('comms-panel-pane')).toBeGreaterThanOrEqual(343);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.getByTestId('room-splitter').dblclick();
+  expect(await width('player-workspace-pane')).toBeCloseTo(player, -1);
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(page.getByTestId('room-splitter')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
 for (const [width, height] of [[1536, 864], [1280, 768], [1280, 800]]) {
   for (const p2p of [false, true]) {
     const mode = p2p ? 'P2P' : 'Socket.IO';

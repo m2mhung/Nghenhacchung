@@ -304,16 +304,15 @@ function LibraryPanelView({
         }));
 
         let targetPl: SavedPlaylist | null = activePlaylist;
-        if (!targetPl) {
+        if (targetPl) {
+          library.addTracksToPlaylist(targetPl.id, tracksWithAddedBy, currentUserName);
+        } else {
           const fallbackTitle = res.playlistTitle || 'Playlist mới nhập';
-          targetPl = library.createPlaylist(fallbackTitle, currentUserName);
-          if (targetPl) {
-            setSelectedPlaylistId(targetPl.id);
-          }
+          targetPl = library.importPlaylist(fallbackTitle, tracksWithAddedBy, currentUserName);
+          if (targetPl) setSelectedPlaylistId(targetPl.id);
         }
 
         if (targetPl) {
-          library.addTracksToPlaylist(targetPl.id, tracksWithAddedBy, currentUserName);
           setBatchLinksInput('');
           showNotice(
             'info',

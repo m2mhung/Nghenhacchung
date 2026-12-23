@@ -72,8 +72,9 @@
   display: flex;
   gap: 5px;
   align-items: center;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  /* Nothing is ever scrolled out of sight: words hide first, then the bar wraps. */
+  flex-wrap: wrap;
+  container: wb-bar / inline-size;
   padding: 5px 12px;
   border-bottom: 1px solid #354056;
   flex: none;
@@ -217,21 +218,10 @@
   cursor: text;
 }
 @media (max-width: 680px) {
-  .wb-top {
-    flex-wrap: nowrap;
-    justify-content: space-between;
-  }
-
-  .wb-top b {
-    font-size: 15px;
-  }
-  .wb-top small {
-    font-size: 10px;
-  }
   .wb-row,
   .wb-top {
+    gap: 4px;
     padding: 3px 5px;
-    scrollbar-width: none;
   }
   .wb-card input,
   .wb-editor textarea {
@@ -270,18 +260,60 @@
 }
 .wb-main { flex-direction: column; }
 .wb-bottom { border-top: 1px solid #354056; border-bottom: 0; }
-.wb-page-tools { display: contents; }
-@media (max-width: 680px) {
-  .wb-bottom { flex-wrap: wrap; }
-  .wb-page-tools {
-    display: flex;
-    gap: inherit;
-    flex: 0 0 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
+.wb-page-tools, .wb-board-actions {
+  display: flex;
+  align-items: center;
+  gap: inherit;
 }
-.wb-divider { flex: none; height: 24px; border-left: 1px solid #425169; margin: 0 4px; }
+/* Up to ten pages: only this group scrolls. */
+.wb-page-tools {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.wb-board-actions { flex: none; margin-left: auto; }
+.wb-top button, .wb-row button { gap: 4px; }
+.wb-divider { flex: none; height: 24px; border-left: 1px solid #425169; margin: 0 3px; }
+.wb-row button.wb-swatch, .wb-row button.wb-width { min-width: 34px; padding-inline: 0; }
+
+/* Words beside the icons, hidden by rank as their own bar gets narrower (the chat can be resized). */
+@container wb-bar (max-width: 1439px) { .wb-label-1 { display: none; } }
+/* In a call the top bar carries four more buttons. */
+@container wb-bar (max-width: 1599px) { .wb-top button:has(~ [data-testid='whiteboard-voice-leave-btn']) .wb-label-1 { display: none; } }
+@container wb-bar (max-width: 1399px) { .wb-top button:has(~ [data-testid='whiteboard-voice-leave-btn']) .wb-label-2 { display: none; } }
+@container wb-bar (max-width: 1099px) { .wb-label-2, .wb-top small { display: none; } }
+@container wb-bar (max-width: 679px) {
+  .wb-label-3, .wb-caret, .wb-divider, .wb-top > div:first-child { display: none; }
+}
+.wb-bottom { container-name: wb-bottom; }
+@container wb-bottom (max-width: 1089px) { .wb-label-1 { display: none; } }
+@container wb-bottom (max-width: 1005px) { .wb-label-2 { display: none; } }
+@container wb-bottom (max-width: 819px) { .wb-label-3 { display: none; } }
+/* The picker holds every colour, so tight bars drop the shortcuts. */
+@container wb-bar (max-width: 1099px) { .wb-row > .wb-swatch:nth-of-type(n + 19) { display: none; } }
+@media (max-width: 680px), (max-height: 500px) {
+  .wb-row > .wb-swatch { display: none; }
+}
+@media (min-width: 681px) {
+  .wb-bottom { flex-wrap: nowrap; }
+}
+@media (max-width: 680px) {
+  .wb-top > button, .wb-top > span > button { flex: 1 1 36px; min-width: 36px; padding-inline: 2px; }
+  .wb-top > span { flex: 2 1 76px; }
+  /* In a call there are too many buttons for one row: split them evenly over two. */
+  .wb-top:has([data-testid='whiteboard-voice-leave-btn']) > button { flex-basis: 50px; }
+  .wb-top:has([data-testid='whiteboard-voice-leave-btn']) > span { flex-basis: 104px; }
+  /* Two full rows of ten instead of a long strip to drag through. */
+  .wb-row:not(.wb-bottom) { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
+  .wb-row:not(.wb-bottom) button { min-width: 0; min-height: 40px; padding-inline: 0; }
+  .wb-bottom > button, .wb-board-actions button { flex: 1 1 34px; min-width: 34px; padding-inline: 2px; }
+  .wb-board-actions { flex: 5 1 0; margin-left: 0; }
+  .wb-page-tools { order: 1; flex: 0 0 100%; scrollbar-width: none; }
+}
+@media (max-height: 500px) {
+  .wb-top button, .wb-row button { min-height: 36px; min-width: 36px; padding: 3px 7px; }
+}
 .wb-split { display: none; }
 @media (min-width: 1024px) {
   .wb-split {
@@ -360,8 +392,17 @@
     font-size: 12px;
     border-radius: 8px;
   }
-  .wb-row button:has(i), .wb-row button:has(svg) { padding-inline: 5px; }
+  .wb-row button:has(svg), .wb-row button.wb-color-trigger { padding-inline: 6px; }
+  .wb-row > .wb-swatch, .wb-row > .wb-width { min-width: 28px; }
+  .wb-row > .wb-swatch { background: none; border-color: transparent; margin-inline: -1px; }
+  .wb-chat-sidebar button { min-height: 36px; min-width: 36px; }
 }
+/* Large and 4K screens: room for bigger targets. */
+@media (min-width: 1800px) {
+  .wb-top button, .wb-row button { min-height: 38px; min-width: 38px; padding-inline: 11px; font-size: 13px; }
+  .wb-row > .wb-swatch, .wb-row > .wb-width { min-width: 32px; padding-inline: 0; }
+}
+.wb-chat-sidebar button[data-testid*='reaction-btn'] { background: none; border-color: transparent; font-size: 17px; }
 @media (max-width: 1023px) {
   .wb-chat-sidebar {
     position: absolute;
@@ -371,7 +412,6 @@
     box-shadow: -8px 0 28px rgba(0,0,0,.55);
   }
   .wb-backdrop { display: block; position: absolute; inset: 0; z-index: 29; background: #02061788; }
-  .wb-top [aria-expanded], .wb-top [data-testid='whiteboard-close-btn'] { order: -1; }
 }
 .wb-tool { position: relative; }
 .wb-ink {

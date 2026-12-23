@@ -6,6 +6,7 @@ import { formatFileSizeHuman } from '../../../shared/teamFileValidation.js';
 import { createDefaultRoomWhiteboard } from '../../../shared/whiteboardEngine.js';
 import type { SharedFileAttachment } from '../../../shared/types.js';
 import { base } from '../whiteboard/Board.js';
+import { Caption } from '../whiteboard/collaboration.js';
 import { SharedFileCard } from './SharedFileCard.js';
 import { useFileSender } from './useFileSender.js';
 
@@ -14,8 +15,8 @@ export function VaultButton({ board = false }: { board?: boolean }) {
   const count = room?.sharedFiles?.length ?? 0;
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className="wb-launch" data-testid={board ? 'whiteboard-open-vault-btn' : 'open-team-files-btn'} onClick={() => setOpen(true)}>
-      {board ? <>📁 {t('Kho file')}{count > 0 && ' · ' + count}</> : <>
+    <button type="button" className="wb-launch" title={t('Kho file')} data-testid={board ? 'whiteboard-open-vault-btn' : 'open-team-files-btn'} onClick={() => setOpen(true)}>
+      {board ? <><Caption rank={2} text={'📁 ' + t('Kho file')} />{count > 0 && ' · ' + count}</> : <>
         <span aria-hidden="true">📁</span><span>{t('Kho file')}</span>
         {count > 0 && <strong><span className="sr-only"> · </span>{count}</strong>}
       </>}

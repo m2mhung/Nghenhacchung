@@ -693,3 +693,42 @@ describe('SoundCloud batch import failures', () => {
       .resolves.toMatchObject({ ok: true, tracks: [{ title: 'Soulhack (Set)' }] });
   });
 });
+
+describe('Duplicate playlists', () => {
+  const songs = [1, 2, 3].map((n) => ({
+    url: `https://soundcloud.com/forss/song-${n}`, title: `Song ${n}`, sourceType: 'soundcloud' as const,
+  }));
+  const playlist = (id: string, name: string, trackKeys: string[], createdAt: number): SavedPlaylist =>
+    ({ id, name, trackKeys, createdAt, updatedAt: createdAt, createdBy: 'Hưng' });
+
+  it('importing the same set twice refreshes one playlist; another set with the same name stays apart', () => {
+    window.localStorage.clear();
+    const { result } = renderHook(() => useMusicLibrary());
+    act(() => { result.current.importPlaylist('Soulhack', songs.slice(0, 2), 'Hưng'); });
+    act(() => { result.current.importPlaylist('soulhack ', songs, 'Hưng'); });
+    expect(result.current.playlists).toHaveLength(1);
+    expect(result.current.playlists[0].trackKeys).toHaveLength(3);
+    act(() => {
+      result.current.importPlaylist('Soulhack', [{ ...songs[0], url: 'https://soundcloud.com/other/tune' }], 'Hưng');
+    });
+    expect(result.current.playlists).toHaveLength(2);
+  });
+
+  it('folds copies saved by older versions into the oldest one without losing a track', async () => {
+    const { dedupePlaylists } = await import('../../../src/client/features/library/libraryStorage.js');
+    const mix = 'Personalized tracks::th nh h ng 837478390:2417701245 (Set)';
+    const lists = [
+      playlist('fav', 'Yêu thích', ['a', 'b'], 1),
+      playlist('new', mix, ['x', 'z'], 9),
+      playlist('old', mix, ['x', 'y'], 5),
+      playlist('fav2', 'Yêu thích', ['b'], 3),
+      playlist('fav3', 'Yêu thích', ['c'], 4),
+    ];
+    const once = dedupePlaylists(lists);
+    expect(once.map((pl) => [pl.id, pl.trackKeys])).toEqual([
+      ['fav', ['a', 'b']], ['old', ['x', 'y', 'z']], ['fav3', ['c']],
+    ]);
+    const reversed = dedupePlaylists([...lists].reverse());
+    expect(reversed.map((pl) => pl.id).sort()).toEqual(once.map((pl) => pl.id).sort());
+  });
+});

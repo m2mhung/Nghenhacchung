@@ -36,6 +36,11 @@ import {
   TRANSITION_SEEK_THRESHOLD_SEC,
 } from './syncMath.js';
 
+/** The SoundCloud widget has no speed control and goes silent while it seeks: correct it rarely. */
+function isSeekOnlyWidget(adapter: PlayerAdapter): boolean {
+  return adapter.kind === 'soundcloud' && adapter.getActiveLayer?.() === 'iframe';
+}
+
 const VOLUME_STORAGE_KEY = 'nnc_music_volume';
 const MUTED_STORAGE_KEY = 'nnc_music_muted';
 
@@ -203,6 +208,7 @@ export function useSyncedPlayback({
   }, []);
 
   const resume = useRef({ count: 0, at: -Infinity });
+  const widgetResync = useRef({ count: 0, at: -Infinity });
   const evaluateDrift = useCallback(() => {
     if (adapterErrorRef.current !== null) return;
     const pb = playbackRef.current;
@@ -230,6 +236,8 @@ export function useSyncedPlayback({
     } else {
       resume.current.count = 0;
     }
+    if (adapter.isBuffering?.()) return; // Another seek would restart the loading and keep it silent.
+    const seekOnly = isSeekOnlyWidget(adapter);
     const previousEvalAt = lastDriftEvalAtMsRef.current;
     if (previousEvalAt !== null && now - previousEvalAt < 900) return;
     lastDriftEvalAtMsRef.current = now;
@@ -239,7 +247,7 @@ export function useSyncedPlayback({
     const baseRate =
       Number.isFinite(pb.playbackRate) && pb.playbackRate > 0 ? pb.playbackRate : 1;
     const localSec = adapter.getCurrentTime();
-    if (document.visibilityState === 'hidden' && previousEvalAt !== null && now - previousEvalAt > 2500) {
+    if (!seekOnly && document.visibilityState === 'hidden' && previousEvalAt !== null && now - previousEvalAt > 2500) {
       resetAppliedPlaybackRate(adapter, baseRate);
       if (Math.abs(localSec - targetSec) > 1.2 && !(dur > 0 && targetSec >= dur)) {
         adapter.seekTo(targetSec);
@@ -252,16 +260,25 @@ export function useSyncedPlayback({
     const check = evaluateDriftCorrection(
       localSec,
       targetSec,
-      adapter.kind === 'soundcloud' && adapter.getActiveLayer?.() === 'iframe'
-        ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : PERIODIC_DRIFT_THRESHOLD_SEC,
+      seekOnly ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : PERIODIC_DRIFT_THRESHOLD_SEC,
       appliedPlaybackRateRef.current,
       baseRate
     );
 
+    if (check.tier !== 'seek') widgetResync.current = { count: 0, at: -Infinity };
     if (check.tier === 'seek') {
+      let seekToSec = check.seekTargetSec;
+      if (seekOnly) {
+        // On a slow connection, hearing the song matters more than matching the room to the second.
+        const { count, at } = widgetResync.current;
+        if (now - at < Math.min(60_000, 5000 * 2 ** (count - 1))) return;
+        widgetResync.current = { count: count + 1, at: now };
+        seekToSec += adapter.getSeekLatencySec?.() ?? 0;
+        if (dur > 0) seekToSec = Math.min(seekToSec, Math.max(0, dur - 1));
+      }
       resetAppliedPlaybackRate(adapter, baseRate);
-      adapter.seekTo(check.seekTargetSec);
-      setLocalPositionSec(check.seekTargetSec);
+      adapter.seekTo(seekToSec);
+      setLocalPositionSec(seekToSec);
       triggerResyncFlash();
     } else if (check.tier === 'rate') {
       if (Math.abs(appliedPlaybackRateRef.current - check.playbackRate) > 0.0005) {
@@ -433,6 +450,7 @@ export function useSyncedPlayback({
     if (isTrackChange) {
       const opId = ++loadOpSeqRef.current;
       resume.current = { count: 0, at: -Infinity };
+      widgetResync.current = { count: 0, at: -Infinity };
       isLoadingTrackRef.current = true;
       lastDriftEvalAtMsRef.current = null;
       endedEmittedTrackIdRef.current = null;
@@ -587,7 +605,9 @@ export function useSyncedPlayback({
 
     if (track.sourceType !== 'tab-stream') {
       const localSec = existingAdapter.getCurrentTime();
-      if (shouldSeekOnTransition(localSec, initialTargetSec, TRANSITION_SEEK_THRESHOLD_SEC)) {
+      const allowedSec = isSeekOnlyWidget(existingAdapter)
+        ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : TRANSITION_SEEK_THRESHOLD_SEC;
+      if (shouldSeekOnTransition(localSec, initialTargetSec, allowedSec)) {
         resetAppliedPlaybackRate(existingAdapter, activeBaseRate);
         existingAdapter.seekTo(initialTargetSec);
         setLocalPositionSec(initialTargetSec);
@@ -654,7 +674,9 @@ export function useSyncedPlayback({
         const targetSec = computeTargetPositionSec(pb, clockOffsetRef.current, Date.now());
         const dur = adapter.getDuration();
         const driftSec = Math.abs(adapter.getCurrentTime() - targetSec);
-        if ((paused || driftSec > 0.6) && !(dur > 0 && targetSec >= dur)) {
+        const allowedSec = isSeekOnlyWidget(adapter)
+          ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : PERIODIC_DRIFT_THRESHOLD_SEC;
+        if ((paused || (driftSec > allowedSec && !adapter.isBuffering?.())) && !(dur > 0 && targetSec >= dur)) {
           resetAppliedPlaybackRate(adapter, baseRate);
           adapter.seekTo(targetSec);
           setLocalPositionSec(targetSec);
