@@ -439,11 +439,11 @@ function LibraryPanelView({
     <section
       data-testid="library-panel"
       aria-label={t('Thư viện nhạc, Playlist và Thống kê lượt nghe')}
-      className="min-w-0 rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 px-2.5 py-3.5 shadow-xl sm:p-5"
+      className="min-w-0 rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 p-2.5 shadow-xl sm:p-3.5"
     >
       {/* One row where the panel is wide enough (title, sync, save, tabs); on phones the tabs take a second row. */}
       <div className="@container">
-        <div className="flex flex-col gap-2 @min-[600px]:flex-row @min-[600px]:items-center @min-[600px]:gap-3">
+        <div className="flex flex-col gap-2 @min-[480px]:flex-row @min-[480px]:items-center @min-[480px]:gap-3">
           <div data-testid="library-panel-header" className="flex min-w-0 flex-1 flex-nowrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
@@ -498,7 +498,7 @@ function LibraryPanelView({
             </div>
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {library.cloudSync === 'off' && (
-                <div className="hidden shrink-0 sm:inline-flex"><AccountButton variant="chip" /></div>
+                <div className="hidden shrink-0 @min-[620px]:inline-flex"><AccountButton variant="chip" /></div>
               )}
               {currentTrack && currentTrack.sourceType !== 'tab-stream' && (
                 <button
@@ -522,8 +522,8 @@ function LibraryPanelView({
                   ) : (
                     <>
                       <Bookmark className="h-3.5 w-3.5 shrink-0" />
-                      {/* Signed out, the Google button needs this room on the single row. */}
-                      <span className={library.cloudSync === 'off' ? '@min-[600px]:sr-only' : ''}>{t('Lưu bài')}</span>
+                      {/* On the narrowest single row the tabs need this room. */}
+                      <span className="@min-[480px]:@max-[640px]:sr-only">{t('Lưu bài')}</span>
                     </>
                   )}
                 </button>
@@ -535,7 +535,7 @@ function LibraryPanelView({
           <div
             role="tablist"
             aria-label={t('Chế độ xem thư viện')}
-            className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1 @min-[600px]:shrink-0 @min-[600px]:grid-cols-[auto_auto_auto]"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1 @min-[480px]:shrink-0 @min-[480px]:grid-cols-[auto_auto_auto]"
           >
             {TABS.map(({ id, label, title }) => (
               <button
@@ -549,7 +549,7 @@ function LibraryPanelView({
                   setActiveTab(id);
                   setNotice(null);
                 }}
-                className={`flex min-w-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-1 py-1.5 text-[11px] font-semibold transition @min-[600px]:px-2.5 @min-[600px]:text-xs ${
+                className={`flex min-w-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-1 py-1.5 text-[11px] font-semibold transition @min-[480px]:px-2.5 @min-[480px]:text-xs ${
                   activeTab === id
                     ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
                     : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
@@ -584,7 +584,7 @@ function LibraryPanelView({
 
       {/* TAB 1: THƯ VIỆN ĐÃ LƯU */}
       {activeTab === 'saved' && (
-        <div className="mt-3 space-y-2.5" data-testid="saved-tracks-view">
+        <div className="@container mt-3 space-y-2.5" data-testid="saved-tracks-view">
           {library.savedTracks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-8 text-center">
               <Music2 className="mx-auto h-7 w-7 text-slate-600" />
@@ -592,7 +592,7 @@ function LibraryPanelView({
               <p className="mt-1 text-xs text-slate-500">{t('Mọi bài nhạc đã phát trong phòng sẽ tự động lưu lại kèm số lần nghe để mở lại bất cứ lúc nào.')}</p>
             </div>
           ) : (
-            <ul className="max-h-80 space-y-2 overflow-y-auto sm:pr-1">
+            <ul className="max-h-[max(20rem,45dvh)] space-y-1.5 overflow-y-auto sm:pr-1">
               {library.savedTracks.map((track) => {
                 const dur = formatDurationShort(track.durationSec);
                 const isMenuOpen = openAddMenuTrackKey === track.trackKey;
@@ -601,11 +601,20 @@ function LibraryPanelView({
                   <li
                     key={track.trackKey}
                     data-testid="saved-track-row"
-                    className="min-w-0 rounded-xl border border-slate-800/90 bg-slate-900/75 p-2.5 transition hover:border-slate-700 sm:p-3"
+                    className="min-w-0 rounded-xl border border-slate-800/90 bg-slate-900/75 px-2.5 py-2 transition hover:border-slate-700"
                   >
-                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    {/* Between 420 and 600px the buttons sit beside the title, so artist and "chosen by" give way. */}
+                    <div className="flex flex-col gap-2 @min-[420px]:flex-row @min-[420px]:items-center @min-[420px]:justify-between">
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex min-w-0 items-baseline gap-2">
+                          <p className="min-w-0 truncate text-sm font-semibold text-white" title={track.title}>
+                            {track.title}
+                          </p>
+                          {track.artist && (
+                            <p className="max-w-[45%] shrink-0 truncate text-xs text-slate-400 @min-[420px]:@max-[600px]:hidden">{track.artist}</p>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
                             {t(getSourceLabelVi(track.sourceType))}
                           </span>
@@ -615,23 +624,13 @@ function LibraryPanelView({
                           >
                             {formatPlayCountBadge(track.playCount)}
                           </span>
-                          <span className="rounded-full border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[10px] text-slate-300">
+                          <span className="rounded-full border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[10px] text-slate-300 @min-[420px]:@max-[600px]:hidden">
                             {formatAddedByBadge(track.addedBy)}
                           </span>
                           {dur && (
                             <span className="text-[10px] text-slate-400">{dur}</span>
                           )}
                         </div>
-
-                        <p
-                          className="mt-1.5 truncate text-sm font-semibold text-white"
-                          title={track.title}
-                        >
-                          {track.title}
-                        </p>
-                        {track.artist && (
-                          <p className="truncate text-xs text-slate-400">{track.artist}</p>
-                        )}
                       </div>
 
                       <div

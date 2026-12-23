@@ -6,6 +6,7 @@ import { createAppServer, type AppServerInstance } from '../src/server/index.js'
 import { createVercelStatelessServer, type StatelessVercelServerInstance } from './vercelStatelessServer.js';
 import { wireStatelessWebRtcSignalRelay } from './signalRelay.js';
 
+const appVersion = (JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version: string }).version;
 const demo = '/demo-tracks/dem-mua-sai-gon.wav';
 const nextDemo = '/demo-tracks/lofi-chieu-cuoi-tuan.wav';
 const soundCloud = 'https://soundcloud.com/forss/flickermood';
@@ -362,7 +363,7 @@ test('mobile Wake Lock is reacquired on wake and released by Sleep Timer', async
     return stub.locks.map((lock) => lock.released);
   });
   await enterRoom(page);
-  await expect(page.getByTestId('app-version')).toHaveText(/^v1\.14\.0\b/);
+  await expect(page.getByTestId('app-version')).toContainText(`v${appVersion} `);
   await addTrack(page, demo);
   await expectPlaying(nativeAudio(page));
   await page.getByTestId('header-menu-btn').click();

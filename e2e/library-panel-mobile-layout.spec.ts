@@ -115,7 +115,7 @@ async function checkHeader(page: Page, synced = false) {
   }
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(4);
 
-  // The tabs share the title's row wherever the panel is at least 600px wide, and no label is cut off.
+  // The tabs share the title's row wherever the panel is at least 480px wide, and no label is cut off.
   const bar = await page.getByTestId('library-panel').evaluate(panel => {
     const head = panel.querySelector('[data-testid="library-panel-header"]')!.getBoundingClientRect();
     const tablist = panel.querySelector<HTMLElement>('[role="tablist"]')!;
@@ -128,7 +128,7 @@ async function checkHeader(page: Page, synced = false) {
     };
   });
   expect(bar.cut).toEqual([]);
-  if (bar.width >= 600) {
+  if (bar.width >= 480) {
     expect(bar.offset).toBeLessThanOrEqual(4);
     expect(bar.gap).toBeGreaterThanOrEqual(0);
   }

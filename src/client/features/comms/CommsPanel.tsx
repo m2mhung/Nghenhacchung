@@ -409,13 +409,13 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
     <aside
       data-testid="comms-panel"
       aria-label={t('Giao tiếp phòng nghe nhạc')}
-      className="relative flex min-h-full flex-col gap-2.5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-3.5 shadow-xl backdrop-blur sm:p-4 lg:gap-1 lg:p-2.5"
+      className="relative flex min-h-full flex-col gap-2 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-2.5 shadow-xl backdrop-blur lg:gap-1.5"
     >
       {/* Floating Emoji Reactions Overlay */}
       {!boardChatActive && <ReactionOverlay reactions={floatingReactions} />}
 
-      {/* Header */}
-      <div data-testid="comms-panel-header" className="flex shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+      {/* Header: below lg the page tabs already name this panel */}
+      <div data-testid="comms-panel-header" className="flex shrink-0 max-lg:hidden flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <Mic className="h-4 w-4 shrink-0 text-emerald-400" />
           <span className="truncate text-xs font-bold tracking-tight text-slate-100 sm:text-sm">{t('Voice Chat & Chắt chít')}</span>
@@ -625,11 +625,12 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
         hideTabShareButton
       />
 
-      <div data-testid="comms-tools" className="comms-tools flex shrink-0 flex-col gap-1.5 rounded-xl border border-slate-800/80 bg-slate-950/55 p-2">
-        <div data-testid="comms-media-row" className="comms-media flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+      <div data-testid="comms-tools" className="comms-tools flex shrink-0 flex-wrap gap-1.5 rounded-xl border border-slate-800/80 bg-slate-950/55 p-2">
+        <div data-testid="comms-media-row" className="comms-media contents">
           {!boardOpen && <VideoControls video={video} />}
           {(detectPlatformCapabilities().canCaptureTabAudio || tabShare.isSharingLocalTab) && (
             <TabShareButton
+              compact
               isSharingLocalTab={tabShare.isSharingLocalTab}
               isStartingShare={tabShare.isStartingShare}
               onStartTabShare={() => void tabShare.startTabShare()}
@@ -637,7 +638,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
             />
           )}
         </div>
-        <div data-testid="comms-workspace-row" className="comms-workspace grid grid-cols-2 gap-1.5">
+        <div data-testid="comms-workspace-row" className="comms-workspace contents">
           <WhiteboardRoom key={room?.roomId} comms={{
             video, onBoardOpen: setBoardOpen, messages: mergedMessages, floatingReactions, shareTeamFile,
             onSidebarChange: setBoardChatActive,

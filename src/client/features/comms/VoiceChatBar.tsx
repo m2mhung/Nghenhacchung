@@ -68,13 +68,18 @@ export interface VoiceChatBarProps {
 }
 
 export function TabShareButton({
-  isSharingLocalTab, isStartingShare, onStartTabShare, onStopTabShare,
-}: Pick<VoiceChatBarProps, 'isSharingLocalTab' | 'isStartingShare' | 'onStartTabShare' | 'onStopTabShare'>) {
+  isSharingLocalTab, isStartingShare, onStartTabShare, onStopTabShare, compact = false,
+}: Pick<VoiceChatBarProps, 'isSharingLocalTab' | 'isStartingShare' | 'onStartTabShare' | 'onStopTabShare'> & { compact?: boolean }) {
+  // Compact tiles show a short word; the full wording stays in the tooltip and for screen readers.
+  const label = (full: string, short: string) => compact
+    ? <><span aria-hidden="true">{t(short)}</span><span className="sr-only">{t(full)}</span></>
+    : <span className="truncate">{t(full)}</span>;
   return (
     <button
       type="button"
       data-testid="share-tab-audio-btn"
       data-sharing={isSharingLocalTab ? 'true' : 'false'}
+      title={compact ? t(isSharingLocalTab ? 'Dừng chia sẻ Tab' : 'Chia sẻ âm thanh Tab') : undefined}
       disabled={isStartingShare}
       onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
       className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:px-1.5 lg:text-[11px] text-xs font-semibold transition disabled:opacity-60 sm:min-h-[34px] ${
@@ -86,12 +91,12 @@ export function TabShareButton({
       {isSharingLocalTab ? (
         <>
           <Square className="h-3 w-3 fill-current" />
-          <span className="truncate">{t('Dừng chia sẻ Tab')}</span>
+          {label('Dừng chia sẻ Tab', 'Dừng')}
         </>
       ) : (
         <>
           <ScreenShare className="h-3.5 w-3.5" />
-          <span className="truncate">{isStartingShare ? t('Đang chọn Tab...') : t('Chia sẻ âm thanh Tab')}</span>
+          {isStartingShare ? label('Đang chọn Tab...', 'Đang chọn') : label('Chia sẻ âm thanh Tab', 'Tiếng Tab')}
         </>
       )}
     </button>
@@ -146,10 +151,11 @@ export function VoiceChatBar({
   const dspButton = onToggleVoiceDsp && (
     <button type="button" data-testid="voice-dsp-toggle-btn" aria-pressed={voiceDspEnabled}
       title={t('Khử ồn & Cân bằng giọng')} onClick={onToggleVoiceDsp}
-      className={`inline-flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-lg border border-slate-700/90 bg-slate-900/90 py-1 text-[11px] text-slate-300 transition hover:border-slate-600 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/15 aria-pressed:text-teal-200 ${
-        inVoice ? 'min-h-[36px] px-2 font-semibold sm:min-h-[32px]' : 'min-h-[38px] max-w-[46%] shrink-0 px-2.5 font-medium sm:min-h-[34px]'
+      className={`relative inline-flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-lg border border-slate-700/90 bg-slate-900/90 py-1 text-[11px] text-slate-300 transition hover:border-slate-600 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/15 aria-pressed:text-teal-200 ${
+        inVoice ? 'min-h-[36px] px-1 font-semibold sm:min-h-[32px]' : 'min-h-[38px] max-w-[46%] shrink-0 px-2.5 font-medium sm:min-h-[34px]'
       }`}>
-      <span aria-hidden="true">✨</span><span className="truncate">{t('Khử ồn & Cân bằng giọng')}</span>
+      <span aria-hidden="true" className="truncate"><span className="@max-[400px]:hidden">✨ </span>{t('Khử ồn')}</span>
+      <span className="sr-only">{t('Khử ồn & Cân bằng giọng')}</span>
     </button>
   );
 
@@ -164,7 +170,7 @@ export function VoiceChatBar({
       data-voice-recovering={isRecoveringVoice ? 'true' : 'false'}
       data-voice-degraded={isDegraded ? 'true' : 'false'}
       aria-label={t('Điều khiển Voice Chat và chia sẻ âm thanh Tab')}
-      className="flex shrink-0 flex-col gap-1.5 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2"
+      className="@container flex shrink-0 flex-col gap-1.5 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2"
     >
       {/* Hidden WebRTC Audio Mounts */}
       <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
@@ -238,12 +244,12 @@ export function VoiceChatBar({
                     void unlockPlatformAudio();
                     onReconnectVoice();
                   }}
-                  className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200"
+                  className="inline-flex min-h-[30px] min-w-[34px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200"
                 >
                   <RefreshCw
                     className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
                   />
-                  <span>{t('Kết nối lại Voice')}</span>
+                  <span className="@max-[420px]:sr-only">{t('Kết nối lại Voice')}</span>
                 </button>
               )}
 
@@ -314,7 +320,7 @@ export function VoiceChatBar({
               data-testid="voice-mute-btn"
               aria-pressed={isMuted}
               onClick={onToggleMute}
-              className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
+              className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-1 py-1 sm:min-h-[32px] text-[11px] font-semibold transition @max-[290px]:[&>svg]:hidden ${
                 isMuted
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                   : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -338,7 +344,7 @@ export function VoiceChatBar({
               data-testid="voice-deafen-btn"
               aria-pressed={isDeafened}
               onClick={onToggleDeafen}
-              className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
+              className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-1 py-1 sm:min-h-[32px] text-[11px] font-semibold transition @max-[290px]:[&>svg]:hidden ${
                 isDeafened
                   ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
                   : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -398,9 +404,9 @@ export function VoiceChatBar({
 
       {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
       <div data-testid="voice-mixer-row" className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-slate-800/80 pt-1.5 sm:flex-nowrap">
-        <div className="flex min-w-[210px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
+        <div className="flex min-w-[130px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-          <span className="shrink-0 text-slate-400">{t('Âm lượng Voice')}</span>
+          <span className="hidden shrink-0 text-slate-400 @min-[380px]:inline">{t('Âm lượng Voice')}</span>
           <input
             type="range"
             data-testid="voice-volume-slider"
@@ -427,7 +433,7 @@ export function VoiceChatBar({
             className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1.5 py-0.5 text-[11px] text-slate-300 transition hover:text-white"
           >
             <span
-              className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
                 autoDuckEnabled ? 'bg-emerald-500' : 'bg-slate-700'
               }`}
             >
@@ -437,10 +443,13 @@ export function VoiceChatBar({
                 }`}
               />
             </span>
-            <span>{t('Tự giảm nhạc khi nói')}</span>
-            {isDuckingActive && (
-              <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">{t('Đang giảm nhạc')}</span>
-            )}
+            {/* The status covers the label instead of sitting beside it, so the row never moves while people talk. */}
+            <span className="relative whitespace-nowrap">
+              <span className={isDuckingActive ? 'opacity-0' : undefined}>{t('Tự giảm nhạc khi nói')}</span>
+              {isDuckingActive && (
+                <span className="absolute inset-y-0 left-0 font-medium text-emerald-300">{t('Đang giảm nhạc')}</span>
+              )}
+            </span>
           </button>
 
           {/* Smart Live Browser Tab Audio Share UI (Desktop getDisplayMedia vs Mobile Info Note) */}
@@ -451,10 +460,10 @@ export function VoiceChatBar({
 
       </div>
       {!showDesktopTabShareButton && (
-        <p
-          data-testid="mobile-tab-audio-note"
-          className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
-        >{t('Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc & Voice/Text chat.')}</p>
+        <details data-testid="mobile-tab-audio-note" className="text-[11px] leading-relaxed text-slate-400">
+          <summary className="cursor-pointer touch-manipulation py-0.5">{t('Nghe âm thanh Tab trên điện thoại')}</summary>
+          {t('Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc & Voice/Text chat.')}
+        </details>
       )}
 
       {/* Tab Audio Share Active Banner */}

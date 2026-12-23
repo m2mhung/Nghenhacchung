@@ -55,7 +55,7 @@ export function MeetingNotesStrip({
   const hasCounts = entryCount > 0 || taskCount > 0;
   const latestEntry = entryCount > 0 ? entries[entryCount - 1] : null;
 
-  const button = 'inline-flex min-h-[36px] sm:min-h-[32px] min-w-0 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-60';
+  const button = 'inline-flex min-h-[36px] sm:min-h-[32px] min-w-0 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-60';
   const neutral = 'border-slate-700/80 bg-slate-900/90 text-slate-100 hover:border-indigo-500/50 hover:bg-slate-800';
 
   const captureStatusText = getCaptureStatusText({
@@ -63,8 +63,8 @@ export function MeetingNotesStrip({
   });
 
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 border-t border-slate-800/75 pt-1.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+    <div className="order-2 flex min-w-0 basis-full flex-col gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <button
           type="button"
           data-testid="meeting-record-toggle-btn"
@@ -111,7 +111,7 @@ export function MeetingNotesStrip({
             disabled={isBusy}
             className={`${button} flex-auto ${neutral}`}
           >
-            <span className="truncate">{t('📺 Ghi chú Tab / Live')}</span>
+            <span className="truncate">{t('📺 Ghi Tab / Live')}</span>
           </button>
         )}
       </div>

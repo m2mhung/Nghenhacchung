@@ -600,7 +600,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   return (
     <section
       aria-label={t('Không gian phát nhạc đồng bộ')}
-      className="flex min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/75 px-2 pt-2 pb-2.5 shadow-xl backdrop-blur max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-0 max-sm:pt-0 max-sm:shadow-none max-sm:backdrop-blur-none sm:px-5 sm:pt-2 sm:pb-4 [@media(min-height:560px)]:h-full [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:pb-0"
+      className="flex min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/75 px-2 pt-2 pb-2.5 shadow-xl backdrop-blur max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-0 max-sm:pt-0 max-sm:shadow-none max-sm:backdrop-blur-none sm:px-2.5 sm:pt-2.5 sm:pb-4 [@media(min-height:560px)]:h-full [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:pb-0"
     >
       {/* Top Pinned Main Player Zone (remains stationary while lower pane scrolls underneath) */}
       <div data-testid="player-pinned-main" className="shrink-0 space-y-2">
@@ -718,18 +718,28 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 >
                   {currentTrack.title}
                 </h3>
-                <p className="mt-0.5 max-w-full truncate text-xs text-slate-400 sm:text-sm">
-                  {currentTrack.artist ?? getSourceBadgeLabel(currentTrack.sourceType)}
-                </p>
-
-                {playback?.lastAction && (
-                  <p
-                    data-testid="last-action-note"
-                    className="mt-1 inline-block max-w-full truncate rounded-lg bg-slate-900/90 px-2 py-0.5 align-bottom text-[11px] text-slate-300 ring-1 ring-slate-800 max-sm:hidden sm:text-xs"
-                  >
-                    {t(playback.lastAction)}
+                <div className="mt-0.5 flex min-w-0 items-center gap-3">
+                  <p className="min-w-0 truncate text-xs text-slate-400 sm:text-sm">
+                    {currentTrack.artist ?? getSourceBadgeLabel(currentTrack.sourceType)}
                   </p>
-                )}
+
+                  {playback?.lastAction && (
+                    <p
+                      data-testid="last-action-note"
+                      title={t(playback.lastAction)}
+                      className="ml-auto min-w-0 truncate text-[11px] text-slate-400 max-sm:hidden"
+                    >
+                      {t(playback.lastAction)}
+                    </p>
+                  )}
+                  {/* On this row it adds no height, so the card does not jump each time someone talks. */}
+                  {isDucked && (
+                    <span
+                      data-testid="ducking-active-badge"
+                      className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/10 px-1.5 text-[11px] leading-4 text-emerald-300 ring-1 ring-emerald-500/30 max-sm:ml-auto"
+                    >{t('Tự giảm nhạc khi nói')}</span>
+                  )}
+                </div>
               </div>
 
               {/* Live Tab Stream Equalizer Status */}
@@ -847,13 +857,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
               {/* Local Music Volume & Voice Ducking Status */}
               <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
-                {isDucked && (
-                  <span
-                    data-testid="ducking-active-badge"
-                    className="self-start whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 sm:self-auto"
-                  >{t('Tự giảm nhạc khi nói')}</span>
-                )}
-
                 <div
                   data-testid="player-volume-row"
                   className="flex w-full min-w-0 flex-nowrap items-center gap-2.5 sm:w-auto"
@@ -899,12 +902,12 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       {/* Bottom Scrollable Zone (Add Music Bar + Up Next Queue + Persistent LibraryPanel) */}
       <div
         data-testid="player-scrollable-lower"
-        className="mt-2 flex min-h-0 flex-1 flex-col gap-3.5 overscroll-contain pb-[calc(1.5rem+env(safe-area-inset-bottom))] [scrollbar-width:thin] [&>*]:shrink-0 sm:mt-2.5 sm:gap-4 sm:pb-5 [@media(min-height:560px)]:overflow-y-auto"
+        className="mt-2 flex min-h-0 flex-1 flex-col gap-2.5 overscroll-contain pb-[calc(1.5rem+env(safe-area-inset-bottom))] [scrollbar-width:thin] [&>*]:shrink-0 sm:pb-5 [@media(min-height:560px)]:overflow-y-auto"
       >
         {/* Add Music Bar */}
         <div
           data-testid="add-music-bar"
-          className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3 sm:p-4"
+          className="@container space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5"
         >
           {!canControl && (
             <div
@@ -916,7 +919,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
             </div>
           )}
 
-          <form onSubmit={handleUrlFormSubmit} className="flex flex-col gap-2.5">
+          <form onSubmit={handleUrlFormSubmit} className="flex flex-col gap-2 @min-[620px]:flex-row">
             <textarea
               rows={urlInput.includes('\n') ? 3 : 1}
               data-testid="music-url-input"
@@ -931,7 +934,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               }}
               placeholder={t('Dán link YouTube, Playlist, MP3…')}
               aria-label={t('Đường dẫn bài nhạc hoặc danh sách phát')}
-              className={`w-full min-w-0 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:px-3.5 sm:text-sm ${
+              className={`w-full min-w-0 rounded-xl border border-slate-700/80 bg-slate-900/90 @min-[620px]:flex-1 px-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-55 sm:px-3.5 sm:text-sm ${
                 urlInput.includes('\n')
                   ? 'min-h-[88px] resize-y overflow-y-auto py-2.5 leading-relaxed'
                   : 'h-11 min-h-[44px] resize-none overflow-hidden py-0 leading-[42px]'
@@ -940,19 +943,19 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
             <div
               data-testid="add-music-actions-row"
-              className="flex w-full flex-nowrap items-center gap-1.5 sm:gap-2.5"
+              className="flex w-full shrink-0 flex-nowrap items-center gap-1.5 @min-[620px]:w-auto"
             >
               <button
                 type="button"
                 data-testid="play-now-btn"
                 disabled={!canControl || resolvingBatch}
                 onClick={() => submitMusicUrl(urlInput, true)}
-                className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-2 py-2.5 text-[11px] font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-400 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1 sm:gap-1.5 sm:px-4 sm:text-xs"
+                className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-2 py-2.5 text-[11px] font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:from-indigo-400 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50 sm:gap-1.5 sm:px-3.5 sm:text-xs @min-[620px]:flex-none"
               >
                 {resolvingBatch ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 ) : (
-                  <Play className="hidden h-3.5 w-3.5 shrink-0 fill-current min-[420px]:inline-block" />
+                  <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
                 )}
                 <span>{t('Phát ngay')}</span>
               </button>
@@ -962,10 +965,12 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 data-testid="add-queue-btn"
                 disabled={!canControl || resolvingBatch}
                 onClick={() => submitMusicUrl(urlInput, false)}
-                className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-700 bg-slate-800/90 px-2 py-2.5 text-[11px] font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1 sm:gap-1.5 sm:px-3.5 sm:text-xs"
+                title={t('Thêm vào hàng chờ')}
+                aria-label={t('Thêm vào hàng chờ')}
+                className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-700 bg-slate-800/90 px-2 py-2.5 text-[11px] font-semibold text-slate-100 transition hover:border-slate-600 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:gap-1.5 sm:px-3.5 sm:text-xs @min-[620px]:flex-none"
               >
-                <Plus className="hidden h-3.5 w-3.5 shrink-0 min-[420px]:inline-block" />
-                <span>{t('Thêm vào hàng chờ')}</span>
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('Hàng chờ')}</span>
               </button>
 
               <input
@@ -984,12 +989,12 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   void unlockPlatformAudio();
                   fileInputRef.current?.click();
                 }}
-                className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-700/90 bg-slate-900 px-2 py-2.5 text-[11px] font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-55 sm:flex-1 sm:gap-1.5 sm:px-3.5 sm:text-xs"
+                className="inline-flex min-h-[44px] min-w-0 flex-auto cursor-pointer touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-700/90 bg-slate-900 px-2 py-2.5 text-[11px] font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-55 sm:gap-1.5 sm:px-3.5 sm:text-xs @min-[620px]:flex-none"
               >
                 {uploadingFile ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
                 ) : (
-                  <Upload className="hidden h-3.5 w-3.5 shrink-0 text-indigo-400 min-[420px]:inline-block" />
+                  <Upload className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                 )}
                 <span>{uploadingFile ? t('Đang tải...') : t('Tải file nhạc')}</span>
               </button>
@@ -1011,27 +1016,35 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           )}
         </div>
 
-        {/* Up Next Queue */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-200">
-              <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
-          </div>
+        {/* Up Next Queue: a single line until something is queued */}
+        <div
+          className={
+            queue.length === 0
+              ? 'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-slate-800/80 bg-slate-950/50 px-3 py-2'
+              : 'space-y-2'
+          }
+        >
+          <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
 
           <div
             data-testid="track-queue-list"
-            className="flex flex-col gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/50 p-3"
+            className={
+              queue.length === 0
+                ? 'min-w-0 flex-1 basis-60'
+                : 'flex flex-col gap-1.5 rounded-2xl border border-slate-800/80 bg-slate-950/50 p-2'
+            }
           >
             {queue.length === 0 ? (
-              <p className="py-4 text-center text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
+              <p className="text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
             ) : (
               queue.map((item, idx) => (
                 <div
                   key={item.id}
                   data-testid={`queue-item-${item.id}`}
-                  className="flex flex-col gap-2.5 rounded-xl border border-slate-800/80 bg-slate-900/80 px-3.5 py-2.5 transition hover:border-slate-700 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/80 px-2 py-1.5 transition hover:border-slate-700 sm:gap-3 sm:px-3"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-800 font-mono text-xs text-slate-400">
                       {idx + 1}
                     </span>
@@ -1039,11 +1052,11 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                       <p className="truncate text-sm font-medium text-slate-100" title={item.title}>
                         {item.title}
                       </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
                         <span className="rounded border border-slate-700/80 bg-slate-950/70 px-1.5 py-0.2 text-[10px] font-medium text-indigo-300">
                           {getSourceBadgeLabel(item.sourceType)}
                         </span>
-                        {item.artist && <span>{item.artist}</span>}
+                        {item.artist && <span className="max-sm:hidden">{item.artist}</span>}
                         <span
                           data-testid={`queue-added-by-${item.id}`}
                           className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.2 text-[10px] font-medium text-amber-200"
@@ -1057,23 +1070,25 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     </div>
                   </div>
 
-                  <div className="flex w-full shrink-0 items-center gap-1.5 sm:w-auto">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       disabled={!canControl}
                       data-testid={`queue-play-${item.id}`}
                       onClick={() => handlePlayQueuedTrack(item.id)}
-                      className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg bg-indigo-600/20 sm:flex-none px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
+                      title={t('Phát bài này')}
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg bg-indigo-600/20 px-2 sm:px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                     >
-                      <Play className="h-3 w-3 fill-current" />{t('Phát bài này')}</button>
+                      <Play className="h-3.5 w-3.5 fill-current sm:h-3 sm:w-3" /><span className="max-sm:sr-only">{t('Phát bài này')}</span></button>
                     <button
                       type="button"
                       disabled={!canControl}
                       data-testid={`queue-remove-${item.id}`}
                       onClick={() => handleRemoveQueuedTrack(item.id)}
-                      className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 sm:flex-none px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
+                      title={t('Xoá')}
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-2 sm:px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
                     >
-                      <Trash2 className="h-3 w-3" />{t('Xoá')}</button>
+                      <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" /><span className="max-sm:sr-only">{t('Xoá')}</span></button>
                   </div>
                 </div>
               ))

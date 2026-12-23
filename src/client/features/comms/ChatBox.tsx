@@ -104,7 +104,7 @@ export function ChatBox({
   };
 
   return (
-    <div {...sender.events} className={`flex min-w-0 flex-1 flex-col gap-3 ${compact ? "min-h-0" : "min-h-[210px] shrink-0 sm:min-h-[220px] lg:gap-1"}`}>
+    <div {...sender.events} className={`flex min-w-0 flex-1 flex-col gap-2 ${compact ? "min-h-0" : "min-h-[210px] shrink-0 sm:min-h-[220px] lg:gap-1.5"}`}>
       {/* Scrollable Chat History */}
       <div
         ref={listRef}
@@ -169,7 +169,7 @@ export function ChatBox({
       </div>
 
       {/* Quick Emoji Reaction Bar */}
-      <div className="flex items-center justify-between gap-1.5 rounded-xl border border-slate-800/70 bg-slate-950/45 px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-1.5 px-1">
         <span className="text-[11px] font-medium text-slate-400">{t('Thả cảm xúc:')}</span>
         <div className="flex items-center gap-1">
           {QUICK_REACTION_EMOJIS.map((emoji) => (

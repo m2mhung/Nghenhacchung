@@ -81,13 +81,15 @@ test.afterAll(async () => {
 });
 
 const VIEWPORTS = [
-  { width: 375, height: 812, filename: 'add-music-bar-375.png' },
-  { width: 768, height: 1024, filename: 'add-music-bar-768.png' },
-  { width: 1280, height: 800, filename: 'add-music-bar-1280.png' },
-  { width: 1920, height: 1080, filename: 'add-music-bar-1920.png' },
+  // Two rows where the bar is narrow (phones, and the 1024px two-column view); one row elsewhere.
+  { width: 375, height: 812, rows: 2, filename: 'add-music-bar-375.png' },
+  { width: 768, height: 1024, rows: 1, filename: 'add-music-bar-768.png' },
+  { width: 1024, height: 768, rows: 2, filename: 'add-music-bar-1024.png' },
+  { width: 1280, height: 800, rows: 1, filename: 'add-music-bar-1280.png' },
+  { width: 1920, height: 1080, rows: 1, filename: 'add-music-bar-1920.png' },
 ] as const;
 
-test('T-19 Add Music Bar — sample chips removed & 2-row layout (Row 1 full-width input, Row 2 single-line 3 action buttons with zero overflow) across 375/768/1280/1920px', async ({
+test('T-19 Add Music Bar — sample chips removed & compact layout (input beside the 3 action buttons when wide, above them when narrow, zero overflow) across 375/768/1024/1280/1920px', async ({
   browser,
 }) => {
   const consoleErrors: string[] = [];
@@ -151,11 +153,23 @@ test('T-19 Add Music Bar — sample chips removed & 2-row layout (Row 1 full-wid
       expect(queueBox, `queueBox @ ${vp.width}px`).not.toBeNull();
       expect(uploadBox, `uploadBox @ ${vp.width}px`).not.toBeNull();
 
-      // 2. Row 1 (URL input) strictly above Row 2 (action buttons)
-      expect(
-        inputBox!.y + inputBox!.height,
-        `Row 1 bottom <= Row 2 top @ ${vp.width}px`
-      ).toBeLessThanOrEqual(playBox!.y + 2);
+      // 2. URL input strictly above the buttons (2 rows) or strictly beside them (1 row)
+      if (vp.rows === 2) {
+        expect(
+          inputBox!.y + inputBox!.height,
+          `Row 1 bottom <= Row 2 top @ ${vp.width}px`
+        ).toBeLessThanOrEqual(playBox!.y + 2);
+      } else {
+        expect(
+          Math.abs(inputBox!.y - playBox!.y),
+          `|input.y - play.y| <= 2 @ ${vp.width}px`
+        ).toBeLessThanOrEqual(2);
+        expect(
+          inputBox!.x + inputBox!.width,
+          `input ends before play-now-btn @ ${vp.width}px`
+        ).toBeLessThanOrEqual(playBox!.x + 1);
+        expect(inputBox!.width, `input stays roomy @ ${vp.width}px`).toBeGreaterThanOrEqual(240);
+      }
 
       // 3. All 3 buttons share the exact same horizontal row (|Δy| <= 2px)
       expect(
@@ -171,7 +185,7 @@ test('T-19 Add Music Bar — sample chips removed & 2-row layout (Row 1 full-wid
       expect(playBox!.x + playBox!.width).toBeLessThanOrEqual(queueBox!.x + 1);
       expect(queueBox!.x + queueBox!.width).toBeLessThanOrEqual(uploadBox!.x + 1);
 
-      // 4. Full-width Row 1 input & zero horizontal overflow across document, card, input, and buttons
+      // 4. Full-width input when it has its own row & zero horizontal overflow across document, card, input, and buttons
       const geometry = await page.evaluate(() => {
         const doc = document.documentElement;
         const bar = document.querySelector<HTMLElement>('[data-testid="add-music-bar"]')!;
@@ -214,10 +228,12 @@ test('T-19 Add Music Bar — sample chips removed & 2-row layout (Row 1 full-wid
         geometry.barScrollWidth,
         `bar.scrollWidth <= bar.clientWidth @ ${vp.width}px`
       ).toBeLessThanOrEqual(geometry.barClientWidth + 1);
-      expect(
-        Math.abs(geometry.inputOffsetWidth - geometry.barInnerWidth),
-        `input spans full card inner width @ ${vp.width}px`
-      ).toBeLessThanOrEqual(2);
+      if (vp.rows === 2) {
+        expect(
+          Math.abs(geometry.inputOffsetWidth - geometry.barInnerWidth),
+          `input spans full card inner width @ ${vp.width}px`
+        ).toBeLessThanOrEqual(2);
+      }
       expect(
         geometry.inputScrollWidth,
         `empty input has zero horizontal overflow @ ${vp.width}px`
@@ -235,7 +251,7 @@ test('T-19 Add Music Bar — sample chips removed & 2-row layout (Row 1 full-wid
         `upload-audio-btn unclipped @ ${vp.width}px`
       ).toBeLessThanOrEqual(geometry.uploadClientWidth + 1);
 
-      // 5. Capture crisp viewport screenshot showing the clean 2-row Add Music Bar inside the room
+      // 5. Capture crisp viewport screenshot showing the clean Add Music Bar inside the room
       await page.screenshot({
         path: path.join(screenshotOutDir, vp.filename),
         fullPage: false,

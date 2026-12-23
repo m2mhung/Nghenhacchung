@@ -758,8 +758,8 @@ export function App(): React.ReactElement {
       )}
 
       {/* Active Room Studio Header */}
-      <header className="sticky top-0 z-40 shrink-0 border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-3 lg:gap-2 lg:px-4 lg:py-2">
+      <header className="sticky top-0 z-40 shrink-0 [@media(orientation:landscape)_and_(max-height:479px)]:static border-b border-slate-800/85 bg-slate-950/85 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl 2xl:max-w-[92rem] min-[1800px]:max-w-[104rem] flex-wrap items-center justify-between gap-1.5 px-2.5 py-2.5 sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-3 lg:gap-2 lg:px-4 lg:py-2">
           {/* Brand Logo & Room Code Badge */}
           <div className="flex min-w-0 flex-1 basis-0 items-center gap-1.5 sm:gap-2">
             <NowPlayingEmblem
@@ -1053,7 +1053,7 @@ export function App(): React.ReactElement {
 
       {/* Responsive 2-Column Studio Vinyl Lounge (~62% PlayerWorkspace / ~38% CommsPanel on >=1024px).
           CRITICAL: Uses CSS hidden/block so PlayerWorkspace and CommsPanel NEVER unmount! */}
-      <main className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6 [@media(min-height:560px)]:grid-rows-[minmax(0,1fr)] [@media(min-height:560px)]:items-stretch [@media(min-height:560px)]:overflow-hidden [@media(min-height:560px)]:pt-2 [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:py-2 lg:[@media(min-height:560px)]:py-1.5">
+      <main className="mx-auto grid min-h-0 w-full max-w-7xl 2xl:max-w-[92rem] min-[1800px]:max-w-[104rem] flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:gap-4 lg:px-4 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:py-6 [@media(min-height:560px)]:grid-rows-[minmax(0,1fr)] [@media(min-height:560px)]:items-stretch [@media(min-height:560px)]:overflow-hidden [@media(min-height:560px)]:pt-2 [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:py-2 lg:[@media(min-height:560px)]:py-1.5">
         <div
           data-testid="player-workspace-pane"
           className={

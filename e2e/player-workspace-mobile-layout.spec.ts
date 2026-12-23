@@ -444,7 +444,7 @@ test('T-22 / T-24 / T-25 Mobile & Desktop PlayerWorkspace UX — vinyl-artwork r
       }
     }
 
-    // Phase 2: Play a track with a long Vietnamese title (>100 chars), enqueue 6 upcoming tracks so the lower scrollable pane has rich Queue + Library travel across all 5 viewports, and verify vinyl removal, pinned scroll invariance, 2-line title & balanced transport/volume across 375/390/430/768/1280px
+    // Phase 2: Play a track with a long Vietnamese title (>100 chars), enqueue 9 upcoming tracks (the compact rows need that many to overflow a tall tablet) so the lower scrollable pane has rich Queue + Library travel across all 5 viewports, and verify vinyl removal, pinned scroll invariance, 2-line title & balanced transport/volume across 375/390/430/768/1280px
     const rawLongTitle =
       'Tình Yêu Màu Hồng (Version Nữ Hot TikTok) | Trên một chiếc xe tay ga cùng người thương dạo phố chiều mưa';
     const encodedLongPath = `/uploads/${encodeURIComponent(`${rawLongTitle}.wav`)}`;
@@ -453,14 +453,14 @@ test('T-22 / T-24 / T-25 Mobile & Desktop PlayerWorkspace UX — vinyl-artwork r
     await page.getByTestId('play-now-btn').click();
     await expect(page.getByTestId('now-playing-title')).toHaveText(rawLongTitle);
 
-    for (let idx = 1; idx <= 6; idx++) {
+    for (let idx = 1; idx <= 9; idx++) {
       const queuedPath = `/uploads/${encodeURIComponent(`Acoustic Đêm Mưa Sài Gòn Tập ${idx}.wav`)}`;
       await page.getByTestId('music-url-input').fill(queuedPath);
       await page.getByTestId('add-queue-btn').click();
     }
     await expect(
       page.getByTestId('track-queue-list').locator('[data-testid^="queue-item-"]')
-    ).toHaveCount(6);
+    ).toHaveCount(9);
 
     // Pause audio so playback time & screenshots are crisp and deterministic
     await page.getByTestId('play-pause-btn').click();

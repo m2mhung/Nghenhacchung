@@ -77,7 +77,7 @@ export function WhiteboardLaunchButton({
       }}
     >
       🎨 <span className={header ? 'sm:hidden 2xl:inline' : undefined}>{t('Bảng trắng')}</span>
-      {!header && count > 0 && ' · ' + count}
+      {!header && count > 0 && <strong><span className="sr-only"> · </span>{count}</strong>}
       {!header &&
       b &&
       (b.presenterName || b.isShared || (count && Date.now() - b.updatedAt < 15000)) ? (

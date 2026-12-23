@@ -15,7 +15,10 @@ export function VaultButton({ board = false }: { board?: boolean }) {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" className="wb-launch" data-testid={board ? 'whiteboard-open-vault-btn' : 'open-team-files-btn'} onClick={() => setOpen(true)}>
-      📁 {t('Kho file')}{count > 0 && ' · ' + count}
+      {board ? <>📁 {t('Kho file')}{count > 0 && ' · ' + count}</> : <>
+        <span aria-hidden="true">📁</span><span>{t('Kho file')}</span>
+        {count > 0 && <strong><span className="sr-only"> · </span>{count}</strong>}
+      </>}
     </button>
     {open && <TeamFilesVaultModal onClose={() => setOpen(false)} />}
   </>;

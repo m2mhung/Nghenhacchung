@@ -416,30 +416,61 @@
 .wb-custom input[type=text] { cursor: text; font: 16px monospace; min-width: 0; }
 .wb-custom input[aria-invalid=true] { border-color: #fb7185; }
 
-/* Comms tool row: Camera / Screen share / Whiteboard / Files as one even set of buttons. */
+/* Comms tools: one row of icon-over-label tiles. Notices and the minutes buttons wrap below it. */
 .comms-media > button,
 .comms-media > .contents > button,
 .comms-workspace > button {
-  min-width: 0;
-  min-height: 36px;
-  flex: 1 1 0;
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 0; /* equal tiles, but never narrower than their word */
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: min-content;
+  min-height: 44px;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
-  padding: 4px 10px;
+  padding: 4px 2px;
   border-radius: 8px;
   border: 1px solid var(--color-slate-700, #334155);
   background: var(--color-slate-900, #0f172a);
   color: var(--color-slate-100, #f1f5f9);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1.25;
 }
 .comms-media > .contents > button.flex-none {
   flex: none;
 }
 .comms-media > .contents > button[data-testid='flip-camera-btn'] {
   width: 32px;
+  min-width: 0;
   padding: 0;
+}
+/* Only while sharing the screen: quality switch on its own line. */
+.comms-media > .contents > button[data-testid='screen-share-mode-toggle'] {
+  order: 1;
+  flex: 1 0 100%;
+  min-height: 30px;
+}
+:is(.comms-media, .comms-workspace) button > strong {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--color-indigo-600, #4f46e5);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+}
+.comms-workspace .wb-launch i {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  margin: 0;
 }
 :is(.comms-media, .comms-workspace) button:hover {
   border-color: var(--color-indigo-500, #6366f1);
@@ -448,24 +479,24 @@
 .comms-media button:is([aria-pressed='true'], [data-sharing='true']) {
   background: var(--color-emerald-700, #047857);
   border-color: var(--color-emerald-500, #10b981);
-}
-.comms-media:has([role='alert']) {
-  flex-wrap: wrap;
+  color: #fff;
 }
 .comms-media > [role='alert'] {
   order: 1;
   flex-basis: 100%;
 }
+@media (max-width: 359px) {
+  .comms-media > button,
+  .comms-media > .contents > button,
+  .comms-workspace > button {
+    padding-inline: 1px;
+    font-size: 10px;
+  }
+}
 @media (min-width: 640px) {
   .comms-media > button,
   .comms-media > .contents > button,
   .comms-workspace > button {
-    min-height: 32px;
-  }
-}
-@media (max-width: 639px) {
-  .comms-media > button,
-  .comms-media > .contents > button {
-    padding-inline: 4px;
+    min-height: 42px;
   }
 }
