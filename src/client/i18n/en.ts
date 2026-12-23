@@ -12,6 +12,10 @@ export const EN: Record<string, string> = {
   'đang chia sẻ màn hình': 'is sharing their screen',
   'Mở rộng': 'Expand',
 
+  'Phóng to': 'Zoom',
+  'Thoát toàn màn hình': 'Exit full screen',
+  'Thoát Full': 'Exit Full',
+  'Đặt lại 1x': 'Reset 1x',
   'Toàn màn hình': 'Fullscreen',
   'Thu gọn video': 'Collapse video',
   'Ghim': 'Pin',

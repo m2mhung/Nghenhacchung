@@ -1,5 +1,7 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
+**M15 (v1.15.0)** gom thanh tiêu đề thư viện vào một hàng và chia các nút Studio trong CommsPanel và VoiceChatBar thành ba nhóm gọn hơn. Trong phòng và trên bảng trắng, chọn **1x / 2x / 3x / 4x** để phóng to màn hình chia sẻ hoặc camera đã ghim, rồi kéo để xem từng góc. Nhấp đúp để phóng to hoặc đặt lại. Giữ Ctrl hoặc ⌘ khi cuộn để đổi mức zoom. Trong chế độ **Full**, chỉ cần cuộn. Nhấn Esc hoặc **Thoát Full** để trở về.
+
 **M14 (v1.14.0)** hỗ trợ tối đa 6 camera cùng lúc. Chất lượng video tự điều chỉnh theo số camera đang bật. Bạn có thể xem mà không cần bật mic hoặc camera, kể cả khi vào phòng muộn. Khi chia sẻ màn hình, chọn **Rõ chữ (15fps)** cho tài liệu hoặc **Mượt (30fps)** cho video. Khi người khác bắt đầu trình bày, màn hình trước tự ngừng chia sẻ. Trong chế độ chia đôi của bảng trắng, dải video vẫn hiển thị để bạn theo dõi nhóm trong lúc nghe nhạc và trò chuyện.
 
 **M13 (v1.13.0)** giữ thanh công cụ phòng trên một hàng từ 1024 đến 1920 px và gom hẹn giờ ngủ, giữ màn hình sáng vào menu ⚙️ Tiện ích. Khi đang thoại, bạn vẫn có thể đọc và gửi tin nhắn. Trình phát tự kết nối lại nếu luồng nhạc bị ngắt giữa bài. Ngưỡng phát hiện giọng nói (VAD) được hiệu chỉnh sau bước tự động điều chỉnh độ lợi (AGC) để giảm âm lượng nhạc đúng lúc có người nói.
