@@ -77,6 +77,9 @@ test('Studio geometry with camera and populated minutes from 375 to 1920px', asy
     const panel = byId('comms-panel');
     await panel.evaluate(el => el.scrollIntoView({ block: 'start' }));
     await aligned(4, 'voice-join-btn', 'voice-dsp-toggle-btn');
+    const volume = await box('voice-volume-slider');
+    const duck = await box('auto-duck-toggle');
+    expect(volume.y + volume.height <= duck.y || volume.x + volume.width <= duck.x).toBe(true);
     if (width >= 640) {
       await aligned(6, 'voice-volume-slider', 'auto-duck-toggle');
       await aligned(4, 'meeting-record-toggle-btn', 'meeting-open-modal-btn', 'meeting-livestream-record-btn');

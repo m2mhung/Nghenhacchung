@@ -398,7 +398,7 @@ export function VoiceChatBar({
 
       {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
       <div data-testid="voice-mixer-row" className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-slate-800/80 pt-1.5 sm:flex-nowrap">
-        <div className="flex min-w-[145px] sm:min-w-[200px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
+        <div className="flex min-w-[210px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
           <span className="shrink-0 text-slate-400">{t('Âm lượng Voice')}</span>
           <input
@@ -451,11 +451,11 @@ export function VoiceChatBar({
 
       </div>
       {!showDesktopTabShareButton && (
-          <p
-            data-testid="mobile-tab-audio-note"
-            className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
-          >{t('Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc & Voice/Text chat.')}</p>
-        )}
+        <p
+          data-testid="mobile-tab-audio-note"
+          className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
+        >{t('Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc & Voice/Text chat.')}</p>
+      )}
 
       {/* Tab Audio Share Active Banner */}
       {(isSharingLocalTab || isReceivingRemoteTab || activeStreamerName) && (

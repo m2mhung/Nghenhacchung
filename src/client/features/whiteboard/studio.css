@@ -463,3 +463,9 @@
     min-height: 32px;
   }
 }
+@media (max-width: 639px) {
+  .comms-media > button,
+  .comms-media > .contents > button {
+    padding-inline: 4px;
+  }
+}
