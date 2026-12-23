@@ -40,9 +40,14 @@ const DEAD_LOADING_MS = 30_000;
 const MAX_RELOADS = 6;
 const READY_TIMEOUT_MS = 15_000;
 const STEADY_MS = 30_000;
+/** Stopped by something else this often in a short time: another tab, and resuming only stops that one. */
+const MAX_INTERRUPTIONS = 5;
+const INTERRUPTION_WINDOW_MS = 30_000;
 
 export const SOUNDCLOUD_NO_DRM_ERROR =
   'Bài SoundCloud này được mã hoá bản quyền và trình duyệt đang dùng không giải mã được nên không có tiếng. Hãy mở phòng bằng Chrome, Edge hoặc Safari, hoặc bật nội dung được bảo vệ (DRM) trong cài đặt trình duyệt.';
+export const SOUNDCLOUD_OTHER_TAB_ERROR =
+  'SoundCloud chỉ cho một tab phát nhạc, mà trình duyệt này đang mở phòng ở nhiều tab nên chúng cứ dừng lẫn nhau. Hãy đóng bớt tab rồi bấm “Thử phát lại”.';
 export const SOUNDCLOUD_SILENT_ERROR =
   'SoundCloud không phát ra tiếng bài này sau nhiều lần thử. Hãy bấm thử lại, kiểm tra mạng hoặc chọn bài khác.';
 
@@ -187,6 +192,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private sampleAt = 0;
   private retries = 0;
   private retryAt = -Infinity;
+  private interruptedAt: number[] = [];
   private widgetPaused = true;
   /** True only while the widget position really moves by itself (a seek does not count). */
   private advancing = false;
@@ -242,6 +248,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.setLayer('none');
     this.track = track;
     this.everHeard = false;
+    this.interruptedAt = [];
     this.reloads = 0;
     this.seekCostSec = CHEAP_SEEK_SEC;
     this.noDrm = false;
@@ -324,7 +331,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private settle(): void {
     const roomSec = this.roomClockSec();
     const behindSec = roomSec === null ? 0 : roomSec - this.currentPositionSec;
-    if (roomSec !== null && this.catchUps < MAX_CATCH_UPS && (behindSec > 1 || behindSec < -MAX_AIM_SEC)) {
+    if (roomSec !== null && this.catchUps < MAX_CATCH_UPS && (behindSec > 0.5 || behindSec < -MAX_AIM_SEC)) {
       this.catchUp(roomSec);
     } else if (-behindSec > (document.visibilityState === 'hidden' ? RESYNC_TOLERANCE_SEC : 0.25) &&
         -behindSec <= MAX_AIM_SEC) {
@@ -422,6 +429,14 @@ export class SoundCloudAdapter implements PlayerAdapter {
     if (this.everHeard && this.wantsPlay && !this.advancing && !this.holding &&
         (this.rewound || Date.now() - this.waitingSince > STALL_MS)) this.reloadWidget();
   };
+
+  /** Called each time something else pauses the song while it plays. */
+  private isTakenOver(): boolean {
+    const now = Date.now();
+    this.interruptedAt = [...this.interruptedAt.filter((at) => now - at < INTERRUPTION_WINDOW_MS), now];
+    // The tab in the background gives up first, so the one on screen keeps the music.
+    return this.interruptedAt.length >= (document.visibilityState === 'hidden' ? 3 : MAX_INTERRUPTIONS);
+  }
 
   private reloadIfDead(): void {
     if (!this.everHeard || !this.wantsPlay || this.advancing || this.holding || this.finished) return;
@@ -616,6 +631,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('data-testid', 'soundcloud-player-iframe');
     iframe.setAttribute('allow', 'autoplay; encrypted-media');
+    // SoundCloud lets one player per browser play: two tabs of the room would keep pausing each other.
+    // This gives each tab's player a storage of its own, so they do not see one another (Chrome, Edge).
+    iframe.setAttribute('credentialless', '');
     iframe.title = `SoundCloud: ${track.title}`;
     iframe.width = '100%';
     iframe.height = '120';
@@ -705,7 +723,13 @@ export class SoundCloudAdapter implements PlayerAdapter {
             if (!isActive()) return;
             this.widgetPaused = true;
             if (this.advancing && this.isNearEnd()) this.finished = true;
-            if (this.advancing && !this.holding) this.startWaiting(this.currentPositionSec);
+            if (this.advancing && !this.holding) {
+              if (this.wantsPlay && !this.finished && this.isTakenOver()) {
+                this.fail(SOUNDCLOUD_OTHER_TAB_ERROR);
+                return;
+              }
+              this.startWaiting(this.currentPositionSec);
+            }
           });
         }
         widget.bind(events.PLAY_PROGRESS, (e) => {
@@ -783,6 +807,13 @@ export class SoundCloudAdapter implements PlayerAdapter {
           this.retryAt = Date.now();
           this.retries++;
           widget.play();
+        }
+        if (this.wantsPlay && this.heardOnce && !this.advancing && !this.holding && !this.finished &&
+            !this.widgetPaused && Date.now() - this.waitingSince > STALL_MS && typeof widget.isPaused === 'function') {
+          // Paused right after it was told to play, the widget does not always say so: ask it.
+          widget.isPaused((paused) => {
+            if (paused && this.widget === widget && !this.advancing && !this.holding) this.widgetPaused = true;
+          });
         }
         widget.getPosition((ms) => {
           if (this.widget === widget && this.ready && Number.isFinite(ms) && ms >= 0) {

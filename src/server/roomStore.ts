@@ -54,6 +54,7 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../shared/types.js';
 import { trackStartsAtMs } from '../shared/playbackStart.js';
+import { moveQueuedTrack } from '../shared/queueOrder.js';
 
 const MAX_CHAT_HISTORY = 100;
 const MAX_CHAT_TEXT_LENGTH = 1000;
@@ -620,6 +621,16 @@ export class RoomStore {
       removed: idx !== -1,
       queue: room.queue.map((t) => ({ ...t })),
     };
+  }
+
+  public moveTrack(
+    socketId: string,
+    trackId: unknown,
+    toIndex: unknown
+  ): { roomId: string; queue: TrackItem[] } | null {
+    const room = this.getRoomForSocket(socketId);
+    if (!room || !moveQueuedTrack(room.queue, trackId, toIndex)) return null;
+    return { roomId: room.roomId, queue: room.queue.map((t) => ({ ...t })) };
   }
 
   public playTrackFromQueue(

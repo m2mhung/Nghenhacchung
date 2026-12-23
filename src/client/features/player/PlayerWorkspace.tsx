@@ -40,6 +40,8 @@ import {
   getSourceBadgeLabel,
   resolveEffectiveParticipantRole,
 } from './syncMath.js';
+import { QueueList } from './QueueList.js';
+import { SeekBar } from './SeekBar.js';
 import { useSleepTimer } from '../sleep-timer/index.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
 
@@ -557,12 +559,6 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     socket.emit('playback:next');
   };
 
-  const handleSeekSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nextSec = Number(e.target.value);
-    if (!Number.isFinite(nextSec)) return;
-    seekToPosition(nextSec);
-  };
-
   const handleVolumeSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const pct = Number(e.target.value);
     if (!Number.isFinite(pct)) return;
@@ -577,6 +573,18 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const handleRemoveQueuedTrack = (trackId: string) => {
     socket?.emit('queue:remove', { trackId });
   };
+
+  const handleMoveQueuedTrack = (trackId: string, toIndex: number) => new Promise<boolean>((resolve) => {
+    const settle = (ok: boolean, error?: string) => {
+      window.clearTimeout(timer);
+      // A room kept by an older version of the app does not know this request.
+      if (!ok) setFeedback({ kind: 'error', text: error ?? 'Chưa đổi được thứ tự. Chủ phòng cần tải lại trang để dùng bản mới.' });
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => settle(false), 5000);
+    if (!socket) settle(false);
+    else socket.emit('queue:move', { trackId, toIndex }, (res) => settle(res.ok, res.error));
+  });
 
   const effectiveDurationSec =
     durationSec > 0
@@ -802,26 +810,13 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
           {/* Transport, Seek Bar & Local Volume Controls */}
           <div className="nnc-np-controls mt-2 space-y-1.5 border-t border-slate-800/80 pt-2">
-            <div className="flex items-center gap-3">
-              <input
-                type="range"
-                data-testid="seek-slider"
-                aria-label={t('Thanh tua thời gian bài hát')}
-                min={0}
-                max={sliderMaxSec}
-                step={0.1}
-                value={displayedPositionSec}
-                disabled={!currentTrack || isTabStream || !canControl}
-                onChange={handleSeekSliderChange}
-                className="nnc-touch-range h-2 flex-1 cursor-pointer touch-manipulation accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-              />
-              <span
-                data-testid="playback-time"
-                className="shrink-0 font-mono text-xs tabular-nums text-slate-300"
-              >
-                {formatDurationMmSs(displayedPositionSec)} / {formatDurationMmSs(effectiveDurationSec)}
-              </span>
-            </div>
+            <SeekBar
+              positionSec={displayedPositionSec}
+              durationSec={effectiveDurationSec}
+              maxSec={sliderMaxSec}
+              disabled={!currentTrack || isTabStream || !canControl}
+              onSeek={seekToPosition}
+            />
 
             <div className="nnc-np-buttons flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <div
@@ -1037,73 +1032,19 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-200">
             <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
 
-          <div
-            data-testid="track-queue-list"
-            className={
-              queue.length === 0
-                ? 'min-w-0 flex-1 basis-60'
-                : 'flex flex-col gap-1.5 rounded-2xl border border-slate-800/80 bg-slate-950/50 p-2'
-            }
-          >
-            {queue.length === 0 ? (
+          {queue.length === 0 ? (
+            <div data-testid="track-queue-list" className="min-w-0 flex-1 basis-60">
               <p className="text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
-            ) : (
-              queue.map((item, idx) => (
-                <div
-                  key={item.id}
-                  data-testid={`queue-item-${item.id}`}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/80 px-2 py-1.5 transition hover:border-slate-700 sm:gap-3 sm:px-3"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-800 font-mono text-xs text-slate-400">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-slate-100" title={item.title}>
-                        {item.title}
-                      </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
-                        <span className="rounded border border-slate-700/80 bg-slate-950/70 px-1.5 py-0.2 text-[10px] font-medium text-indigo-300">
-                          {getSourceBadgeLabel(item.sourceType)}
-                        </span>
-                        {item.artist && <span className="max-sm:hidden">{item.artist}</span>}
-                        <span
-                          data-testid={`queue-added-by-${item.id}`}
-                          className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.2 text-[10px] font-medium text-amber-200"
-                        >
-                          {formatChosenByBadge(item.addedBy)}
-                        </span>
-                        {typeof item.durationSec === 'number' && item.durationSec > 0 && (
-                          <span>· {formatDurationMmSs(item.durationSec)}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={!canControl}
-                      data-testid={`queue-play-${item.id}`}
-                      onClick={() => handlePlayQueuedTrack(item.id)}
-                      title={t('Phát bài này')}
-                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg bg-indigo-600/20 px-2 sm:px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current sm:h-3 sm:w-3" /><span className="max-sm:sr-only">{t('Phát bài này')}</span></button>
-                    <button
-                      type="button"
-                      disabled={!canControl}
-                      data-testid={`queue-remove-${item.id}`}
-                      onClick={() => handleRemoveQueuedTrack(item.id)}
-                      title={t('Xoá')}
-                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-2 sm:px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" /><span className="max-sm:sr-only">{t('Xoá')}</span></button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+            </div>
+          ) : (
+            <QueueList
+              queue={queue}
+              canControl={canControl}
+              onPlay={handlePlayQueuedTrack}
+              onRemove={handleRemoveQueuedTrack}
+              onMove={handleMoveQueuedTrack}
+            />
+          )}
         </div>
 
         {/* Persistent Music Library, Custom Playlists (Shuffle/Loop) & Play-Count Stats */}

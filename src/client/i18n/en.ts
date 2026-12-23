@@ -838,6 +838,11 @@ export const EN: Record<string, string> = {
     'This SoundCloud track is copy-protected and this browser cannot decrypt it, so there is no sound. Open the room in Chrome, Edge or Safari, or turn on protected content (DRM) in the browser settings.',
   'SoundCloud không phát ra tiếng bài này sau nhiều lần thử. Hãy bấm thử lại, kiểm tra mạng hoặc chọn bài khác.':
     'SoundCloud produced no sound for this track after several tries. Try again, check your connection or pick another track.',
+  'SoundCloud chỉ cho một tab phát nhạc, mà trình duyệt này đang mở phòng ở nhiều tab nên chúng cứ dừng lẫn nhau. Hãy đóng bớt tab rồi bấm “Thử phát lại”.':
+    'SoundCloud lets only one tab play, and this browser has the room open in several tabs, so they keep stopping each other. Close the extra tabs, then press “Retry playback”.',
+  'Kéo để đổi thứ tự (hoặc dùng phím mũi tên lên, xuống)': 'Drag to reorder (or use the up and down arrow keys)',
+  'Chưa đổi được thứ tự. Chủ phòng cần tải lại trang để dùng bản mới.':
+    'The order was not changed. The room host needs to reload the page to get the new version.',
   'Đang tải bài từ SoundCloud…': 'Loading from SoundCloud…',
   'Đã tắt khử ồn': 'Noise suppression off',
   'Mic gốc': 'Unprocessed mic',

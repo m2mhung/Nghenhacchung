@@ -637,6 +637,21 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       ack?.({ ok: true });
     });
 
+    socket.on('queue:move', (payload, ack) => {
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
+      const res = roomStore.moveTrack(socket.id, payload?.trackId, payload?.toIndex);
+      if (!res) {
+        ack?.({ ok: false, error: 'Không tìm thấy bài nhạc trong hàng chờ.' });
+        return;
+      }
+      io.to(res.roomId).emit('queue:updated', res.queue);
+      ack?.({ ok: true });
+    });
+
     socket.on('queue:play-track', (payload, ack) => {
       const perm = roomStore.canControlPlayback(socket.id);
       if (!perm.ok) {

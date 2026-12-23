@@ -466,6 +466,12 @@ export interface QueueTrackActionPayload {
   trackId: string;
 }
 
+export interface QueueMovePayload {
+  trackId: string;
+  /** Place in the queue after the move, counted from 0. */
+  toIndex: number;
+}
+
 export interface PlaybackSeekPayload {
   positionSec: number;
 }
@@ -754,6 +760,10 @@ export interface ClientToServerEvents {
   'queue:add': (payload: QueueAddPayload, ack?: (res: QueueAddAck) => void) => void;
   'queue:remove': (
     payload: QueueTrackActionPayload,
+    ack?: (res: { ok: boolean; error?: string }) => void
+  ) => void;
+  'queue:move': (
+    payload: QueueMovePayload,
     ack?: (res: { ok: boolean; error?: string }) => void
   ) => void;
   'queue:play-track': (

@@ -53,6 +53,7 @@ import type {
   PlaybackState,
   QueueAddAck,
   QueueAddPayload,
+  QueueMovePayload,
   QueueTrackActionPayload,
   ReactionEvent,
   ResolvedTrack,
@@ -87,6 +88,7 @@ import type {
 } from '../../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../../shared/types.js';
 import { trackStartsAtMs } from '../../shared/playbackStart.js';
+import { moveQueuedTrack } from '../../shared/queueOrder.js';
 import {
   P2P_AUDIO_SCHEME,
   P2PFileShareController,
@@ -2509,6 +2511,11 @@ export class P2PRoomCoordinator {
     };
   }
 
+  public moveTrack(trackId: unknown, toIndex: unknown) {
+    if (!moveQueuedTrack(this.state.queue, trackId, toIndex)) return null;
+    return { queue: this.state.queue.map((t) => ({ ...t })) };
+  }
+
   public playTrackFromQueue(socketId: string, trackId: string) {
     const idx = this.state.queue.findIndex((t) => t.id === trackId);
     if (idx === -1) return null;
@@ -3807,6 +3814,20 @@ export function createP2PSocketAdapter(
         }
         const payload = (args[0] ?? {}) as QueueTrackActionPayload;
         const res = hostCoordinator.removeTrack(payload.trackId ?? '');
+        broadcastFromHost('queue:updated', res.queue);
+        return { ok: true };
+      }
+
+      case 'queue:move': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
+        const payload = (args[0] ?? {}) as Partial<QueueMovePayload>;
+        const res = hostCoordinator.moveTrack(payload.trackId, payload.toIndex);
+        if (!res) {
+          return { ok: false, error: 'Không tìm thấy bài nhạc trong hàng chờ.' };
+        }
         broadcastFromHost('queue:updated', res.queue);
         return { ok: true };
       }

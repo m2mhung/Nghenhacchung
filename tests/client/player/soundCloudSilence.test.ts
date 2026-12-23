@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   resetSoundCloudLoaderForTests,
   SOUNDCLOUD_NO_DRM_ERROR,
+  SOUNDCLOUD_OTHER_TAB_ERROR,
   SOUNDCLOUD_SILENT_ERROR,
   SoundCloudAdapter,
 } from '../../../src/client/features/player/adapters/SoundCloudAdapter.js';
@@ -192,6 +193,39 @@ it.each([20, 4])('brings the song back when the network drop has killed the play
   expect(result.current.adapterError).toBeNull();
   expect(Math.abs(songMs() - roomSec())).toBeLessThan(1.5);
   expect(heard.at(-1)![0]).toBeGreaterThan(Date.now() - 300);
+});
+
+const stoppedByAnotherTab = () => { widget.playing = false; events.pause?.(); };
+
+it('goes on after a single interruption', async () => {
+  const result = await listen(8);
+  stoppedByAnotherTab();
+  await wait(6);
+  expect(result.current.adapterError).toBeNull();
+  expect(Math.abs(songMs() - roomSec())).toBeLessThan(0.7);
+});
+
+it('notices a pause that the widget did not announce', async () => {
+  const result = await listen(8);
+  widget.playing = false;
+  await wait(8);
+  expect(result.current.adapterError).toBeNull();
+  expect(widget.playing).toBe(true);
+  expect(Math.abs(songMs() - roomSec())).toBeLessThan(0.7);
+});
+
+it('stops fighting with another tab that keeps pausing it, and says why', async () => {
+  const result = await listen(8);
+  for (let i = 0; i < 12 && !result.current.adapterError; i++) {
+    stoppedByAnotherTab();
+    await wait(1.5);
+  }
+  expect(result.current.adapterError).toBe(SOUNDCLOUD_OTHER_TAB_ERROR);
+});
+
+it('gives the widget of each tab a storage of its own', async () => {
+  await listen(4);
+  expect(container.querySelector('iframe')?.hasAttribute('credentialless')).toBe(true);
 });
 
 it('says that the browser cannot decrypt the track instead of running a silent clock', async () => {
