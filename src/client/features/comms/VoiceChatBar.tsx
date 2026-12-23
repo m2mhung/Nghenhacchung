@@ -63,7 +63,39 @@ export interface VoiceChatBarProps {
   onStopTabShare: () => void;
   remoteTabAudioRef: React.RefObject<HTMLAudioElement | null>;
   platformCapabilities?: PlatformCapabilities;
+  hideTabShareButton?: boolean;
   meetingNotesSlot?: React.ReactNode;
+}
+
+export function TabShareButton({
+  isSharingLocalTab, isStartingShare, onStartTabShare, onStopTabShare,
+}: Pick<VoiceChatBarProps, 'isSharingLocalTab' | 'isStartingShare' | 'onStartTabShare' | 'onStopTabShare'>) {
+  return (
+    <button
+      type="button"
+      data-testid="share-tab-audio-btn"
+      data-sharing={isSharingLocalTab ? 'true' : 'false'}
+      disabled={isStartingShare}
+      onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
+      className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:px-1.5 lg:text-[11px] text-xs font-semibold transition disabled:opacity-60 sm:min-h-[34px] ${
+        isSharingLocalTab
+          ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+          : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'
+      }`}
+    >
+      {isSharingLocalTab ? (
+        <>
+          <Square className="h-3 w-3 fill-current" />
+          <span className="truncate">{t('Dừng chia sẻ Tab')}</span>
+        </>
+      ) : (
+        <>
+          <ScreenShare className="h-3.5 w-3.5" />
+          <span className="truncate">{isStartingShare ? t('Đang chọn Tab...') : t('Chia sẻ âm thanh Tab')}</span>
+        </>
+      )}
+    </button>
+  );
 }
 
 export function VoiceChatBar({
@@ -100,6 +132,7 @@ export function VoiceChatBar({
   onStopTabShare,
   remoteTabAudioRef,
   platformCapabilities,
+  hideTabShareButton = false,
   meetingNotesSlot,
 }: VoiceChatBarProps): React.ReactElement {
   const capabilities = platformCapabilities ?? detectPlatformCapabilities();
@@ -109,6 +142,16 @@ export function VoiceChatBar({
   const failedCount = peerStatusEntries.filter(([, s]) => s === 'failed').length;
   const isDegraded = inVoice && Boolean(recoveryFailed || failedCount > 0 || errorMessage);
   const volumePercent = Math.round(voiceVolume * 100);
+
+  const dspButton = onToggleVoiceDsp && (
+    <button type="button" data-testid="voice-dsp-toggle-btn" aria-pressed={voiceDspEnabled}
+      title={t('Khử ồn & Cân bằng giọng')} onClick={onToggleVoiceDsp}
+      className={`inline-flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-lg border border-slate-700/90 bg-slate-900/90 py-1 text-[11px] text-slate-300 transition hover:border-slate-600 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/15 aria-pressed:text-teal-200 ${
+        inVoice ? 'min-h-[36px] px-2 font-semibold sm:min-h-[32px]' : 'min-h-[38px] max-w-[46%] shrink-0 px-2.5 font-medium sm:min-h-[34px]'
+      }`}>
+      <span aria-hidden="true">✨</span><span className="truncate">{t('Khử ồn & Cân bằng giọng')}</span>
+    </button>
+  );
 
   useEffect(() => {
     applyInlineAudioAttributes(remoteTabAudioRef.current);
@@ -121,7 +164,7 @@ export function VoiceChatBar({
       data-voice-recovering={isRecoveringVoice ? 'true' : 'false'}
       data-voice-degraded={isDegraded ? 'true' : 'false'}
       aria-label={t('Điều khiển Voice Chat và chia sẻ âm thanh Tab')}
-      className="flex shrink-0 flex-col gap-2 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2.5 sm:p-3 lg:gap-1.5 lg:p-2"
+      className="flex shrink-0 flex-col gap-1.5 rounded-xl border border-slate-800/90 bg-slate-950/65 p-2"
     >
       {/* Hidden WebRTC Audio Mounts */}
       <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
@@ -134,24 +177,8 @@ export function VoiceChatBar({
         className="hidden"
       />
 
-      {onToggleVoiceDsp && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" data-testid="voice-dsp-toggle-btn" aria-pressed={voiceDspEnabled}
-            onClick={onToggleVoiceDsp}
-            className="rounded-lg border border-slate-700 min-h-[44px] px-2.5 py-1.5 sm:min-h-[34px] font-medium text-slate-300 aria-pressed:border-teal-500/60 aria-pressed:bg-teal-500/10 aria-pressed:text-teal-200">
-            ✨ {t('Khử ồn & Cân bằng giọng')}
-          </button>
-          {inVoice && <span data-testid="voice-dsp-status" className="text-slate-300 tabular-nums">
-            {!voiceDspEnabled ? t('Đã tắt khử ồn') : voiceDspMode !== 'wasm-worklet'
-              ? t('Mic gốc') : <>Rust WASM{voiceDspTelemetry && (
-                <> · {t('Khử ồn')} {Math.abs(voiceDspTelemetry.reductionDb).toFixed(0)} dB · AGC {voiceDspTelemetry.gainDb.toFixed(0)} dB</>
-              )}</>}
-          </span>}
-        </div>
-      )}
-
       {/* Primary Voice Join / Active Controls Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 lg:gap-1">
+      <div data-testid="voice-primary-row" className="flex flex-nowrap items-center gap-1.5">
         {!inVoice ? (
           <button
             type="button"
@@ -161,15 +188,15 @@ export function VoiceChatBar({
               void unlockPlatformAudio();
               onJoinVoice();
             }}
-            className="inline-flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
+            className="inline-flex min-h-[38px] sm:min-h-[34px] min-w-0 flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 px-2 py-1.5 sm:px-3 text-xs font-semibold text-white shadow-sm shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
           >
             <PhoneCall className="h-4 w-4" />
-            <span>{isJoining ? t('Đang kết nối micro...') : 'Tham gia Voice Chat'}</span>
+            <span className="truncate">{isJoining ? t('Đang kết nối micro...') : 'Tham gia Voice Chat'}</span>
           </button>
         ) : (
-          <div className="flex w-full flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 lg:gap-1">
-              <div className="flex items-center gap-2">
+          <div className="flex min-w-0 w-full flex-col gap-1.5">
+            <div className="flex flex-nowrap items-center justify-between gap-1.5">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="relative flex h-2.5 w-2.5">
                   <span
                     className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
@@ -191,7 +218,7 @@ export function VoiceChatBar({
                   />
                 </span>
                 <span
-                  className={`text-xs font-semibold ${
+                  className={`truncate text-xs font-semibold ${
                     isRecoveringVoice
                       ? 'text-amber-300'
                       : isDegraded
@@ -217,7 +244,7 @@ export function VoiceChatBar({
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 {!isDegraded && onReconnectVoice && (
                   <button
                     type="button"
@@ -227,7 +254,7 @@ export function VoiceChatBar({
                       void unlockPlatformAudio();
                       onReconnectVoice();
                     }}
-                    className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2.5 py-1.5 lg:px-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200 sm:min-h-[34px]"
+                    className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-200"
                   >
                     <RefreshCw
                       className={`h-3 w-3 text-emerald-400 ${isRecoveringVoice ? 'animate-spin' : ''}`}
@@ -240,7 +267,7 @@ export function VoiceChatBar({
                   type="button"
                   data-testid="voice-leave-btn"
                   onClick={onLeaveVoice}
-                  className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 lg:px-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 sm:min-h-[34px]"
+                  className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-300 transition hover:bg-rose-500/25"
                 >
                   <PhoneOff className="h-3.5 w-3.5" />
                   <span>{t('Rời Voice')}</span>
@@ -277,13 +304,13 @@ export function VoiceChatBar({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-1.5 ${onToggleVoiceDsp ? 'grid-cols-3' : 'grid-cols-2'}`}>
               <button
                 type="button"
                 data-testid="voice-mute-btn"
                 aria-pressed={isMuted}
                 onClick={onToggleMute}
-                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 sm:min-h-[34px] text-xs font-semibold transition ${
+                className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
                   isMuted
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                     : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -292,12 +319,12 @@ export function VoiceChatBar({
                 {isMuted ? (
                   <>
                     <MicOff className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{t('Đã tắt Mic')}</span>
+                    <span className="truncate">{t('Đã tắt Mic')}</span>
                   </>
                 ) : (
                   <>
                     <Mic className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{t('Mic đang bật')}</span>
+                    <span className="truncate">{t('Mic đang bật')}</span>
                   </>
                 )}
               </button>
@@ -307,7 +334,7 @@ export function VoiceChatBar({
                 data-testid="voice-deafen-btn"
                 aria-pressed={isDeafened}
                 onClick={onToggleDeafen}
-                className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 sm:min-h-[34px] text-xs font-semibold transition ${
+                className={`inline-flex min-w-0 min-h-[36px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2 py-1 sm:min-h-[32px] text-[11px] font-semibold transition ${
                   isDeafened
                     ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
                     : 'border-slate-700/90 bg-slate-900 text-slate-100 hover:border-slate-600'
@@ -316,18 +343,30 @@ export function VoiceChatBar({
                 {isDeafened ? (
                   <>
                     <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                    <span>{t('Đã tắt loa Voice')}</span>
+                    <span className="truncate">{t('Đã tắt loa Voice')}</span>
                   </>
                 ) : (
                   <>
                     <Headphones className="h-3.5 w-3.5 text-indigo-400" />
-                    <span>Nghe Voice</span>
+                    <span className="truncate">Nghe Voice</span>
                   </>
                 )}
               </button>
+              {dspButton}
             </div>
+            {onToggleVoiceDsp && (
+              <div className="flex items-center justify-between px-0.5 text-[11px] leading-tight text-slate-400">
+                <span data-testid="voice-dsp-status" className="truncate text-slate-300 tabular-nums">
+                  {!voiceDspEnabled ? t('Đã tắt khử ồn') : voiceDspMode !== 'wasm-worklet'
+                    ? t('Mic gốc') : <>Rust WASM{voiceDspTelemetry && (
+                      <> · {t('Khử ồn')} {Math.abs(voiceDspTelemetry.reductionDb).toFixed(0)} dB · AGC {voiceDspTelemetry.gainDb.toFixed(0)} dB</>
+                    )}</>}
+                </span>
+              </div>
+            )}
           </div>
         )}
+        {!inVoice && dspButton}
       </div>
 
       {/* Friendly Vietnamese Microphone Error Banner */}
@@ -356,8 +395,8 @@ export function VoiceChatBar({
       <div className="contents xl:[&>div]:flex-row xl:[&>div]:flex-wrap xl:[&>div>div:first-child]:flex-auto xl:[&>div>div:not(:first-child)]:w-full">{meetingNotesSlot}</div>
 
       {/* Independent Voice Volume Slider & Auto-Ducking Toggle */}
-      <div className="flex flex-col gap-2 border-t border-slate-800/80 pt-2.5">
-        <div className="flex items-center gap-2.5 text-xs text-slate-300">
+      <div data-testid="voice-mixer-row" className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-slate-800/80 pt-1.5 sm:flex-nowrap">
+        <div className="flex min-w-[210px] flex-1 items-center gap-1.5 text-[11px] text-slate-300">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
           <span className="shrink-0 text-slate-400">{t('Âm lượng Voice')}</span>
           <input
@@ -369,9 +408,9 @@ export function VoiceChatBar({
             step={1}
             value={volumePercent}
             onChange={(e) => onChangeVoiceVolume(Number(e.target.value) / 100)}
-            className="nnc-touch-range h-1.5 min-w-0 flex-1 cursor-pointer touch-manipulation accent-indigo-500"
+            className="nnc-touch-range h-1.5 min-w-[64px] flex-1 cursor-pointer touch-manipulation accent-indigo-500"
           />
-          <span className="w-9 text-right font-mono text-[11px] text-slate-300">
+          <span className="w-8 shrink-0 text-right font-mono text-[11px] text-slate-300">
             {volumePercent}%
           </span>
         </div>
@@ -383,7 +422,7 @@ export function VoiceChatBar({
             aria-checked={autoDuckEnabled}
             data-testid="auto-duck-toggle"
             onClick={onToggleAutoDuck}
-            className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-2 py-1.5 text-xs text-slate-300 lg:gap-1 lg:text-[11px] transition hover:text-white sm:min-h-[34px]"
+            className="inline-flex min-h-[30px] cursor-pointer touch-manipulation items-center gap-1.5 py-0.5 text-[11px] text-slate-300 transition hover:text-white"
           >
             <span
               className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
@@ -403,41 +442,18 @@ export function VoiceChatBar({
           </button>
 
           {/* Smart Live Browser Tab Audio Share UI (Desktop getDisplayMedia vs Mobile Info Note) */}
-          {showDesktopTabShareButton && (
-            <button
-              type="button"
-              data-testid="share-tab-audio-btn"
-              data-sharing={isSharingLocalTab ? 'true' : 'false'}
-              disabled={isStartingShare}
-              onClick={isSharingLocalTab ? onStopTabShare : onStartTabShare}
-              className={`inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:px-1.5 lg:text-[11px] text-xs font-semibold transition disabled:opacity-60 sm:min-h-[34px] ${
-                isSharingLocalTab
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                  : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20'
-              }`}
-            >
-              {isSharingLocalTab ? (
-                <>
-                  <Square className="h-3 w-3 fill-current" />
-                  <span>{t('Dừng chia sẻ Tab')}</span>
-                </>
-              ) : (
-                <>
-                  <ScreenShare className="h-3.5 w-3.5" />
-                  <span>{isStartingShare ? t('Đang chọn Tab...') : t('Chia sẻ âm thanh Tab')}</span>
-                </>
-              )}
-            </button>
+          {!hideTabShareButton && showDesktopTabShareButton && (
+            <TabShareButton {...{ isSharingLocalTab, isStartingShare, onStartTabShare, onStopTabShare }} />
           )}
         </div>
 
+      </div>
         {!showDesktopTabShareButton && (
           <p
             data-testid="mobile-tab-audio-note"
             className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300"
           >{t('Trên điện thoại, bạn vẫn nghe trực tiếp âm thanh Tab phát từ máy tính, dán mọi link nhạc YouTube/SoundCloud/MP3, tải file nhạc & Voice/Text chat.')}</p>
         )}
-      </div>
 
       {/* Tab Audio Share Active Banner */}
       {(isSharingLocalTab || isReceivingRemoteTab || activeStreamerName) && (

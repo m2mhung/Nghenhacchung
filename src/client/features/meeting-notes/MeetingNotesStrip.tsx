@@ -55,25 +55,23 @@ export function MeetingNotesStrip({
   const hasCounts = entryCount > 0 || taskCount > 0;
   const latestEntry = entryCount > 0 ? entries[entryCount - 1] : null;
 
+  const button = 'inline-flex min-h-[36px] sm:min-h-[32px] min-w-0 cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-60';
+  const neutral = 'border-slate-700/80 bg-slate-900/90 text-slate-100 hover:border-indigo-500/50 hover:bg-slate-800';
+
   const captureStatusText = getCaptureStatusText({
     livestreamActive, offlineMicActive, usesOwnMic: inVoice, isMuted, isListening, degradedNotice, lang,
   });
 
   return (
-    <div className="flex min-w-0 flex-col gap-2 border-t border-slate-800/80 pt-2.5">
-      {/* Compact Meeting Notes Action Row (375px–1920px, >=40px touch targets, WCAG AA >=4.5:1) */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5 border-t border-slate-800/75 pt-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
         <button
           type="button"
           data-testid="meeting-record-toggle-btn"
           data-recording={isRecording ? 'true' : 'false'}
           disabled={isBusy}
           onClick={isRecording ? onStopAndOpenMinutes : onStartRecording}
-          className={`inline-flex min-h-[40px] min-w-0 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
-            isRecording
-              ? 'w-full border-rose-400/60 bg-rose-600 text-white shadow-md shadow-rose-600/25 hover:bg-rose-700 sm:w-auto sm:flex-1'
-              : 'min-w-[8.5rem] flex-1 border-indigo-500/45 bg-slate-900 text-slate-100 hover:border-indigo-400/70 hover:bg-slate-800'
-          }`}
+          className={`${button} flex-auto ${isRecording ? 'border-rose-400/60 bg-rose-600 text-white hover:bg-rose-700' : neutral}`}
         >
           {isRecording ? (
             <>
@@ -92,15 +90,13 @@ export function MeetingNotesStrip({
           type="button"
           data-testid="meeting-open-modal-btn"
           onClick={onOpenModal}
-          className={`inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-indigo-500/50 hover:bg-slate-800 ${
-            isRecording ? 'w-full sm:w-auto sm:shrink-0' : 'shrink-0'
-          }`}
+          className={`${button} flex-auto ${neutral}`}
         >
-          <span>{t('📋 Biên bản')}</span>
+          <span className="truncate">{t('📋 Biên bản')}</span>
           {hasCounts && (
             <span
               data-testid="meeting-counts-badge"
-              className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
+              className="shrink-0 whitespace-nowrap rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
             >
               {`${entryCount} ${t('mục')} · ${taskCount} ${t('việc')}`}
             </span>
@@ -113,9 +109,9 @@ export function MeetingNotesStrip({
             data-testid="meeting-livestream-record-btn"
             onClick={onStartLivestream}
             disabled={isBusy}
-            className="inline-flex min-h-[40px] flex-1 items-center justify-center whitespace-nowrap rounded-xl border border-indigo-400/60 bg-indigo-950 px-3 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-300"
+            className={`${button} flex-auto ${neutral}`}
           >
-            {t('📺 Ghi chú Tab / Live')}
+            <span className="truncate">{t('📺 Ghi chú Tab / Live')}</span>
           </button>
         )}
       </div>

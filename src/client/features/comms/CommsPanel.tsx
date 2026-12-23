@@ -35,7 +35,8 @@ import { ChatBox } from './ChatBox.js';
 import { ReactionOverlay, type FloatingReactionBubble } from './ReactionOverlay.js';
 import { useTabAudioShare } from './useTabAudioShare.js';
 import { useVoiceChat } from './useVoiceChat.js';
-import { VoiceChatBar } from './VoiceChatBar.js';
+import { detectPlatformCapabilities } from '../../lib/platformAudio.js';
+import { TabShareButton, VoiceChatBar } from './VoiceChatBar.js';
 
 import { t } from '../../i18n/index.js';
 const REACTION_TTL_MS = 2500;
@@ -414,13 +415,13 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
       {!boardChatActive && <ReactionOverlay reactions={floatingReactions} />}
 
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 pb-3 lg:pb-1.5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-          <Mic className="h-4 w-4 text-emerald-400" />
-          <span>{t('Voice Chat & Chắt chít')}</span>
+      <div data-testid="comms-panel-header" className="flex shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Mic className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span className="truncate text-xs font-bold tracking-tight text-slate-100 sm:text-sm">{t('Voice Chat & Chắt chít')}</span>
         </div>
-        <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-          <Users className="h-3.5 w-3.5 text-indigo-400" />
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+          <Users className="h-3 w-3 text-indigo-400" />
           <span>{participants.length}{' '}{t('thành viên')}</span>
         </span>
       </div>
@@ -428,7 +429,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
       {/* Online Room Participants Strip */}
       <div
         data-testid="participants-list"
-        className="flex max-h-20 shrink-0 flex-wrap gap-1 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/50 p-1.5 pr-1"
+        className="flex max-h-16 shrink-0 flex-wrap items-center gap-1 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/55 px-2 py-1"
       >
         {participants.map((p) => {
           const isSelf = p.userId === userId || Boolean(mySocketId && p.socketId === mySocketId);
@@ -475,7 +476,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
               data-muted={effectiveMuted ? 'true' : 'false'}
               data-deafened={effectiveDeafened ? 'true' : 'false'}
               data-speaking={isSpeaking ? 'true' : 'false'}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs transition ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] leading-tight transition ${
                 isSpeaking
                   ? 'border-emerald-400 bg-emerald-500/15 text-emerald-100 ring-2 ring-emerald-400/80 shadow-md shadow-emerald-500/25'
                   : effectiveInVoice
@@ -621,55 +622,66 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
         }}
         onStopTabShare={tabShare.stopTabShare}
         remoteTabAudioRef={tabShare.remoteTabAudioRef}
-        meetingNotesSlot={
-          <MeetingNotesStrip
-            meetingNotes={effectiveMeetingNotes}
-            inVoice={capture.usesOwnMic}
-            isMuted={capture.isMuted}
-            isListening={capture.isListening}
-            interimText={capture.interimText}
-            degradedNotice={capture.degradedNotice}
-            localSpeakerName={localDisplayName}
-            isBusy={meetingBusy}
-            livestreamActive={capture.activeMode === 'livestream-tab'}
-            offlineMicActive={capture.activeMode === 'offline-mic'}
-            onRecordMyself={() => void capture.start('voice-mic')}
-            onStartLivestream={capture.canCaptureTab ? () => void capture.start('livestream-tab') : undefined}
-            captureFeedback={!meetingModalOpen && <MeetingCaptureNotice capture={capture} /> }
-            onStartRecording={() => {
-              void capture.start();
-            }}
-            onStopAndOpenMinutes={() => {
-              setMeetingModalTab('minutes');
-              setMeetingModalOpen(true);
-              void stopRecording(true);
-            }}
-            onOpenModal={() => {
-              setMeetingModalTab('minutes');
-              setMeetingModalOpen(true);
-            }}
-          />
-        }
+        hideTabShareButton
       />
 
-      <div data-testid="comms-tools" className="comms-tools flex shrink-0 flex-wrap gap-2">
-        {!boardOpen && <VideoControls video={video} />}
-        <WhiteboardRoom key={room?.roomId} comms={{
-          video, onBoardOpen: setBoardOpen, messages: mergedMessages, floatingReactions, shareTeamFile,
-          onSidebarChange: setBoardChatActive,
-          onSendMessage: handleSendMessage, onSendReaction: handleSendReaction,
-          voice: {
-            inVoice: voice.inVoice, isJoining: voice.isJoining, isMuted: voice.isMuted,
-            isDeafened: voice.isDeafened, connectedCount: voice.connectedCount,
-            speakingSocketIds: voice.speakingSocketIds,
-            onJoinVoice: () => void voice.joinVoice(), onLeaveVoice: voice.leaveVoice,
-            voiceDspReductionDb: voice.voiceDspMode === 'wasm-worklet'
-              ? voice.voiceDspTelemetry?.reductionDb : undefined,
-            voiceDspEnabled: voice.voiceDspEnabled, onToggleVoiceDsp: voice.toggleVoiceDsp,
-            onToggleMute: voice.toggleMute, onToggleDeafen: voice.toggleDeafen,
-          },
-        }} />
-        <VaultButton key={'files-' + room?.roomId} />
+      <div data-testid="comms-tools" className="comms-tools flex shrink-0 flex-col gap-1.5 rounded-xl border border-slate-800/80 bg-slate-950/55 p-2">
+        <div data-testid="comms-media-row" className="comms-media flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+          {!boardOpen && <VideoControls video={video} />}
+          {(detectPlatformCapabilities().canCaptureTabAudio || tabShare.isSharingLocalTab) && (
+            <TabShareButton
+              isSharingLocalTab={tabShare.isSharingLocalTab}
+              isStartingShare={tabShare.isStartingShare}
+              onStartTabShare={() => void tabShare.startTabShare()}
+              onStopTabShare={tabShare.stopTabShare}
+            />
+          )}
+        </div>
+        <div data-testid="comms-workspace-row" className="comms-workspace grid grid-cols-2 gap-1.5">
+          <WhiteboardRoom key={room?.roomId} comms={{
+            video, onBoardOpen: setBoardOpen, messages: mergedMessages, floatingReactions, shareTeamFile,
+            onSidebarChange: setBoardChatActive,
+            onSendMessage: handleSendMessage, onSendReaction: handleSendReaction,
+            voice: {
+              inVoice: voice.inVoice, isJoining: voice.isJoining, isMuted: voice.isMuted,
+              isDeafened: voice.isDeafened, connectedCount: voice.connectedCount,
+              speakingSocketIds: voice.speakingSocketIds,
+              onJoinVoice: () => void voice.joinVoice(), onLeaveVoice: voice.leaveVoice,
+              voiceDspReductionDb: voice.voiceDspMode === 'wasm-worklet'
+                ? voice.voiceDspTelemetry?.reductionDb : undefined,
+              voiceDspEnabled: voice.voiceDspEnabled, onToggleVoiceDsp: voice.toggleVoiceDsp,
+              onToggleMute: voice.toggleMute, onToggleDeafen: voice.toggleDeafen,
+            },
+          }} />
+          <VaultButton key={'files-' + room?.roomId} />
+        </div>
+        <MeetingNotesStrip
+          meetingNotes={effectiveMeetingNotes}
+          inVoice={capture.usesOwnMic}
+          isMuted={capture.isMuted}
+          isListening={capture.isListening}
+          interimText={capture.interimText}
+          degradedNotice={capture.degradedNotice}
+          localSpeakerName={localDisplayName}
+          isBusy={meetingBusy}
+          livestreamActive={capture.activeMode === 'livestream-tab'}
+          offlineMicActive={capture.activeMode === 'offline-mic'}
+          onRecordMyself={() => void capture.start('voice-mic')}
+          onStartLivestream={capture.canCaptureTab ? () => void capture.start('livestream-tab') : undefined}
+          captureFeedback={!meetingModalOpen && <MeetingCaptureNotice capture={capture} /> }
+          onStartRecording={() => {
+            void capture.start();
+          }}
+          onStopAndOpenMinutes={() => {
+            setMeetingModalTab('minutes');
+            setMeetingModalOpen(true);
+            void stopRecording(true);
+          }}
+          onOpenModal={() => {
+            setMeetingModalTab('minutes');
+            setMeetingModalOpen(true);
+          }}
+        />
       </div>
       <MeetingMinutesModal
         open={meetingModalOpen}

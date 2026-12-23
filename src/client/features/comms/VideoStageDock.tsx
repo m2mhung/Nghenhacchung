@@ -20,19 +20,19 @@ export function VideoControls({ video: v, board }: Props) {
   const share = t(sharing ? 'Dừng chia sẻ' : 'Chia sẻ màn hình');
   const detail = v.screenMode === 'detail';
   return <>
-    <span className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto" onClickCapture={() => dismiss(null)}>
+    <span className={board ? "flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto" : "contents"} onClickCapture={() => dismiss(null)}>
       <button className={pill} data-testid={board ? 'whiteboard-toggle-camera-btn' : 'toggle-camera-btn'}
         aria-label="Camera" aria-pressed={camera} onClick={() => void v.toggleCamera()}>
         📷{!board && ' Camera'} {v.activeCameraCount > 0 && <strong>{v.activeCameraCount}</strong>}
       </button>
-      {camera && <button className={pill} data-testid="flip-camera-btn" aria-label={t('Đổi cam')}
-        onClick={() => void v.flipCamera()}>🔄 {!board && t('Đổi cam')}</button>}
+      {camera && <button className={pill + " flex-none"} title={t('Đổi cam')} data-testid="flip-camera-btn" aria-label={t('Đổi cam')}
+        onClick={() => void v.flipCamera()}>🔄{!board && <span className="sr-only">{t('Đổi cam')}</span>}</button>}
       {(!board || v.canShareScreen || sharing) && <button className={pill} disabled={!v.canShareScreen && !sharing}
         data-testid={board ? 'whiteboard-toggle-screen-btn' : 'toggle-screen-share-btn'}
         aria-label={share} aria-pressed={sharing} onClick={() => void v.toggleScreenShare()}>
         {sharing ? '⏹️' : '🖥️'} {!board && share}
       </button>}
-      {sharing && <button className={pill} data-testid="screen-share-mode-toggle"
+      {sharing && <button className={pill + " flex-none"} data-testid="screen-share-mode-toggle"
         onClick={() => v.setScreenShareMode(detail ? 'motion' : 'detail')}>
         {detail ? '📄 ' + t('Rõ chữ (15fps)') : '🎬 ' + t('Mượt (30fps)')}
       </button>}
