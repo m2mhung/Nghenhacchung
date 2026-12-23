@@ -161,10 +161,56 @@ for (const p2p of [false, true]) for (const presentation of [false, true]) {
           await share(lan).click();
           await expect(share(host)).toHaveAttribute('aria-pressed', 'false');
           await Promise.all(pages.map(p => pixels(p.getByTestId('screen-share-video'), screens[1])));
+          await expect(badge(minh)).toBeVisible();
+          async function exerciseZoom(root: Locator, name: string) {
+            const video = root.getByTestId('screen-share-video');
+            const original = await video.elementHandle();
+            const viewport = root.getByTestId('video-zoom-viewport');
+            const content = root.getByTestId('video-zoom-content');
+            const full = root.getByTestId('video-fullscreen-btn');
+            const zoom = (n: number) => root.getByTestId('video-zoom-' + n + 'x').click();
+            for (const level of [2, 3, 4]) {
+              await zoom(level);
+              await expect(content).toHaveCSS('transform', 'matrix(' + level + ', 0, 0, ' + level + ', 0, 0)');
+              if (level === 3) await shot(host, name + '-3x');
+            }
+            await zoom(2);
+            await viewport.scrollIntoViewIfNeeded();
+            const box = (await viewport.boundingBox())!;
+            await host.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await host.mouse.down();
+            await host.mouse.move(box.x + box.width * 2, box.y + box.height * 2);
+            await host.mouse.up();
+            const y = await viewport.evaluate(el => Math.round(el.clientHeight / 2));
+            await expect(content).toHaveCSS('transform', new RegExp(', ' + y + '\\)$'));
+            await full.click();
+            await expect(viewport).toHaveAttribute('data-full-view', 'true');
+            await expect.poll(() => root.evaluate(el => {
+              const r = el.getBoundingClientRect();
+              return [r.left, r.top, r.width - innerWidth, r.height - innerHeight];
+            })).toEqual([0, 0, 0, 0]);
+            const time = await music(host);
+            const frame = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
+            await pixels(video, screens[1]);
+            await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(frame);
+            await expect.poll(() => music(host)).toBeGreaterThan(time);
+            expect(await video.evaluate((v, before) => v === before, original)).toBe(true);
+            await shot(host, name + '-full');
+            await host.keyboard.press('Escape');
+            await expect(viewport).toHaveAttribute('data-full-view', 'false');
+            await full.click();
+            await full.click();
+            await expect(viewport).toHaveAttribute('data-full-view', 'false');
+            await zoom(1);
+            await expect(content).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+            expect(await video.evaluate((v, before) => v === before, original)).toBe(true);
+          }
+          await exerciseZoom(host.getByTestId('video-stage-dock'), 'room');
           await host.getByTestId('open-whiteboard-header-btn').click();
           const strip = host.getByTestId('whiteboard-video-strip');
           await pixels(strip.getByTestId('screen-share-video'), screens[1]);
           await pixels(tile(strip, 0), cameras[0]);
+          await exerciseZoom(strip, 'strip');
           const times = await Promise.all(pages.map(music));
           expect(Math.min(...times)).toBeGreaterThan(0);
           await host.getByTestId('whiteboard-chat-input').fill('Lan xem màn hình nhé');
