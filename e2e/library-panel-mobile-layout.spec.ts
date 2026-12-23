@@ -114,6 +114,24 @@ async function checkHeader(page: Page, synced = false) {
     centers.push(box.y + box.height / 2);
   }
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(4);
+
+  // The tabs share the title's row wherever the panel is at least 600px wide, and no label is cut off.
+  const bar = await page.getByTestId('library-panel').evaluate(panel => {
+    const head = panel.querySelector('[data-testid="library-panel-header"]')!.getBoundingClientRect();
+    const tablist = panel.querySelector<HTMLElement>('[role="tablist"]')!;
+    const tabs = tablist.getBoundingClientRect();
+    return {
+      width: tablist.parentElement!.clientWidth,
+      offset: Math.abs(head.y + head.height / 2 - tabs.y - tabs.height / 2),
+      gap: tabs.x - head.right,
+      cut: [...tablist.querySelectorAll('span')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent),
+    };
+  });
+  expect(bar.cut).toEqual([]);
+  if (bar.width >= 600) {
+    expect(bar.offset).toBeLessThanOrEqual(4);
+    expect(bar.gap).toBeGreaterThanOrEqual(0);
+  }
 }
 
 test('T-23 Mobile LibraryPanel UX — 1-row 3-column segmented tabs & single-row WCAG AA track card actions across 375–1920px', async ({

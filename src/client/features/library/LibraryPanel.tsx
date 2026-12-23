@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3,
   Bookmark,
+  BookmarkCheck,
   Download,
   FolderPlus,
   History,
   Library,
-  ListMusic,
   Loader2,
   Music2,
   Play,
@@ -17,6 +16,7 @@ import {
   Trash2,
   Trophy,
   Cloud,
+  CloudCheck,
   CloudOff,
   Upload,
 } from 'lucide-react';
@@ -41,6 +41,13 @@ import { t } from '../../i18n/index.js';
 import { AccountButton } from '../account/AccountButton.js';
 import { getLastCloudSyncError } from '../account/useCloudLibrarySync.js';
 export type LibraryTabId = 'saved' | 'playlists' | 'stats';
+
+// Short labels keep the tabs beside the title; the full name is in the tooltip.
+const TABS: readonly { id: LibraryTabId; label: string; title: string }[] = [
+  { id: 'saved', label: 'Đã lưu', title: 'Thư viện đã lưu' },
+  { id: 'playlists', label: 'Playlist', title: 'Danh sách phát (Playlist)' },
+  { id: 'stats', label: 'Top & Lịch sử', title: 'Top nghe nhiều & Lịch sử' },
+];
 
 export interface LibraryPanelProps {
   library?: UseMusicLibraryResult;
@@ -434,161 +441,130 @@ function LibraryPanelView({
       aria-label={t('Thư viện nhạc, Playlist và Thống kê lượt nghe')}
       className="min-w-0 rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 px-2.5 py-3.5 shadow-xl sm:p-5"
     >
-      {/* Header + Quick Save Current Track */}
-      <div data-testid="library-panel-header" className="flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5 sm:gap-2.5 sm:pb-[11px]">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
-            <Library className="h-3.5 w-3.5" />
-          </div>
-          <h3
-            data-testid="library-panel-title"
-            title={t('Thư viện cá nhân & Playlist')}
-            className="min-w-0 truncate whitespace-nowrap text-xs font-bold tracking-tight text-white sm:text-sm"
-          >
-            {t('Thư viện cá nhân & Playlist')}
-          </h3>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {library.cloudSync === 'off' ? (
-            <div className="hidden shrink-0 sm:inline-flex"><AccountButton variant="chip" /></div>
-          ) : (
-            <span
-              data-testid="library-cloud-status"
-              data-status={library.cloudSync}
-              title={
-                library.cloudSync === 'error' && lastCloudErr
-                  ? `${fullCloudStatusText} (${lastCloudErr})`
-                  : fullCloudStatusText
-              }
-              aria-label={fullCloudStatusText}
-              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-medium leading-none sm:text-xs ${
-                library.cloudSync === 'error'
-                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
-                  : library.cloudSync === 'synced'
-                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-700/80 bg-slate-800/70 text-slate-300'
-              }`}
-            >
-              {library.cloudSync === 'error' ? (
-                <CloudOff className="h-3 w-3 shrink-0" />
-              ) : (
-                <Cloud className={`h-3 w-3 shrink-0 ${library.cloudSync === 'syncing' ? 'animate-pulse' : ''}`} />
-              )}
-              <span className="hidden sm:inline">
-                {library.cloudSync === 'synced'
-                  ? t('Đã đồng bộ Google')
-                  : library.cloudSync === 'syncing'
-                    ? t('Đang đồng bộ…')
-                    : t('Lỗi đồng bộ')}
-              </span>
-              {library.cloudSync === 'error' && lastCloudErr && (
+      {/* One row where the panel is wide enough (title, sync, save, tabs); on phones the tabs take a second row. */}
+      <div className="@container">
+        <div className="flex flex-col gap-2 @min-[600px]:flex-row @min-[600px]:items-center @min-[600px]:gap-3">
+          <div data-testid="library-panel-header" className="flex min-w-0 flex-1 flex-nowrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
+                <Library className="h-3.5 w-3.5" />
+              </div>
+              <h3
+                data-testid="library-panel-title"
+                title={t('Thư viện cá nhân & Playlist')}
+                className="shrink-0 whitespace-nowrap text-sm font-bold tracking-tight text-white"
+              >
+                {t('Thư viện')}
+              </h3>
+              {library.cloudSync !== 'off' && (
                 <span
-                  data-testid="library-cloud-error-code"
-                  className="max-w-[15vw] truncate font-mono opacity-80 sm:max-w-[7.5rem] xl:max-w-[10rem]"
+                  data-testid="library-cloud-status"
+                  data-status={library.cloudSync}
+                  title={
+                    library.cloudSync === 'error' && lastCloudErr
+                      ? `${fullCloudStatusText} (${lastCloudErr})`
+                      : fullCloudStatusText
+                  }
+                  aria-label={fullCloudStatusText}
+                  className={`relative inline-flex h-7 min-w-7 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-1.5 text-[11px] font-medium leading-none ${
+                    library.cloudSync === 'error'
+                      ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                      : library.cloudSync === 'synced'
+                        ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                        : 'border-slate-700/80 bg-slate-800/70 text-slate-300'
+                  }`}
                 >
-                  ({lastCloudErr})
+                  {library.cloudSync === 'error' ? (
+                    <CloudOff className="h-3.5 w-3.5 shrink-0" />
+                  ) : library.cloudSync === 'synced' ? (
+                    <CloudCheck className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Cloud className="h-3.5 w-3.5 shrink-0 animate-pulse" />
+                  )}
+                  <span className="sr-only">
+                    {library.cloudSync === 'synced'
+                      ? t('Đã đồng bộ Google')
+                      : library.cloudSync === 'syncing'
+                        ? t('Đang đồng bộ…')
+                        : t('Lỗi đồng bộ')}
+                  </span>
+                  {library.cloudSync === 'error' && lastCloudErr && (
+                    <span data-testid="library-cloud-error-code" className="min-w-0 truncate font-mono opacity-80">
+                      ({lastCloudErr})
+                    </span>
+                  )}
                 </span>
               )}
-            </span>
-          )}
-          {currentTrack && currentTrack.sourceType !== 'tab-stream' && (
-            <button
-              type="button"
-              data-testid="save-current-track-btn"
-              title={isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
-              aria-label={isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
-              onClick={handleSaveCurrentTrack}
-              disabled={isCurrentTrackSaved}
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-semibold leading-tight transition sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs ${
-                isCurrentTrackSaved
-                  ? 'cursor-default border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                  : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-              }`}
-            >
-              <Bookmark className="h-3.5 w-3.5 shrink-0" />
-              <span>{isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}</span>
-            </button>
-          )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {library.cloudSync === 'off' && (
+                <div className="hidden shrink-0 sm:inline-flex"><AccountButton variant="chip" /></div>
+              )}
+              {currentTrack && currentTrack.sourceType !== 'tab-stream' && (
+                <button
+                  type="button"
+                  data-testid="save-current-track-btn"
+                  title={isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
+                  aria-label={isCurrentTrackSaved ? t('Đã lưu bài đang phát') : t('Lưu bài đang phát')}
+                  onClick={handleSaveCurrentTrack}
+                  disabled={isCurrentTrackSaved}
+                  className={`relative inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-1.5 text-[11px] font-semibold leading-none transition sm:text-xs ${
+                    isCurrentTrackSaved
+                      ? 'cursor-default border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'cursor-pointer border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  }`}
+                >
+                  {isCurrentTrackSaved ? (
+                    <>
+                      <BookmarkCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span className="sr-only">{t('Đã lưu bài đang phát')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Bookmark className="h-3.5 w-3.5 shrink-0" />
+                      {/* Signed out, the Google button needs this room on the single row. */}
+                      <span className={library.cloudSync === 'off' ? '@min-[600px]:sr-only' : ''}>{t('Lưu bài')}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Tab navigation: 3 equal columns on its own row, natural widths beside the title */}
+          <div
+            role="tablist"
+            aria-label={t('Chế độ xem thư viện')}
+            className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1 @min-[600px]:shrink-0 @min-[600px]:grid-cols-[auto_auto_auto]"
+          >
+            {TABS.map(({ id, label, title }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === id}
+                data-testid={`lib-tab-${id}`}
+                title={t(title)}
+                onClick={() => {
+                  setActiveTab(id);
+                  setNotice(null);
+                }}
+                className={`flex min-w-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-1 py-1.5 text-[11px] font-semibold transition @min-[600px]:px-2.5 @min-[600px]:text-xs ${
+                  activeTab === id
+                    ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
+                    : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
+                }`}
+              >
+                <span className="min-w-0 truncate">{t(label)}</span>
+                {id !== 'stats' && (
+                  <span className="shrink-0 rounded-full bg-slate-800/90 px-1.5 py-0.5 text-[10px] leading-none text-slate-300">
+                    {id === 'saved' ? library.savedTracks.length : library.playlists.length}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-
-      {/* Tab Navigation — 1-row 3-column segmented control */}
-      <div
-        role="tablist"
-        aria-label={t('Chế độ xem thư viện')}
-        className="mt-2.5 sm:mt-3 grid grid-cols-3 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/80 p-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'saved'}
-          data-testid="lib-tab-saved"
-          title={t('Thư viện đã lưu')}
-          onClick={() => {
-            setActiveTab('saved');
-            setNotice(null);
-          }}
-          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden rounded-lg border px-1 py-1.5 text-[10.5px] font-semibold tracking-tight transition sm:gap-2 sm:px-3 sm:py-2 sm:text-xs sm:tracking-normal ${
-            activeTab === 'saved'
-              ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
-              : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
-          }`}
-        >
-          <Music2 className="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
-          <span className="min-w-0 truncate" title={t('Thư viện đã lưu')}>
-            {t('Thư viện đã lưu')}
-          </span>
-          <span className="shrink-0 rounded-full bg-slate-800/90 px-1 py-0.5 text-[9.5px] leading-none text-slate-300 sm:px-1.5 sm:text-[10px]">
-            {library.savedTracks.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'playlists'}
-          data-testid="lib-tab-playlists"
-          title={t('Danh sách phát (Playlist)')}
-          onClick={() => {
-            setActiveTab('playlists');
-            setNotice(null);
-          }}
-          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden rounded-lg border px-1 py-1.5 text-[10.5px] font-semibold tracking-tight transition sm:gap-2 sm:px-3 sm:py-2 sm:text-xs sm:tracking-normal ${
-            activeTab === 'playlists'
-              ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
-              : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
-          }`}
-        >
-          <ListMusic className="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
-          <span className="min-w-0 truncate" title={t('Danh sách phát (Playlist)')}>
-            {t('Danh sách phát')}
-          </span>
-          <span className="shrink-0 rounded-full bg-slate-800/90 px-1 py-0.5 text-[9.5px] leading-none text-slate-300 sm:px-1.5 sm:text-[10px]">
-            {library.playlists.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'stats'}
-          data-testid="lib-tab-stats"
-          title={t('Top nghe nhiều & Lịch sử')}
-          onClick={() => {
-            setActiveTab('stats');
-            setNotice(null);
-          }}
-          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 overflow-hidden rounded-lg border px-1 py-1.5 text-[10.5px] font-semibold tracking-tight transition sm:gap-2 sm:px-3 sm:py-2 sm:text-xs sm:tracking-normal ${
-            activeTab === 'stats'
-              ? 'border-indigo-500/60 bg-indigo-500/20 text-white shadow-sm'
-              : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
-          }`}
-        >
-          <BarChart3 className="hidden h-3.5 w-3.5 shrink-0 sm:inline-block" />
-          <span className="min-w-0 truncate" title={t('Top nghe nhiều & Lịch sử')}>
-            {t('Top nghe nhiều & Lịch sử')}
-          </span>
-        </button>
       </div>
 
       {/* Status Notice Banner */}
@@ -608,7 +584,7 @@ function LibraryPanelView({
 
       {/* TAB 1: THƯ VIỆN ĐÃ LƯU */}
       {activeTab === 'saved' && (
-        <div className="mt-4 space-y-2.5" data-testid="saved-tracks-view">
+        <div className="mt-3 space-y-2.5" data-testid="saved-tracks-view">
           {library.savedTracks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-8 text-center">
               <Music2 className="mx-auto h-7 w-7 text-slate-600" />
@@ -719,7 +695,7 @@ function LibraryPanelView({
 
       {/* TAB 2: DANH SÁCH PHÁT (PLAYLIST) */}
       {activeTab === 'playlists' && (
-        <div className="mt-4 space-y-4" data-testid="playlists-view">
+        <div className="mt-3 space-y-4" data-testid="playlists-view">
           {/* Create Playlist Form + Playback Mode Controls */}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             <form
@@ -940,7 +916,7 @@ function LibraryPanelView({
 
       {/* TAB 3: TOP NGHE NHIỀU & LỊCH SỬ + SAO LƯU JSON */}
       {activeTab === 'stats' && (
-        <div className="mt-4 space-y-4" data-testid="stats-history-view">
+        <div className="mt-3 space-y-4" data-testid="stats-history-view">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Ranked Leaderboard: Top Most-Played Songs */}
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3.5">
