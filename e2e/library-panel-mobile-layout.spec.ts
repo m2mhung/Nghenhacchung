@@ -416,6 +416,11 @@ test('synced Google library and saved demo share one header row', async ({ page 
   });
   try {
     await server.listen();
+    // Prevent a late anonymous Firebase auth callback from replacing the fixture user.
+    await page.route('**/account/firebaseConfig.ts*', route => route.fulfill({
+      contentType: 'application/javascript',
+      body: 'export const FIREBASE_CONFIG = {}; export const isCloudConfigured = () => false;',
+    }));
     await page.route('**/account/cloudLibrary.ts*', route => route.fulfill({
       contentType: 'application/javascript',
       body: `
