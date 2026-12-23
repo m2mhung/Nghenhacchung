@@ -71,6 +71,11 @@
       "id": "M14",
       "name": "M14: Chia sẻ màn hình & Webcam nhóm WebRTC tự co giãn băng thông Adaptive Bitrate Ladder trên Phòng nghe nhạc & Bảng trắng",
       "due": "2026-12-25"
+    },
+    {
+      "id": "M15",
+      "name": "M15: Thu gọn thanh tiêu đề Thư viện cá nhân & Playlist thành 1 hàng gọn trên mọi màn hình",
+      "due": "2026-12-25"
     }
   ],
   "autonomy": {
