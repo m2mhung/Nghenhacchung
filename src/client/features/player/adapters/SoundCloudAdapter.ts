@@ -22,11 +22,24 @@ const SILENT_NO_DRM_MS = 4000;
 const SILENT_LOADING_MS = 30_000;
 /** A position frozen for this long means the widget is loading, not playing. */
 const STALL_MS = 1500;
-/** Past this, loading no longer excuses the drift: let the room catch the listener up. */
-const MAX_BUFFERING_MS = 10_000;
-const MAX_SEEK_LATENCY_SEC = 3;
-/** Before any seek was timed: a safe middle between a cached seek and one that must download. */
-const FIRST_SEEK_LATENCY_SEC = 1.2;
+/** Typical time from play() to the first sound: start loading that far ahead of the room. */
+const EXPECTED_LOAD_SEC = 3.5;
+/** A first load slower than this means the connection is slow, so every seek will be too. */
+const SLOW_LOAD_SEC = 6;
+const CHEAP_SEEK_SEC = 0.6;
+const MAX_AIM_SEC = 15;
+/** Each jump is a gap in the music: at most this many before the song is let through. */
+const MAX_CATCH_UPS = 2;
+const RESYNC_TOLERANCE_SEC = 2;
+const SEEK_COST_HALF_LIFE_MS = 120_000;
+/** Heard before, silent now: the widget died (it does when the network drops) and must be reloaded. */
+const DEAD_PAUSED_MS = 8000;
+/** Thrown back to 0 in the middle of a song: play() never revives it, so do not wait long. */
+const DEAD_REWOUND_MS = 1500;
+const DEAD_LOADING_MS = 30_000;
+const MAX_RELOADS = 6;
+const READY_TIMEOUT_MS = 15_000;
+const STEADY_MS = 30_000;
 
 export const SOUNDCLOUD_NO_DRM_ERROR =
   'Bài SoundCloud này được mã hoá bản quyền và trình duyệt đang dùng không giải mã được nên không có tiếng. Hãy mở phòng bằng Chrome, Edge hoặc Safari, hoặc bật nội dung được bảo vệ (DRM) trong cài đặt trình duyệt.';
@@ -183,7 +196,26 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private waitingSince = 0;
   private movedAt = 0;
   private seekedToSec = -1;
-  private seekLatencySec = FIRST_SEEK_LATENCY_SEC;
+  /** Seconds of silence the last seek cost here, and when that was measured. */
+  private seekCostSec = CHEAP_SEEK_SEC;
+  private seekCostAt = 0;
+  /** Only silence after a seek tells what seeking costs; a stall or a pause does not. */
+  private seekPending = false;
+  private finished = false;
+  private rewound = false;
+  /** Muted until it plays at the right place: a burst followed by a jump sounds broken. */
+  private settled = false;
+  private primed = false;
+  private playedAt = 0;
+  private catchUps = 0;
+  private holding = false;
+  private holdTimer: number | null = null;
+  private leadTimer: number | null = null;
+  private everHeard = false;
+  private reloads = 0;
+  private reloadTimer: number | null = null;
+  private advancingSince = 0;
+  private track: TrackItem | null = null;
   private playbackRate = 1;
   private readonly preferDirectAudio: boolean;
   private readonly directAudioTimeoutMs: number;
@@ -199,6 +231,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.waitForMediaMetadata = options.waitForMediaMetadata ?? !/jsdom/i.test(navigator.userAgent);
     this.container = container;
     this.callbacks = callbacks;
+    window.addEventListener('online', this.onOnline);
   }
 
   public async load(track: TrackItem, startPositionSec = 0): Promise<void> {
@@ -207,18 +240,15 @@ export class SoundCloudAdapter implements PlayerAdapter {
     this.cleanupDirectAudio();
     this.cleanupWidget();
     this.setLayer('none');
-    this.widgetPaused = true;
-    this.heardOnce = false;
+    this.track = track;
+    this.everHeard = false;
+    this.reloads = 0;
+    this.seekCostSec = CHEAP_SEEK_SEC;
     this.noDrm = false;
-    this.seekedToSec = -1;
-    this.startWaiting(0);
+    this.resetWidgetState();
     this.playbackRate = 1;
     const loadId = ++this.loadId;
     this.failed = false;
-    this.hasPlayedOnce = false;
-    this.retries = 0;
-    this.retryAt = -Infinity;
-    this.postPlaySeekSec = null;
     const safeStart = Number.isFinite(startPositionSec) ? Math.max(0, startPositionSec) : 0;
     this.currentPositionSec = 0;
     this.pendingSeekSec = safeStart > 0 ? safeStart : null;
@@ -237,15 +267,97 @@ export class SoundCloudAdapter implements PlayerAdapter {
     await this.loadWidget(track, loadId);
   }
 
-  /** Loading after play or seek: seeking again now would only restart the loading. */
-  public isBuffering(): boolean {
-    return this.widget !== null && this.ready && this.wantsPlay && !this.advancing &&
-      (!this.heardOnce || Date.now() - this.waitingSince < MAX_BUFFERING_MS);
+  private resetWidgetState(): void {
+    this.widgetPaused = true;
+    this.heardOnce = false;
+    this.hasPlayedOnce = false;
+    this.settled = false;
+    this.primed = false;
+    this.playedAt = 0;
+    this.seekPending = false;
+    this.finished = false;
+    this.rewound = false;
+    this.catchUps = 0;
+    this.seekedToSec = -1;
+    this.postPlaySeekSec = null;
+    this.retries = 0;
+    this.retryAt = -Infinity;
+    this.startWaiting(0);
   }
 
-  /** How long a seek stays silent here, so a resync can aim ahead by that much. */
-  public getSeekLatencySec(): number {
-    return this.widget ? this.seekLatencySec : 0;
+  /** Loading after play or seek: seeking again now would only restart the loading. */
+  public isBuffering(): boolean {
+    return this.activeLayer === 'iframe' && this.wantsPlay &&
+      (this.holding || !this.advancing || (!this.settled && this.roomClockSec() !== null));
+  }
+
+  /** Where seeking is slow, being some seconds behind the room beats another long silence. */
+  public getResyncToleranceSec(): number {
+    return Math.max(RESYNC_TOLERANCE_SEC, 3 * this.currentSeekCostSec());
+  }
+
+  private currentSeekCostSec(): number {
+    return this.seekCostSec * 0.5 ** (Math.max(0, Date.now() - this.seekCostAt) / SEEK_COST_HALF_LIFE_MS);
+  }
+
+  public resync(): void {
+    const roomSec = this.roomClockSec();
+    if (roomSec === null || !this.widget || !this.ready || this.holding) return;
+    this.settled = false;
+    this.catchUps = 0;
+    this.catchUp(roomSec);
+  }
+
+  private roomClockSec(): number | null {
+    return this.callbacks.getRoomClockSec?.() ?? null;
+  }
+
+  /** Aim past the room by the expected silence; arriving early only means waiting for it. */
+  private catchUp(roomSec: number): void {
+    this.catchUps++;
+    this.applyVolumeToWidget();
+    const target = roomSec + Math.min(MAX_AIM_SEC, Math.max(CHEAP_SEEK_SEC, this.currentSeekCostSec() * 1.2));
+    this.seekTo(this.durationSec > 0 ? Math.min(target, Math.max(0, this.durationSec - 1)) : target);
+  }
+
+  /** The widget plays, still muted: let it through once it is where the room is. */
+  private settle(): void {
+    const roomSec = this.roomClockSec();
+    const behindSec = roomSec === null ? 0 : roomSec - this.currentPositionSec;
+    if (roomSec !== null && this.catchUps < MAX_CATCH_UPS && (behindSec > 1 || behindSec < -MAX_AIM_SEC)) {
+      this.catchUp(roomSec);
+    } else if (-behindSec > (document.visibilityState === 'hidden' ? RESYNC_TOLERANCE_SEC : 0.25) &&
+        -behindSec <= MAX_AIM_SEC) {
+      this.holding = true;
+      this.widget?.pause();
+      this.waitForRoom();
+    } else {
+      this.letThrough();
+    }
+  }
+
+  private waitForRoom(): void {
+    const roomSec = this.roomClockSec();
+    const aheadSec = roomSec === null ? 0 : Math.min(MAX_AIM_SEC, this.currentPositionSec - roomSec);
+    if (aheadSec > 0.05) {
+      this.holdTimer = window.setTimeout(() => this.waitForRoom(), aheadSec * 1000);
+      return;
+    }
+    this.cancelHold();
+    this.startWaiting(this.currentPositionSec);
+    this.letThrough();
+    this.widget?.play();
+  }
+
+  private letThrough(): void {
+    this.settled = true;
+    this.applyVolumeToWidget();
+  }
+
+  private cancelHold(): void {
+    if (this.holdTimer !== null) window.clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+    this.holding = false;
   }
 
   private startWaiting(anchorSec: number): void {
@@ -256,32 +368,97 @@ export class SoundCloudAdapter implements PlayerAdapter {
 
   private notePosition(positionSec: number): void {
     const now = Date.now();
-    if (Math.abs(positionSec - this.currentPositionSec) > 0.02) this.movedAt = now;
+    // At the end the widget rewinds to 0 before it says so: playing it again would replay the opening.
+    if (this.advancing && this.isNearEnd() && positionSec < 1) this.finished = true;
+    const step = positionSec - this.currentPositionSec;
+    const jumped = step < 0 || step > (now - this.sampleAt) / 1000 + 0.5;
+    if (this.settled && !this.finished && step < -RESYNC_TOLERANCE_SEC && positionSec < 1 && this.roomClockSec() !== null) {
+      // A network error throws the widget back to 0: stay muted until it is with the room again.
+      this.settled = false;
+      this.rewound = true;
+      this.catchUps = 0;
+      this.startWaiting(positionSec);
+      this.applyVolumeToWidget();
+    }
+    if (Math.abs(step) > 0.02) this.movedAt = now;
     this.sampleAt = now;
     this.currentPositionSec = positionSec;
+    if (this.holding) return;
     if (this.advancing) {
-      if (now - this.movedAt > STALL_MS) this.startWaiting(positionSec);
+      if (now - this.movedAt > STALL_MS) {
+        this.startWaiting(positionSec);
+      } else if (now - this.advancingSince > STEADY_MS) {
+        this.reloads = 0;
+      }
       return;
     }
-    // A silent widget still jumps between 0 and the last seek target: neither is playback.
-    if (positionSec < this.anchorSec || Math.abs(positionSec - this.seekedToSec) < 0.05) {
+    // A silent widget still reports 0 and the targets of past seeks: only steady movement is playback.
+    if (jumped || positionSec < this.anchorSec || Math.abs(positionSec - this.seekedToSec) < 0.05) {
       this.anchorSec = positionSec;
     }
     const played = positionSec - this.anchorSec;
     if (played < 0.1) return;
-    // The first start also fetches the stream and its licence, so it says nothing about seeking.
-    if (this.heardOnce) {
-      const silentSec = Math.max(0, (now - this.waitingSince) / 1000 - played);
-      this.seekLatencySec = Math.min(MAX_SEEK_LATENCY_SEC, silentSec);
+    const silentSec = Math.max(0, (now - (this.heardOnce ? this.waitingSince : this.playedAt)) / 1000 - played);
+    // The first start also fetches the player and the licence: only a very slow one says something.
+    if (this.heardOnce ? this.seekPending : silentSec > SLOW_LOAD_SEC) {
+      this.seekCostSec = silentSec;
+      this.seekCostAt = now;
     }
+    this.seekPending = false;
+    this.rewound = false;
     this.advancing = true;
     this.heardOnce = true;
+    this.everHeard = true;
     this.movedAt = now;
+    this.advancingSince = now;
+    if (!this.settled && this.wantsPlay) this.settle();
+  }
+
+  private isNearEnd(): boolean {
+    return this.durationSec > 3 && this.currentPositionSec > this.durationSec - 1.5;
+  }
+
+  private readonly onOnline = (): void => {
+    if (this.everHeard && this.wantsPlay && !this.advancing && !this.holding &&
+        (this.rewound || Date.now() - this.waitingSince > STALL_MS)) this.reloadWidget();
+  };
+
+  private reloadIfDead(): void {
+    if (!this.everHeard || !this.wantsPlay || this.advancing || this.holding || this.finished) return;
+    const rewound = this.rewound && this.widgetPaused && navigator.onLine !== false;
+    const limit = (rewound ? DEAD_REWOUND_MS : this.widgetPaused ? DEAD_PAUSED_MS : DEAD_LOADING_MS) *
+      2 ** Math.min(3, this.reloads);
+    if (Date.now() - this.waitingSince > limit) this.reloadWidget();
+  }
+
+  private reloadWidget(): void {
+    if (!this.track || this.destroyed) return;
+    if (this.reloads >= MAX_RELOADS) {
+      this.fail(SOUNDCLOUD_SILENT_ERROR);
+      return;
+    }
+    this.reloads++;
+    const resumeSec = this.currentPositionSec;
+    this.cleanupWidget();
+    this.resetWidgetState();
+    this.pendingSeekSec = resumeSec > 0 ? resumeSec : null;
+    void this.loadWidget(this.track, ++this.loadId);
+  }
+
+  /** A song that played before gets another chance: what broke is most likely the network. */
+  private failOrReload(message: string): void {
+    if (!this.everHeard || this.reloads >= MAX_RELOADS) {
+      this.fail(message);
+      return;
+    }
+    this.cleanupWidget();
+    this.startWaiting(this.currentPositionSec);
+    this.reloadTimer = window.setTimeout(() => this.reloadWidget(), 5000 * 2 ** Math.min(3, this.reloads));
   }
 
   /** Never pretend to play: say why there is no sound. */
   private reportIfSilent(): void {
-    if (!this.wantsPlay || this.heardOnce) return;
+    if (!this.wantsPlay || this.heardOnce || this.everHeard) return;
     const limit = !this.widgetPaused ? SILENT_LOADING_MS : this.noDrm ? SILENT_NO_DRM_MS : SILENT_PAUSED_MS;
     if (Date.now() - this.waitingSince < limit) return;
     if (navigator.userActivation?.hasBeenActive === false) {
@@ -303,7 +480,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }
 
   public isPaused(): boolean {
-    return this.audio?.paused ?? this.widgetPaused;
+    return this.audio?.paused ?? (this.widgetPaused && !this.holding && !this.finished);
   }
 
   private cleanupDirectAudio(): void {
@@ -427,7 +604,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       sc = await loadSoundCloudWidgetApi();
     } catch (err: unknown) {
       if (isCurrent()) {
-        this.fail(
+        this.failOrReload(
           err instanceof Error ? err.message : 'Không thể khởi tạo trình phát SoundCloud.'
         );
       }
@@ -464,9 +641,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
       };
       const readyFallbackTimer = window.setTimeout(() => {
         if (isCurrent() && !this.ready) {
-          this.fail('Không thể tải trình phát SoundCloud cho liên kết này. Vui lòng kiểm tra lại link công khai.');
+          this.failOrReload('Không thể tải trình phát SoundCloud cho liên kết này. Vui lòng kiểm tra lại link công khai.');
         }
-      }, 6000);
+      }, READY_TIMEOUT_MS);
       this.settleLoad = done;
 
       try {
@@ -527,7 +704,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
           widget.bind(events.PAUSE, () => {
             if (!isActive()) return;
             this.widgetPaused = true;
-            if (this.advancing) this.startWaiting(this.currentPositionSec);
+            if (this.advancing && this.isNearEnd()) this.finished = true;
+            if (this.advancing && !this.holding) this.startWaiting(this.currentPositionSec);
           });
         }
         widget.bind(events.PLAY_PROGRESS, (e) => {
@@ -542,6 +720,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
         });
         widget.bind(events.FINISH, () => {
           if (!isActive()) return;
+          this.finished = true;
           this.widgetPaused = true;
           this.wantsPlay = false;
           this.clearAutoplayTimer();
@@ -549,7 +728,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
         });
         widget.bind(events.ERROR, () => {
           if (isActive()) {
-            this.fail('Không thể phát nguồn nhạc SoundCloud này (liên kết riêng tư, bị giới hạn hoặc không cho phép nhúng).');
+            this.failOrReload('Không thể phát nguồn nhạc SoundCloud này (liên kết riêng tư, bị giới hạn hoặc không cho phép nhúng).');
           }
         });
       } catch {
@@ -599,7 +778,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       if (this.destroyed || !this.widget || !this.ready) return;
       try {
         const widget = this.widget;
-        if (this.wantsPlay && this.hasPlayedOnce && this.widgetPaused &&
+        if (this.wantsPlay && !this.holding && !this.finished && this.hasPlayedOnce && this.widgetPaused &&
             this.retries < 3 && Date.now() - this.retryAt >= 1000) {
           this.retryAt = Date.now();
           this.retries++;
@@ -614,12 +793,14 @@ export class SoundCloudAdapter implements PlayerAdapter {
         // ignore
       }
       this.reportIfSilent();
+      this.reloadIfDead();
     }, 500);
   }
 
   private applyVolumeToWidget(): void {
     if (!this.widget || !this.ready) return;
-    const pct = Math.round(clamp01(this.volume, DEFAULT_USER_VOLUME) * 100);
+    const muted = !this.settled && this.callbacks.getRoomClockSec !== undefined;
+    const pct = muted ? 0 : Math.round(clamp01(this.volume, DEFAULT_USER_VOLUME) * 100);
     try {
       this.widget.setVolume(pct);
     } catch {
@@ -628,11 +809,19 @@ export class SoundCloudAdapter implements PlayerAdapter {
   }
 
   public async play(): Promise<void> {
-    if (this.destroyed || this.failed) return;
+    if (this.destroyed || this.failed || this.finished) return;
     if (!this.wantsPlay) this.startWaiting(this.currentPositionSec);
     this.wantsPlay = true;
     const audio = this.audio;
     if (audio && this.activeLayer === 'audio') {
+      const startsInSec = -(this.roomClockSec() ?? 0);
+      this.clearLeadTimer();
+      if (startsInSec > 0.05) {
+        this.leadTimer = window.setTimeout(() => {
+          if (this.wantsPlay) void this.play().catch(() => this.callbacks.onAutoplayBlocked?.());
+        }, startsInSec * 1000);
+        return;
+      }
       try {
         await audio.play();
       } catch (error) {
@@ -644,7 +833,10 @@ export class SoundCloudAdapter implements PlayerAdapter {
     }
     if (this.widget && this.ready) {
       this.applyVolumeToWidget();
+      if (this.holding) return;
+      if (!this.playedAt) this.playedAt = Date.now();
       try {
+        this.aimAtRoom();
         this.watchAutoplay(this.widget);
         this.widget.play();
       } catch {
@@ -653,9 +845,28 @@ export class SoundCloudAdapter implements PlayerAdapter {
     }
   }
 
+  /** The first sound comes seconds after play(): load the part the room will have reached by then. */
+  private aimAtRoom(): void {
+    const roomSec = this.roomClockSec();
+    if (this.heardOnce || this.primed || roomSec === null) return;
+    this.primed = true;
+    const startSec = roomSec + EXPECTED_LOAD_SEC < 1.5 ? 0 : roomSec + EXPECTED_LOAD_SEC;
+    if (this.durationSec > 0 && startSec >= this.durationSec) return;
+    if (Math.abs(startSec - this.currentPositionSec) > 0.5) this.seekTo(startSec);
+  }
+
+  private clearLeadTimer(): void {
+    if (this.leadTimer !== null) window.clearTimeout(this.leadTimer);
+    this.leadTimer = null;
+  }
+
   public pause(): void {
     if (this.destroyed) return;
     this.clearAutoplayTimer();
+    this.clearLeadTimer();
+    this.cancelHold();
+    this.primed = false;
+    this.playedAt = 0;
     this.wantsPlay = false;
     this.audio?.pause();
     this.widgetPaused = true;
@@ -683,14 +894,20 @@ export class SoundCloudAdapter implements PlayerAdapter {
     }
     if (this.widget && this.ready) {
       try {
-        this.widget.seekTo(Math.round(targetSec * 1000));
+        this.finished = false;
         this.sampleAt = Date.now();
         this.currentPositionSec = targetSec;
         this.seekedToSec = targetSec;
+        this.seekPending = this.heardOnce;
         if (this.heardOnce) this.startWaiting(targetSec);
         else this.anchorSec = targetSec;
+        this.widget.seekTo(Math.round(targetSec * 1000));
         if (!this.hasPlayedOnce) this.postPlaySeekSec = targetSec > 0 ? targetSec : null;
         this.pendingSeekSec = null;
+        if (this.holding) {
+          this.cancelHold();
+          this.widget.play();
+        }
       } catch {
         this.pendingSeekSec = targetSec;
       }
@@ -746,6 +963,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       return;
     }
     if (!this.widget || !this.ready) return;
+    if (!this.settled && this.callbacks.getRoomClockSec) return; // Still muted: it gets this volume when it starts.
 
     const pct = Math.round(this.volume * 100);
     try {
@@ -782,6 +1000,9 @@ export class SoundCloudAdapter implements PlayerAdapter {
 
   private cleanupWidget(): void {
     this.clearAutoplayTimer();
+    this.cancelHold();
+    if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
+    this.reloadTimer = null;
     this.settleLoad?.();
     if (this.pollTimer !== null) {
       window.clearInterval(this.pollTimer);
@@ -811,6 +1032,8 @@ export class SoundCloudAdapter implements PlayerAdapter {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    window.removeEventListener('online', this.onOnline);
+    this.clearLeadTimer();
     this.cleanupDirectAudio();
     this.activeLayer = 'none';
     this.wantsPlay = false;

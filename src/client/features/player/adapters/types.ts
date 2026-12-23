@@ -11,6 +11,8 @@ export interface PlayerAdapterCallbacks {
   /** Media really started producing sound after an autoplay block (e.g. user tapped the video). */
   onAutoplayResumed?: () => void;
   onProxyRetry?: (proxiedUrl: string) => void;
+  /** Where the room is right now (negative: starts in that many seconds); null when not playing. */
+  getRoomClockSec?: () => number | null;
 }
 
 export type PlaybackLayer = 'none' | 'audio' | 'iframe';
@@ -20,8 +22,10 @@ export interface PlayerAdapter {
   isPaused?(): boolean;
   /** Loading after play/seek: silent, but not drifting. */
   isBuffering?(): boolean;
-  /** Seconds of silence one seek costs, for sources that must reload to seek. */
-  getSeekLatencySec?(): number;
+  /** How far behind the room this source may stay before a resync is worth its silence. */
+  getResyncToleranceSec?(): number;
+  /** Rejoin the room at once, for sources that must load again to seek. */
+  resync?(): void;
   readonly kind: TrackSourceType | 'html5';
   load(track: TrackItem, startPositionSec?: number): Promise<void>;
   play(): Promise<void>;

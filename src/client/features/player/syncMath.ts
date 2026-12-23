@@ -79,6 +79,16 @@ export function computeTargetPositionSec(
   clockOffsetMs: number,
   nowMs = Date.now()
 ): number {
+  return computeRoomClockSec(playback, clockOffsetMs, nowMs, 0);
+}
+
+/** Same clock, but below the start position while the room still waits for the track to start. */
+export function computeRoomClockSec(
+  playback: PlaybackState | null | undefined,
+  clockOffsetMs: number,
+  nowMs = Date.now(),
+  minElapsedSec = -Infinity
+): number {
   if (!playback || !playback.currentTrack) {
     return 0;
   }
@@ -108,7 +118,7 @@ export function computeTargetPositionSec(
 
   const estimatedServerNowMs = nowMs + safeOffsetMs;
   const elapsedSec =
-    Math.max(0, (estimatedServerNowMs - anchorTimestampMs) / 1000) * safeRate;
+    Math.max(minElapsedSec, (estimatedServerNowMs - anchorTimestampMs) / 1000) * safeRate;
 
   return basePositionSec + elapsedSec;
 }

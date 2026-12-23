@@ -25,6 +25,7 @@ import { useSleepTimer } from '../sleep-timer/index.js';
 import {
   clamp01,
   computeEffectiveVolume,
+  computeRoomClockSec,
   computeTargetPositionSec,
   DEFAULT_USER_VOLUME,
   DRIFT_CHECK_INTERVAL_MS,
@@ -95,6 +96,8 @@ export interface UseSyncedPlaybackResult {
   autoplayBlocked: boolean;
   resyncFlash: boolean;
   adapterError: string | null;
+  /** The room plays, but this listener's song is still loading. */
+  isPreparing: boolean;
   retryPlayback: () => void;
   setUserVolume: (nextVolume: number) => void;
   toggleMute: () => void;
@@ -136,6 +139,7 @@ export function useSyncedPlayback({
   const [autoplayBlocked, setAutoplayBlocked] = useState<boolean>(false);
   const [resyncFlash, setResyncFlash] = useState<boolean>(false);
   const [adapterError, setAdapterError] = useState<string | null>(null);
+  const [isPreparing, setIsPreparing] = useState<boolean>(false);
   const adapterErrorRef = useRef<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const updateAdapterError = useCallback((message: string | null) => {
@@ -260,25 +264,23 @@ export function useSyncedPlayback({
     const check = evaluateDriftCorrection(
       localSec,
       targetSec,
-      seekOnly ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : PERIODIC_DRIFT_THRESHOLD_SEC,
+      seekOnly ? adapter.getResyncToleranceSec?.() ?? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : PERIODIC_DRIFT_THRESHOLD_SEC,
       appliedPlaybackRateRef.current,
       baseRate
     );
 
     if (check.tier !== 'seek') widgetResync.current = { count: 0, at: -Infinity };
     if (check.tier === 'seek') {
-      let seekToSec = check.seekTargetSec;
       if (seekOnly) {
         // On a slow connection, hearing the song matters more than matching the room to the second.
         const { count, at } = widgetResync.current;
         if (now - at < Math.min(60_000, 5000 * 2 ** (count - 1))) return;
         widgetResync.current = { count: count + 1, at: now };
-        seekToSec += adapter.getSeekLatencySec?.() ?? 0;
-        if (dur > 0) seekToSec = Math.min(seekToSec, Math.max(0, dur - 1));
       }
       resetAppliedPlaybackRate(adapter, baseRate);
-      adapter.seekTo(seekToSec);
-      setLocalPositionSec(seekToSec);
+      if (seekOnly && adapter.resync) adapter.resync();
+      else adapter.seekTo(check.seekTargetSec);
+      setLocalPositionSec(check.seekTargetSec);
       triggerResyncFlash();
     } else if (check.tier === 'rate') {
       if (Math.abs(appliedPlaybackRateRef.current - check.playbackRate) > 0.0005) {
@@ -488,6 +490,10 @@ export function useSyncedPlayback({
             }
           },
           onLayerChange: setActivePlaybackLayer,
+          getRoomClockSec: () => {
+            const pb = playbackRef.current;
+            return pb?.currentTrack && pb.isPlaying ? computeRoomClockSec(pb, clockOffsetRef.current) : null;
+          },
           onTimeUpdate: (pos) => {
             if (adapterErrorRef.current !== null) {
               if (pos <= 0 || !playbackRef.current?.isPlaying) return;
@@ -605,8 +611,9 @@ export function useSyncedPlayback({
 
     if (track.sourceType !== 'tab-stream') {
       const localSec = existingAdapter.getCurrentTime();
-      const allowedSec = isSeekOnlyWidget(existingAdapter)
-        ? NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC : TRANSITION_SEEK_THRESHOLD_SEC;
+      // While it loads, the widget already aims ahead of the room and lines up by itself.
+      const allowedSec = !isSeekOnlyWidget(existingAdapter) ? TRANSITION_SEEK_THRESHOLD_SEC
+        : NO_RATE_IFRAME_DRIFT_THRESHOLD_SEC * (existingAdapter.isBuffering?.() ? 2.5 : 1);
       if (shouldSeekOnTransition(localSec, initialTargetSec, allowedSec)) {
         resetAppliedPlaybackRate(existingAdapter, activeBaseRate);
         existingAdapter.seekTo(initialTargetSec);
@@ -708,6 +715,8 @@ export function useSyncedPlayback({
       if (adapterErrorRef.current !== null) return;
       const pb = playbackRef.current;
       const adapter = adapterRef.current;
+      setIsPreparing(Boolean(pb?.isPlaying && pb.currentTrack?.sourceType === 'soundcloud' && !autoplayBlockedRef.current &&
+        (isLoadingTrackRef.current || adapter?.isBuffering?.())));
       if (!pb || !pb.currentTrack) return;
       if (Date.now() - lastUserSeekAtMsRef.current < 250) return;
 
@@ -913,6 +922,7 @@ export function useSyncedPlayback({
     autoplayBlocked,
     resyncFlash,
     adapterError,
+    isPreparing,
     retryPlayback,
     setUserVolume,
     toggleMute,

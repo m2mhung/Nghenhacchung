@@ -76,6 +76,8 @@ it('interpolates widget samples and retries only unexpected pauses', async () =>
   await adapter.load(track);
   await adapter.play();
   events.play();
+  events.progress({currentPosition: 19900});
+  vi.advanceTimersByTime(100);
   events.progress({currentPosition: 20000});
   vi.advanceTimersByTime(400);
   expect(adapter.getCurrentTime()).toBeCloseTo(20.4);

@@ -86,6 +86,7 @@ import type {
   WhiteboardStickyElement,
 } from '../../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../../shared/types.js';
+import { trackStartsAtMs } from '../../shared/playbackStart.js';
 import {
   P2P_AUDIO_SCHEME,
   P2PFileShareController,
@@ -2479,7 +2480,7 @@ export class P2PRoomCoordinator {
         currentTrack: track,
         isPlaying: true,
         positionSec: 0,
-        updatedAtServerMs: now,
+        updatedAtServerMs: trackStartsAtMs(track, now, this.state.playback.currentTrack),
         playbackRate: 1,
         controllerName: addedBy,
         lastAction: `${addedBy} đang phát "${track.title}"`,
@@ -2525,7 +2526,7 @@ export class P2PRoomCoordinator {
       currentTrack: selected,
       isPlaying: true,
       positionSec: 0,
-      updatedAtServerMs: now,
+      updatedAtServerMs: trackStartsAtMs(selected, now, this.state.playback.currentTrack),
       playbackRate: 1,
       controllerName: actor,
       lastAction: `${actor} đã chọn phát "${selected.title}"`,
@@ -2549,7 +2550,7 @@ export class P2PRoomCoordinator {
         currentTrack: next,
         isPlaying: true,
         positionSec: 0,
-        updatedAtServerMs: now,
+        updatedAtServerMs: trackStartsAtMs(next, now, this.state.playback.currentTrack),
         playbackRate: 1,
         controllerName: actor,
         lastAction: `${actor} bắt đầu phát "${next.title}"`,
@@ -3244,7 +3245,7 @@ export class P2PRoomCoordinator {
         currentTrack: next,
         isPlaying: true,
         positionSec: 0,
-        updatedAtServerMs: now,
+        updatedAtServerMs: trackStartsAtMs(next, now, this.state.playback.currentTrack),
         playbackRate: 1,
         controllerName,
         lastAction: `${actionLabel}: "${next.title}"`,
@@ -3466,7 +3467,8 @@ export function createP2PSocketAdapter(
         !track || track.sourceType === 'tab-stream' || !duration ||
         !Number.isFinite(duration) || duration < 0) return;
 
-    const remaining = Math.max(0, duration - computeLivePositionSec(playback, nowFn()));
+    const untilStart = Math.max(0, playback.updatedAtServerMs - nowFn()) / 1000;
+    const remaining = Math.max(0, duration - computeLivePositionSec(playback, nowFn())) + untilStart;
     const rate = Math.max(0.25, playback.playbackRate || 1);
     const delay = Math.max(50, Math.round(remaining * 1000 / rate + (options.autoAdvanceGraceMs ?? 1500)));
     const timer = setTimeout(() => {

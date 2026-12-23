@@ -53,6 +53,7 @@ import type {
   WhiteboardStickyElement,
 } from '../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../shared/types.js';
+import { trackStartsAtMs } from '../shared/playbackStart.js';
 
 const MAX_CHAT_HISTORY = 100;
 const MAX_CHAT_TEXT_LENGTH = 1000;
@@ -153,7 +154,8 @@ export class RoomStore {
         !track || track.sourceType === 'tab-stream' || !duration ||
         !Number.isFinite(duration) || duration < 0) return;
 
-    const remaining = Math.max(0, duration - computeLivePositionSec(playback));
+    const untilStart = Math.max(0, playback.updatedAtServerMs - Date.now()) / 1000;
+    const remaining = Math.max(0, duration - computeLivePositionSec(playback)) + untilStart;
     const rate = Math.max(0.25, playback.playbackRate || 1);
     const delay = Math.max(50, Math.round(remaining * 1000 / rate + (this.options.autoAdvanceGraceMs ?? 1500)));
     const timer = setTimeout(() => {
@@ -583,7 +585,7 @@ export class RoomStore {
         currentTrack: track,
         isPlaying: true,
         positionSec: 0,
-        updatedAtServerMs: now,
+        updatedAtServerMs: trackStartsAtMs(track, now, room.playback.currentTrack),
         playbackRate: 1,
         controllerName: addedBy,
         lastAction: `${addedBy} đang phát "${track.title}"`,
@@ -643,7 +645,7 @@ export class RoomStore {
       currentTrack: selected,
       isPlaying: true,
       positionSec: 0,
-      updatedAtServerMs: now,
+      updatedAtServerMs: trackStartsAtMs(selected, now, room.playback.currentTrack),
       playbackRate: 1,
       controllerName: actor,
       lastAction: `${actor} đã chọn phát "${selected.title}"`,
@@ -674,7 +676,7 @@ export class RoomStore {
         currentTrack: next,
         isPlaying: true,
         positionSec: 0,
-        updatedAtServerMs: now,
+        updatedAtServerMs: trackStartsAtMs(next, now, room.playback.currentTrack),
         playbackRate: 1,
         controllerName: actor,
         lastAction: `${actor} bắt đầu phát "${next.title}"`,
@@ -1589,7 +1591,7 @@ export class RoomStore {
         currentTrack: next,
         isPlaying: true,
         positionSec: 0,
-        updatedAtServerMs: now,
+        updatedAtServerMs: trackStartsAtMs(next, now, room.playback.currentTrack),
         playbackRate: 1,
         controllerName,
         lastAction: `${actionLabel}: "${next.title}"`,
@@ -1652,13 +1654,15 @@ export class RoomStore {
   private toSnapshot(room: InternalRoom): RoomSnapshot {
     const now = Date.now();
     const livePos = room.playback.currentTrack ? computeLivePositionSec(room.playback, now) : 0;
+    // A track that has not started yet keeps its start time.
+    const anchorMs = room.playback.isPlaying ? Math.max(now, room.playback.updatedAtServerMs) : now;
     const livePlayback: PlaybackState = room.playback.currentTrack
       ? {
           ...this.clonePlayback(room.playback),
           positionSec: livePos,
-          updatedAtServerMs: now,
+          updatedAtServerMs: anchorMs,
           anchorPositionSec: livePos,
-          anchorTimestampMs: now,
+          anchorTimestampMs: anchorMs,
         }
       : this.clonePlayback(room.playback);
 

@@ -21,6 +21,9 @@ const test = base.extend<{ runtimeErrors: void }>({
       // The live widget attempts to draw a waveform for its hidden iframe.
       if (error.stack?.includes('https://widget.sndcdn.com/') &&
           error.message === "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0.") return;
+      // Pausing while the widget downloads (the wait for the shared start) makes it cancel its own request.
+      if (error.stack?.includes('https://widget.sndcdn.com/') && error.stack.includes('onCancel') &&
+          error.message === 'signal is aborted without reason') return;
       errors.push(error.stack ?? error.message);
     });
     page.on('console', (message) => {

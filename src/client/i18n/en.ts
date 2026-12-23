@@ -838,6 +838,7 @@ export const EN: Record<string, string> = {
     'This SoundCloud track is copy-protected and this browser cannot decrypt it, so there is no sound. Open the room in Chrome, Edge or Safari, or turn on protected content (DRM) in the browser settings.',
   'SoundCloud không phát ra tiếng bài này sau nhiều lần thử. Hãy bấm thử lại, kiểm tra mạng hoặc chọn bài khác.':
     'SoundCloud produced no sound for this track after several tries. Try again, check your connection or pick another track.',
+  'Đang tải bài từ SoundCloud…': 'Loading from SoundCloud…',
   'Đã tắt khử ồn': 'Noise suppression off',
   'Mic gốc': 'Unprocessed mic',
   'Vào Voice': 'Join voice',

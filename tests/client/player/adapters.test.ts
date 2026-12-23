@@ -297,7 +297,7 @@ describe('Multi-Source Player Adapters', () => {
       await Promise.resolve();
       adapter.seekTo(7);
       if (failure === 'timeout') {
-        await vi.advanceTimersByTimeAsync(5999);
+        await vi.advanceTimersByTimeAsync(14_999);
         expect(onError).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
       } else {

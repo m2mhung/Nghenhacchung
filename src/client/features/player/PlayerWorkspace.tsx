@@ -110,6 +110,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     isMuted,
     autoplayBlocked,
     adapterError,
+    isPreparing,
     retryPlayback,
     setUserVolume,
     toggleMute,
@@ -724,7 +725,15 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                     {currentTrack.artist ?? getSourceBadgeLabel(currentTrack.sourceType)}
                   </p>
 
-                  {playback?.lastAction && (
+                  {isPreparing && !adapterError ? (
+                    <p
+                      data-testid="soundcloud-loading-note"
+                      role="status"
+                      className="ml-auto shrink-0 whitespace-nowrap text-[11px] text-sky-300"
+                    >
+                      {t('Đang tải bài từ SoundCloud…')}
+                    </p>
+                  ) : playback?.lastAction && (
                     <p
                       data-testid="last-action-note"
                       title={t(playback.lastAction)}
