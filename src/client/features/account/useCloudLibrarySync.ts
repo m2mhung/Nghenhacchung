@@ -1,4 +1,5 @@
 import { useEffect, useState, type MutableRefObject } from 'react';
+import { mergeDuplicateTracks, unionMergedPlays } from '../library/duplicateTracks.js';
 import { MAX_RECENT_HISTORY, mergeLibraryStates } from '../library/libraryStorage.js';
 import type { MusicLibraryState } from '../library/types.js';
 import { useAccount } from './accountStore.js';
@@ -71,14 +72,15 @@ export function reconcileLibraries(a: MusicLibraryState, b: MusicLibraryState): 
           : o.lastPlayedAt === null
             ? t.lastPlayedAt
             : Math.max(t.lastPlayedAt, o.lastPlayedAt),
+      ...unionMergedPlays(t.mergedPlays, o.mergedPlays),
     };
   }
-  return {
+  return mergeDuplicateTracks({
     ...newer,
     savedTracks,
     recentHistory,
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
-  };
+  });
 }
 
 /**

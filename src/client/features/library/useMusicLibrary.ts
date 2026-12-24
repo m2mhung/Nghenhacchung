@@ -19,6 +19,7 @@ import {
   serializeLibraryJson,
   writeLibraryToLocalStorage,
 } from './libraryStorage.js';
+import { mergeDuplicateTracks, resolveTrackKey } from './duplicateTracks.js';
 import type {
   LibraryImportSummary,
   LibraryPlaybackMode,
@@ -40,12 +41,17 @@ function generatePlaylistId(): string {
 }
 
 function buildSavedTrackRecord(
-  input: LibraryTrackInput,
+  given: LibraryTrackInput,
   existing: SavedLibraryTrack | undefined,
   now: number,
   incrementPlay: boolean,
   defaultAddedBy?: string
 ): SavedLibraryTrack | null {
+  // A link that was merged into another copy of the song counts for that copy, which knows the song better.
+  const input: LibraryTrackInput =
+    existing?.mergedPlays && getCanonicalTrackKey(given) in existing.mergedPlays
+      ? { url: existing.url, title: existing.title, addedBy: given.addedBy }
+      : given;
   const url = (input.url ?? '').trim();
   if (!isSafeTrackUrl(url)) return null;
 
@@ -87,6 +93,7 @@ function buildSavedTrackRecord(
     savedAt: existing?.savedAt ?? now,
     playCount: (existing?.playCount ?? 0) + (incrementPlay ? 1 : 0),
     lastPlayedAt: incrementPlay ? now : (existing?.lastPlayedAt ?? null),
+    ...(existing?.mergedPlays ? { mergedPlays: existing.mergedPlays } : {}),
   };
 }
 
@@ -165,7 +172,8 @@ export function useMusicLibrary(): UseMusicLibraryResult {
 
   const cloudPushRef = useRef<((state: MusicLibraryState) => void) | null>(null);
 
-  const commitState = useCallback((rawNextState: MusicLibraryState) => {
+  const commitState = useCallback((changedState: MusicLibraryState) => {
+    const rawNextState = mergeDuplicateTracks(changedState);
     // Every local change carries a fresh timestamp so other signed-in devices know it is newer.
     const nextState =
       rawNextState.updatedAt >= Date.now()
@@ -226,15 +234,15 @@ export function useMusicLibrary(): UseMusicLibraryResult {
 
       if (options?.sessionKey) {
         if (activePlaySessionKeyRef.current === options.sessionKey) {
-          const existingKey = getCanonicalTrackKey(track);
-          return stateRef.current.savedTracks[existingKey] ?? null;
+          const saved = stateRef.current.savedTracks;
+          return saved[resolveTrackKey(saved, getCanonicalTrackKey(track))] ?? null;
         }
         activePlaySessionKeyRef.current = options.sessionKey;
       }
 
       const now = options?.playedAt ?? Date.now();
       const current = stateRef.current;
-      const canonicalKey = getCanonicalTrackKey(track);
+      const canonicalKey = resolveTrackKey(current.savedTracks, getCanonicalTrackKey(track));
       const existing = current.savedTracks[canonicalKey];
       const updatedTrack = buildSavedTrackRecord(track, existing, now, true);
       if (!updatedTrack) return null;
@@ -272,7 +280,7 @@ export function useMusicLibrary(): UseMusicLibraryResult {
       if (!track || typeof track.url !== 'string') return null;
       const now = Date.now();
       const current = stateRef.current;
-      const canonicalKey = getCanonicalTrackKey(track);
+      const canonicalKey = resolveTrackKey(current.savedTracks, getCanonicalTrackKey(track));
       const existing = current.savedTracks[canonicalKey];
       const saved = buildSavedTrackRecord(track, existing, now, false);
       if (!saved) return null;
@@ -303,7 +311,7 @@ export function useMusicLibrary(): UseMusicLibraryResult {
 
       tracks.forEach((item, index) => {
         if (!item || typeof item.url !== 'string') return;
-        const key = getCanonicalTrackKey(item);
+        const key = resolveTrackKey(nextSavedMap, getCanonicalTrackKey(item));
         const existing = nextSavedMap[key];
         const record = buildSavedTrackRecord(
           item,
@@ -425,7 +433,7 @@ export function useMusicLibrary(): UseMusicLibraryResult {
         targetKey = trackOrKey.trim();
         if (!targetKey) return false;
       } else {
-        const key = getCanonicalTrackKey(trackOrKey);
+        const key = resolveTrackKey(nextSavedTracks, getCanonicalTrackKey(trackOrKey));
         const savedRecord = buildSavedTrackRecord(
           trackOrKey,
           nextSavedTracks[key],
@@ -483,7 +491,7 @@ export function useMusicLibrary(): UseMusicLibraryResult {
 
       tracks.forEach((item, idx) => {
         if (!item || typeof item.url !== 'string') return;
-        const key = getCanonicalTrackKey(item);
+        const key = resolveTrackKey(nextSavedTracks, getCanonicalTrackKey(item));
         const savedRecord = buildSavedTrackRecord(
           item,
           nextSavedTracks[key],

@@ -1,4 +1,5 @@
 import type { TrackSourceType } from '../../../shared/types.js';
+import { mergeDuplicateTracks, unionMergedPlays } from './duplicateTracks.js';
 import type {
   LibraryExportEnvelope,
   LibraryImportSummary,
@@ -223,6 +224,13 @@ export function sanitizeSavedTrack(
     typeof obj.lastPlayedAt === 'number' && Number.isFinite(obj.lastPlayedAt) && obj.lastPlayedAt > 0
       ? obj.lastPlayedAt
       : null;
+  const mergedPlays =
+    obj.mergedPlays && typeof obj.mergedPlays === 'object' && !Array.isArray(obj.mergedPlays)
+      ? Object.fromEntries(
+          Object.entries(obj.mergedPlays as Record<string, unknown>)
+            .filter((pair): pair is [string, number] => typeof pair[1] === 'number' && Number.isFinite(pair[1]) && pair[1] >= 0)
+        )
+      : {};
 
   return {
     trackKey,
@@ -237,6 +245,7 @@ export function sanitizeSavedTrack(
     savedAt,
     playCount,
     lastPlayedAt,
+    ...(Object.keys(mergedPlays).length > 0 ? { mergedPlays } : {}),
   };
 }
 
@@ -451,6 +460,7 @@ export function mergeLibraryStates(
       savedAt: Math.min(existing.savedAt, incTrack.savedAt),
       playCount: mergedPlayCount,
       lastPlayedAt: mergedLastPlayedAt,
+      ...unionMergedPlays(existing.mergedPlays, incTrack.mergedPlays),
     };
   }
 
@@ -494,13 +504,22 @@ export function mergeLibraryStates(
   const newerPlaybackMode =
     incoming.updatedAt > base.updatedAt ? incoming.playbackMode : base.playbackMode;
 
-  return {
+  return mergeDuplicateTracks({
     savedTracks: mergedTracks,
     playlists: dedupePlaylists(Array.from(playlistMap.values())),
     recentHistory: mergedHistory,
     playbackMode: newerPlaybackMode,
     updatedAt: Math.max(base.updatedAt, incoming.updatedAt, Date.now()),
-  };
+  });
+}
+
+/**
+ * Only for this device's own copy. A library from elsewhere is joined with ours first, because ours
+ * knows which plays were counted already.
+ */
+function readOwnState(raw: unknown): MusicLibraryState | null {
+  const state = sanitizeLibraryState(raw);
+  return state && mergeDuplicateTracks(state);
 }
 
 export function readLibraryFromLocalStorage(): MusicLibraryState | null {
@@ -509,7 +528,7 @@ export function readLibraryFromLocalStorage(): MusicLibraryState | null {
     const raw = window.localStorage.getItem(LIBRARY_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    return sanitizeLibraryState(parsed);
+    return readOwnState(parsed);
   } catch {
     return null;
   }
@@ -565,7 +584,7 @@ export async function readLibraryFromIndexedDB(): Promise<MusicLibraryState | nu
       const getReq = store.get(LIBRARY_STORAGE_KEY);
 
       getReq.onsuccess = () => {
-        const sanitized = sanitizeLibraryState(getReq.result);
+        const sanitized = readOwnState(getReq.result);
         try {
           db.close();
         } catch {

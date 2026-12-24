@@ -28,6 +28,7 @@ import {
   formatPlayCountBadge,
   getCanonicalTrackKey,
 } from './libraryStorage.js';
+import { resolveTrackKey } from './duplicateTracks.js';
 import type {
   LibraryPlaybackMode,
   LibraryTrackInput,
@@ -213,7 +214,7 @@ function LibraryPanelView({
 
   const isCurrentTrackSaved = useMemo(() => {
     if (!currentTrack || currentTrack.sourceType === 'tab-stream') return false;
-    const key = getCanonicalTrackKey(currentTrack);
+    const key = resolveTrackKey(library.savedTracksByKey, getCanonicalTrackKey(currentTrack));
     return Boolean(library.savedTracksByKey[key]);
   }, [currentTrack, library.savedTracksByKey]);
 

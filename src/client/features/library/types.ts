@@ -32,6 +32,8 @@ export interface SavedLibraryTrack {
   savedAt: number;
   playCount: number;
   lastPlayedAt: number | null;
+  /** Copies of this song that were merged into it: their keys and the plays each one added to `playCount`. */
+  mergedPlays?: Record<string, number>;
 }
 
 export interface SavedPlaylist {
