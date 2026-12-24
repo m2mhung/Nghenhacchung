@@ -1,8 +1,8 @@
 import { type RefObject, useLayoutEffect, useState } from 'react';
 
-/** Room for the heading and about two songs: with less, the queue is easier to use below the card. */
-const MIN_HEIGHT_PX = 150;
-const MIN_WIDTH_PX = 300;
+/** Room for the heading and one and a half songs: with less, the queue is easier to use below the card. */
+const MIN_HEIGHT_PX = 130;
+const MIN_WIDTH_PX = 260;
 const GAPS_PX = 20;
 
 /**

@@ -41,6 +41,7 @@ import {
   resolveEffectiveParticipantRole,
 } from './syncMath.js';
 import { QueueList } from './QueueList.js';
+import { QueueSuggestions } from './QueueSuggestions.js';
 import { SeekBar } from './SeekBar.js';
 import { useSleepTimer } from '../sleep-timer/index.js';
 import { useQueueBesideVideo } from './useQueueBesideVideo.js';
@@ -51,9 +52,17 @@ export interface PlayerWorkspaceProps {
   adapterFactory?: AdapterFactory;
 }
 
+/** With fewer songs than this, the queue beside the video also offers some to add. */
+const SUGGEST_BELOW = 5;
+
 interface FeedbackNotice {
   kind: 'info' | 'error';
   text: string;
+}
+
+/** "Lan is playing "Song"" right under the title "Song" only needs its first half. */
+function withoutTitle(note: string, title: string): string {
+  return note.replace(`: "${title}"`, '').replace(` "${title}"`, '');
 }
 
 export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): React.ReactElement {
@@ -581,7 +590,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     const settle = (ok: boolean, error?: string) => {
       window.clearTimeout(timer);
       // A room kept by an older version of the app does not know this request.
-      if (!ok) setFeedback({ kind: 'error', text: error ?? 'Chưa đổi được thứ tự. Chủ phòng cần tải lại trang để dùng bản mới.' });
+      if (!ok) showNotice('error', error ?? 'Chưa đổi được thứ tự. Chủ phòng cần tải lại trang để dùng bản mới.');
       resolve(ok);
     };
     const timer = window.setTimeout(() => settle(false), 5000);
@@ -609,6 +618,21 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const volumePercent = isMuted ? 0 : Math.round(userVolume * 100);
   const isDucked = audioDuckingFactor < 0.99;
 
+  const queueList = queue.length === 0 ? (
+    <div data-testid="track-queue-list" className={queueBesideVideo ? 'px-1 pt-1' : 'min-w-0 flex-1 basis-60'}>
+      <p className="text-xs text-slate-400">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
+    </div>
+  ) : (
+    <QueueList
+      queue={queue}
+      canControl={canControl}
+      bare={queueBesideVideo}
+      onPlay={handlePlayQueuedTrack}
+      onRemove={handleRemoveQueuedTrack}
+      onMove={handleMoveQueuedTrack}
+    />
+  );
+
   const renderQueue = () => (
     <section
       data-testid="queue-section"
@@ -624,27 +648,22 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
       <h3 className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-slate-200">
         <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
 
-      {queue.length === 0 ? (
+      {queueBesideVideo ? (
         <div
-          data-testid="track-queue-list"
-          className={
-            queueBesideVideo
-              ? 'flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed border-slate-800 px-6 text-center'
-              : 'min-w-0 flex-1 basis-60'
-          }
+          data-testid="queue-scroll"
+          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain rounded-xl border border-slate-800/80 bg-slate-950/50 p-1.5 [scrollbar-width:thin]"
         >
-          <p className="text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
+          {queueList}
+          {canControl && queue.length < SUGGEST_BELOW && (
+            <QueueSuggestions
+              savedTracks={library.savedTracks}
+              currentTrack={currentTrack}
+              queue={queue}
+              onAdd={handleQueueLibraryTrack}
+            />
+          )}
         </div>
-      ) : (
-        <QueueList
-          queue={queue}
-          canControl={canControl}
-          fill={queueBesideVideo}
-          onPlay={handlePlayQueuedTrack}
-          onRemove={handleRemoveQueuedTrack}
-          onMove={handleMoveQueuedTrack}
-        />
-      )}
+      ) : queueList}
     </section>
   );
 
@@ -720,9 +739,9 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                   <span
                     data-testid="now-playing-added-by"
                     className="min-w-0 shrink truncate rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200"
-                    title={formatChosenByBadge(currentTrack.addedBy)}
+                    title={t(formatChosenByBadge(currentTrack.addedBy))}
                   >
-                    {formatChosenByBadge(currentTrack.addedBy)}
+                    {t(formatChosenByBadge(currentTrack.addedBy))}
                   </span>
                   {backgroundLayer !== 'none' && (canToggleBackgroundAudio ? (
                     <button
@@ -791,7 +810,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                       title={t(playback.lastAction)}
                       className="ml-auto min-w-0 truncate text-[11px] text-slate-400 max-sm:hidden"
                     >
-                      {t(playback.lastAction)}
+                      {withoutTitle(t(playback.lastAction), currentTrack.title)}
                     </p>
                   )}
                   {/* On this row it adds no height, so the card does not jump each time someone talks. */}

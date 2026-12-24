@@ -422,7 +422,7 @@ export const EN: Record<string, string> = {
     'Move all your saved songs, playlists and play stats to another device.',
   'Xuất JSON': 'Export JSON',
   'Nhập JSON': 'Import JSON',
-  'Đã nghe {0} lần': 'Played {0} times',
+  'Đã nghe {0} lần': 'Played {0}×',
   'Bản nhạc không tên': 'Untitled track',
   'Bản nhạc âm thanh': 'Audio track',
   'Nhạc mẫu': 'Sample music',
@@ -843,6 +843,8 @@ export const EN: Record<string, string> = {
   'Kéo để đổi thứ tự (hoặc dùng phím mũi tên lên, xuống)': 'Drag to reorder (or use the up and down arrow keys)',
   'Chưa đổi được thứ tự. Chủ phòng cần tải lại trang để dùng bản mới.':
     'The order was not changed. The room host needs to reload the page to get the new version.',
+  'Thêm nhanh bài bạn hay nghe': 'Quick add: your most played',
+  'Phiên bản ứng dụng': 'App version',
   'Đang tải bài từ SoundCloud…': 'Loading from SoundCloud…',
   'Đã tắt khử ồn': 'Noise suppression off',
   'Mic gốc': 'Unprocessed mic',

@@ -894,6 +894,8 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     expect(titleEls).toHaveLength(1);
     expect(titleEls[0]).toHaveClass('line-clamp-2', 'break-words');
     expect(titleEls[0]).not.toHaveClass('truncate');
+    // The note under the title does not say the title again.
+    expect(screen.getByTestId('last-action-note')).toHaveTextContent(/^Minh đang phát$/);
 
     const metadataBox = screen.getByTestId('now-playing-metadata');
     expect(metadataBox).toHaveClass('w-full', 'max-w-full', 'min-w-0');

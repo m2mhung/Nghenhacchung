@@ -95,6 +95,23 @@ test('puts the queue beside a big video and back below it when there is no room'
   await expect(page.getByTestId('source-badge')).toHaveText('YouTube');
   const card = page.getByTestId('now-playing-card');
   await expect(card.getByTestId('track-queue-list')).toBeVisible();
+
+  // Wherever the divider is, nothing big stays empty beside the video.
+  const holes = () => page.evaluate(() => {
+    const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+    const [video, title, controls, queue] = [rect('[data-testid=player-adapter-stage]')!, rect('.nnc-np-info')!, rect('.nnc-np-controls')!, rect('.nnc-np-queue')];
+    const end = queue ? queue.bottom : controls.bottom;
+    return { title: title.top - video.top, middle: controls.top - title.bottom, end: video.bottom - end };
+  });
+  for (const share of [0.4, 0.46, 0.55, 0.78, 0.6]) {
+    const divider = (await page.getByTestId('room-splitter').boundingBox())!;
+    await page.mouse.move(divider.x + divider.width / 2, divider.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(2560 * share, divider.y + 300, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => { const gaps = await holes(); return gaps.middle <= 16 && Math.max(gaps.title, gaps.end) <= 80; }, { message: `divider at ${share}` }).toBe(true);
+  }
+
   const songs = ['lofi-chieu-cuoi-tuan', 'dem-mua-sai-gon', 'song-bien-hoang-hon'];
   for (let i = 0; i < 9; i++) {
     await page.getByTestId('music-url-input').fill(`${socketUrl}/demo-tracks/${songs[i % 3]}.wav?n=${i}`);
@@ -102,7 +119,7 @@ test('puts the queue beside a big video and back below it when there is no room'
     await expect(page.locator('[data-queue-row]')).toHaveCount(i + 1);
   }
   const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
-  const [video, list, controls, all] = [await box('player-adapter-stage'), await box('track-queue-list'),
+  const [video, list, controls, all] = [await box('player-adapter-stage'), await box('queue-scroll'),
     await box('player-transport-row'), await box('now-playing-card')];
   expect(list.x).toBeGreaterThan(video.x + video.width);
   expect(list.y).toBeGreaterThan(controls.y + controls.height);
@@ -116,7 +133,7 @@ test('puts the queue beside a big video and back below it when there is no room'
   await page.mouse.move(first.x + 30, first.y + 8);
   await page.mouse.down();
   await page.mouse.move(first.x + 30, list.y + list.height - 6, { steps: 8 });
-  await expect.poll(() => page.getByTestId('track-queue-list').evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await expect.poll(() => page.getByTestId('queue-scroll').evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
   await page.screenshot({ path: info.outputPath('beside.png') });
   await page.mouse.up();
   await expect.poll(ids).toEqual([...before.slice(1), before[0]]);

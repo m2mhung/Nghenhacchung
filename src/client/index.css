@@ -293,10 +293,15 @@ body {
       --nnc-side-w: 14rem;
       display: grid;
       column-gap: 14px;
+      /* The picture stops at 44% of the height, unless the card is so wide that 26rem are left beside a bigger one. */
       grid-template-columns:
-        min(100% - var(--nnc-side-w) - 14px, var(--nnc-video-h) * 16 / 9)
+        max(
+          min(100% - var(--nnc-side-w) - 14px, var(--nnc-video-h) * 16 / 9),
+          min(100% - 26rem - 14px, 54dvh * 16 / 9)
+        )
         minmax(0, 1fr);
-      grid-template-rows: auto 1fr auto;
+      /* What is left over goes above the title and below the controls, never between them. */
+      grid-template-rows: auto auto auto;
 
       [data-testid='player-error-banner'] {
         grid-area: 1 / 1 / 2 / -1;
@@ -309,11 +314,12 @@ body {
       }
       .nnc-np-info {
         grid-area: 2 / 2;
-        align-self: start;
+        align-self: end;
         min-width: 0;
       }
       .nnc-np-controls {
         grid-area: 3 / 2;
+        align-self: start;
         min-width: 0;
       }
       .nnc-np-byline {

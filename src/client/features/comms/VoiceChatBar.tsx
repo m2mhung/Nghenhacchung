@@ -311,7 +311,7 @@ export function VoiceChatBar({
             className="inline-flex min-h-[38px] sm:min-h-[34px] min-w-0 flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 px-2 py-1.5 sm:px-3 text-xs font-semibold text-white shadow-sm shadow-emerald-500/20 transition hover:from-emerald-400 hover:to-teal-500 disabled:opacity-60"
           >
             <PhoneCall className="h-4 w-4" />
-            <span className="truncate">{isJoining ? t('Đang kết nối micro...') : 'Tham gia Voice Chat'}</span>
+            <span className="truncate">{isJoining ? t('Đang kết nối micro...') : t('Tham gia Voice Chat')}</span>
           </button>
         ) : (
           <>

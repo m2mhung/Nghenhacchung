@@ -622,10 +622,10 @@ function LibraryPanelView({
                             data-testid="play-count-badge"
                             className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200"
                           >
-                            {formatPlayCountBadge(track.playCount)}
+                            {t(formatPlayCountBadge(track.playCount))}
                           </span>
                           <span className="rounded-full border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[10px] text-slate-300 @min-[420px]:@max-[600px]:hidden">
-                            {formatAddedByBadge(track.addedBy)}
+                            {t(formatAddedByBadge(track.addedBy))}
                           </span>
                           {dur && (
                             <span className="text-[10px] text-slate-400">{dur}</span>
@@ -821,7 +821,7 @@ function LibraryPanelView({
                           </p>
                           <p className="truncate text-[11px] text-slate-400">
                             {track.artist ?? t(getSourceLabelVi(track.sourceType))} •{' '}
-                            {formatPlayCountBadge(track.playCount)}
+                            {t(formatPlayCountBadge(track.playCount))}
                           </p>
                         </div>
                       </div>
@@ -966,7 +966,7 @@ function LibraryPanelView({
                             data-testid="play-count-badge"
                             className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200"
                           >
-                            {formatPlayCountBadge(track.playCount)}
+                            {t(formatPlayCountBadge(track.playCount))}
                           </span>
                           <button
                             type="button"
@@ -1007,7 +1007,7 @@ function LibraryPanelView({
                           {item.title}
                         </p>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                          <span>{formatAddedByBadge(item.addedBy)}</span>
+                          <span>{t(formatAddedByBadge(item.addedBy))}</span>
                           {item.artist && <span>• {item.artist}</span>}
                         </div>
                       </div>
