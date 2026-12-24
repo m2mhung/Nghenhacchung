@@ -43,6 +43,7 @@ import {
 import { QueueList } from './QueueList.js';
 import { SeekBar } from './SeekBar.js';
 import { useSleepTimer } from '../sleep-timer/index.js';
+import { useQueueBesideVideo } from './useQueueBesideVideo.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
 
 import { t } from '../../i18n/index.js';
@@ -142,6 +143,8 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const [resolvingBatch, setResolvingBatch] = useState<boolean>(false);
   const [showYouTubeVideo, setShowYouTubeVideo] = useState<boolean>(true);
   const isVideoVisible = isYouTube && showYouTubeVideo;
+  const nowPlayingCardRef = useRef<HTMLDivElement>(null);
+  const queueBesideVideo = useQueueBesideVideo(nowPlayingCardRef, isVideoVisible);
   const [feedback, setFeedback] = useState<FeedbackNotice | null>(null);
 
   const showNotice = useCallback((kind: 'info' | 'error', text: string) => {
@@ -606,6 +609,45 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
   const volumePercent = isMuted ? 0 : Math.round(userVolume * 100);
   const isDucked = audioDuckingFactor < 0.99;
 
+  const renderQueue = () => (
+    <section
+      data-testid="queue-section"
+      aria-label={t('Hàng chờ')}
+      className={
+        queueBesideVideo
+          ? 'absolute inset-0 flex flex-col gap-1.5'
+          : queue.length === 0
+            ? 'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-slate-800/80 bg-slate-950/50 px-3 py-2'
+            : 'space-y-2'
+      }
+    >
+      <h3 className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-slate-200">
+        <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
+
+      {queue.length === 0 ? (
+        <div
+          data-testid="track-queue-list"
+          className={
+            queueBesideVideo
+              ? 'flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed border-slate-800 px-6 text-center'
+              : 'min-w-0 flex-1 basis-60'
+          }
+        >
+          <p className="text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
+        </div>
+      ) : (
+        <QueueList
+          queue={queue}
+          canControl={canControl}
+          fill={queueBesideVideo}
+          onPlay={handlePlayQueuedTrack}
+          onRemove={handleRemoveQueuedTrack}
+          onMove={handleMoveQueuedTrack}
+        />
+      )}
+    </section>
+  );
+
   return (
     <section
       aria-label={t('Không gian phát nhạc đồng bộ')}
@@ -634,8 +676,10 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
         {/* Now Playing Stage Card (spinning vinyl circle removed; top header displays NowPlayingEmblem) */}
         <div
+          ref={nowPlayingCardRef}
           data-testid="now-playing-card"
           data-video={isVideoVisible}
+          data-queue-beside={queueBesideVideo || undefined}
           className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/30 p-2.5"
         >
           {adapterError && (
@@ -901,6 +945,9 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
               </div>
             </div>
           </div>
+
+          {/* Big screens: the queue fills the space the video leaves beside it */}
+          {queueBesideVideo && <div className="nnc-np-queue">{renderQueue()}</div>}
         </div>
       </div>
 
@@ -1021,31 +1068,7 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
           )}
         </div>
 
-        {/* Up Next Queue: a single line until something is queued */}
-        <div
-          className={
-            queue.length === 0
-              ? 'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-slate-800/80 bg-slate-950/50 px-3 py-2'
-              : 'space-y-2'
-          }
-        >
-          <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <ListMusic className="h-4 w-4 text-indigo-400" />{t('Hàng chờ tiếp theo (')}{queue.length}{' '}{t('bài)')}</h3>
-
-          {queue.length === 0 ? (
-            <div data-testid="track-queue-list" className="min-w-0 flex-1 basis-60">
-              <p className="text-xs text-slate-500">{t('Hàng chờ đang trống. Hãy dán thêm link nhạc để tự động phát nối tiếp!')}</p>
-            </div>
-          ) : (
-            <QueueList
-              queue={queue}
-              canControl={canControl}
-              onPlay={handlePlayQueuedTrack}
-              onRemove={handleRemoveQueuedTrack}
-              onMove={handleMoveQueuedTrack}
-            />
-          )}
-        </div>
+        {!queueBesideVideo && renderQueue()}
 
         {/* Persistent Music Library, Custom Playlists (Shuffle/Loop) & Play-Count Stats */}
         <LibraryPanel

@@ -86,6 +86,60 @@ for (const mode of ['socketio', 'p2p'] as const) {
   });
 }
 
+test('puts the queue beside a big video and back below it when there is no room', async ({ page }, info) => {
+  await page.setViewportSize({ width: 2560, height: 1333 });
+  const created = await page.request.post(`${socketUrl}/api/rooms`, { data: { nickname: 'Minh' } });
+  await join(page, `${socketUrl}/${(await created.json()).roomId}`, 'Minh');
+  await page.getByTestId('music-url-input').fill('https://youtu.be/jfKfPfyJRdk');
+  await page.getByTestId('play-now-btn').click();
+  await expect(page.getByTestId('source-badge')).toHaveText('YouTube');
+  const card = page.getByTestId('now-playing-card');
+  await expect(card.getByTestId('track-queue-list')).toBeVisible();
+  const songs = ['lofi-chieu-cuoi-tuan', 'dem-mua-sai-gon', 'song-bien-hoang-hon'];
+  for (let i = 0; i < 9; i++) {
+    await page.getByTestId('music-url-input').fill(`${socketUrl}/demo-tracks/${songs[i % 3]}.wav?n=${i}`);
+    await page.getByTestId('add-queue-btn').click();
+    await expect(page.locator('[data-queue-row]')).toHaveCount(i + 1);
+  }
+  const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+  const [video, list, controls, all] = [await box('player-adapter-stage'), await box('track-queue-list'),
+    await box('player-transport-row'), await box('now-playing-card')];
+  expect(list.x).toBeGreaterThan(video.x + video.width);
+  expect(list.y).toBeGreaterThan(controls.y + controls.height);
+  expect(Math.abs(list.y + list.height - video.y - video.height)).toBeLessThanOrEqual(2);
+  expect(all.height - video.height).toBeLessThan(120); // The queue does not make the card taller.
+
+  // The list scrolls by itself while a song is held at its lower edge.
+  const ids = () => page.locator('[data-queue-row]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')));
+  const before = await ids();
+  const first = (await page.locator('[data-queue-row] p').first().boundingBox())!;
+  await page.mouse.move(first.x + 30, first.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 30, list.y + list.height - 6, { steps: 8 });
+  await expect.poll(() => page.getByTestId('track-queue-list').evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await page.screenshot({ path: info.outputPath('beside.png') });
+  await page.mouse.up();
+  await expect.poll(ids).toEqual([...before.slice(1), before[0]]);
+
+  // The library scrolls with its pane only, and its tabs stay in reach.
+  const lower = page.getByTestId('player-scrollable-lower');
+  await expect(lower.getByTestId('track-queue-list')).toHaveCount(0);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await expect(lower.getByTestId('track-queue-list')).toBeVisible();
+  await expect(card.getByTestId('track-queue-list')).toHaveCount(0);
+  expect(await ids()).toEqual([...before.slice(1), before[0]]);
+  await lower.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await page.getByTestId('saved-tracks-view').evaluate((el) => [...el.querySelectorAll('*')]
+    .filter((child) => /auto|scroll/.test(getComputedStyle(child).overflowY)).length)).toBe(0);
+  await expect(page.getByTestId('library-panel-header')).toBeInViewport();
+
+  // Without the video there is nothing to sit beside.
+  await page.setViewportSize({ width: 2560, height: 1333 });
+  await expect(card.getByTestId('track-queue-list')).toBeVisible();
+  await page.getByTestId('toggle-youtube-video-btn').click();
+  await expect(lower.getByTestId('track-queue-list')).toBeVisible();
+});
+
 test('drags with a finger on the handle and still scrolls on the rest of the row', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();

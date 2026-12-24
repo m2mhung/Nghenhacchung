@@ -309,6 +309,7 @@ body {
       }
       .nnc-np-info {
         grid-area: 2 / 2;
+        align-self: start;
         min-width: 0;
       }
       .nnc-np-controls {
@@ -327,6 +328,19 @@ body {
       }
       [data-testid='skip-next-btn'] {
         min-width: 38px;
+      }
+    }
+    /* Title, controls, then the queue down to the bottom edge of the video. */
+    [data-testid='now-playing-card'][data-video='true'][data-queue-beside] {
+      grid-template-rows: auto auto auto minmax(0, 1fr);
+
+      [data-testid='player-adapter-stage'] {
+        grid-row: 2 / 5;
+      }
+      .nnc-np-queue {
+        grid-area: 4 / 2;
+        position: relative;
+        margin-top: 0.625rem;
       }
     }
   }

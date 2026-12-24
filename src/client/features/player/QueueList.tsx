@@ -7,6 +7,8 @@ import { formatChosenByBadge, formatDurationMmSs, getSourceBadgeLabel } from './
 interface QueueListProps {
   queue: TrackItem[];
   canControl: boolean;
+  /** Fills its parent and scrolls by itself, instead of growing with the queue. */
+  fill?: boolean;
   onPlay: (trackId: string) => void;
   onRemove: (trackId: string) => void;
   /** Resolves to false when the room did not accept the new place. */
@@ -36,13 +38,13 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
 }
 
 function scrollParent(element: HTMLElement): HTMLElement | null {
-  for (let el = element.parentElement; el; el = el.parentElement) {
+  for (let el: HTMLElement | null = element; el; el = el.parentElement) {
     if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
   }
   return document.scrollingElement as HTMLElement | null;
 }
 
-export function QueueList({ queue, canControl, onPlay, onRemove, onMove }: QueueListProps): React.ReactElement {
+export function QueueList({ queue, canControl, fill = false, onPlay, onRemove, onMove }: QueueListProps): React.ReactElement {
   const listRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The new order is shown at once; the room's own list replaces it when it arrives. */
@@ -113,7 +115,8 @@ export function QueueList({ queue, canControl, onPlay, onRemove, onMove }: Queue
     const autoScroll = () => {
       if (scroller) {
         const box = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
-        const speed = clientY < box.top + EDGE_PX ? -10 : clientY > box.bottom - EDGE_PX ? 10 : 0;
+        const edge = Math.min(EDGE_PX, (box.bottom - box.top) / 5);
+        const speed = clientY < box.top + edge ? -10 : clientY > box.bottom - edge ? 10 : 0;
         const before = scroller.scrollTop;
         if (speed) scroller.scrollTop += speed;
         if (scroller.scrollTop !== before) update();
@@ -175,7 +178,9 @@ export function QueueList({ queue, canControl, onPlay, onRemove, onMove }: Queue
       ref={listRef}
       data-testid="track-queue-list"
       style={{ '--nnc-queue-step': `${draggedHeight + 6}px` } as React.CSSProperties}
-      className="flex flex-col gap-1.5 rounded-2xl border border-slate-800/80 bg-slate-950/50 p-2"
+      className={`@container flex flex-col gap-1.5 border border-slate-800/80 bg-slate-950/50 ${
+        fill ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl p-1.5 [scrollbar-width:thin]' : 'rounded-2xl p-2'
+      }`}
     >
       {items.map((item, idx) => {
         const dragged = drag?.id === item.id;
@@ -187,13 +192,13 @@ export function QueueList({ queue, canControl, onPlay, onRemove, onMove }: Queue
             data-dragging={dragged || undefined}
             onPointerDown={(e) => handlePointerDown(e, idx)}
             style={{ transform: shiftOf(idx) }}
-            className={`flex items-center justify-between gap-2 rounded-xl border px-2 py-1.5 sm:gap-3 sm:px-3 ${
+            className={`flex shrink-0 items-center justify-between gap-2 rounded-xl border px-2 py-1.5 @min-[640px]:gap-3 @min-[640px]:px-3 ${
               dragged
                 ? 'relative z-10 cursor-grabbing border-indigo-400 bg-slate-800 shadow-xl shadow-black/40'
                 : `border-slate-800/80 bg-slate-900/80 hover:border-slate-700 ${drag ? 'transition-transform duration-150 motion-reduce:transition-none' : ''}`
             } ${canMove ? 'select-none' : ''} ${canMove && !dragged ? 'sm:cursor-grab' : ''}`}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2 @min-[640px]:gap-3">
               {canMove ? (
                 <button
                   type="button"
@@ -219,14 +224,14 @@ export function QueueList({ queue, canControl, onPlay, onRemove, onMove }: Queue
                 </span>
               )}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-slate-100" title={item.title}>
+                <p className="truncate text-sm font-medium text-slate-100 @max-[440px]:line-clamp-2 @max-[440px]:whitespace-normal" title={item.title}>
                   {item.title}
                 </p>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
                   <span className="rounded border border-slate-700/80 bg-slate-950/70 px-1.5 py-0.2 text-[10px] font-medium text-indigo-300">
                     {getSourceBadgeLabel(item.sourceType)}
                   </span>
-                  {item.artist && <span className="max-sm:hidden">{item.artist}</span>}
+                  {item.artist && <span className="max-w-full truncate @max-[440px]:hidden">{item.artist}</span>}
                   <span
                     data-testid={`queue-added-by-${item.id}`}
                     className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.2 text-[10px] font-medium text-amber-200"
@@ -247,18 +252,18 @@ export function QueueList({ queue, canControl, onPlay, onRemove, onMove }: Queue
                 data-testid={`queue-play-${item.id}`}
                 onClick={() => onPlay(item.id)}
                 title={t('Phát bài này')}
-                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg bg-indigo-600/20 px-2 sm:px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg bg-indigo-600/20 px-2 @min-[640px]:px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/30 transition hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px] sm:min-w-[36px]"
               >
-                <Play className="h-3.5 w-3.5 fill-current sm:h-3 sm:w-3" /><span className="max-sm:sr-only">{t('Phát bài này')}</span></button>
+                <Play className="h-3.5 w-3.5 fill-current sm:h-3 sm:w-3" /><span className="@max-[640px]:sr-only">{t('Phát bài này')}</span></button>
               <button
                 type="button"
                 disabled={!canControl}
                 data-testid={`queue-remove-${item.id}`}
                 onClick={() => onRemove(item.id)}
                 title={t('Xoá')}
-                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-2 sm:px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px]"
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-2 @min-[640px]:px-3 py-1.5 text-xs text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[36px] sm:min-w-[36px]"
               >
-                <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" /><span className="max-sm:sr-only">{t('Xoá')}</span></button>
+                <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" /><span className="@max-[640px]:sr-only">{t('Xoá')}</span></button>
             </div>
           </div>
         );

@@ -440,8 +440,9 @@ function LibraryPanelView({
       aria-label={t('Thư viện nhạc, Playlist và Thống kê lượt nghe')}
       className="min-w-0 rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-950 via-slate-900/95 to-indigo-950/25 p-2.5 shadow-xl sm:p-3.5"
     >
-      {/* One row where the panel is wide enough (title, sync, save, tabs); on phones the tabs take a second row. */}
-      <div className="@container">
+      {/* One row where the panel is wide enough (title, sync, save, tabs); on phones the tabs take a second row.
+          It stays in reach while the songs scroll with the page: the list has no scrollbar of its own. */}
+      <div className="@container sticky top-0 z-10 -mx-2.5 -mt-2.5 rounded-t-2xl bg-slate-950/95 px-2.5 py-2.5 sm:-mx-3.5 sm:-mt-3.5 sm:px-3.5 sm:pt-3.5">
         <div className="flex flex-col gap-2 @min-[480px]:flex-row @min-[480px]:items-center @min-[480px]:gap-3">
           <div data-testid="library-panel-header" className="flex min-w-0 flex-1 flex-nowrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
@@ -583,7 +584,7 @@ function LibraryPanelView({
 
       {/* TAB 1: THƯ VIỆN ĐÃ LƯU */}
       {activeTab === 'saved' && (
-        <div className="@container mt-3 space-y-2.5" data-testid="saved-tracks-view">
+        <div className="@container mt-1 space-y-2.5" data-testid="saved-tracks-view">
           {library.savedTracks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-8 text-center">
               <Music2 className="mx-auto h-7 w-7 text-slate-600" />
@@ -591,7 +592,7 @@ function LibraryPanelView({
               <p className="mt-1 text-xs text-slate-500">{t('Mọi bài nhạc đã phát trong phòng sẽ tự động lưu lại kèm số lần nghe để mở lại bất cứ lúc nào.')}</p>
             </div>
           ) : (
-            <ul className="max-h-[max(20rem,45dvh)] space-y-1.5 overflow-y-auto sm:pr-1">
+            <ul className="grid grid-cols-1 gap-1.5 @min-[1200px]:grid-cols-2">
               {library.savedTracks.map((track) => {
                 const dur = formatDurationShort(track.durationSec);
                 const isMenuOpen = openAddMenuTrackKey === track.trackKey;
