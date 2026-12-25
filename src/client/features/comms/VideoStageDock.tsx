@@ -189,7 +189,7 @@ export function VideoStageDock({ video: v, board }: Props) {
               <button type="button" data-testid="video-fullscreen-btn" aria-pressed={isFullView}
                 className="cursor-pointer rounded-md bg-slate-800 px-2 py-1 text-[11px] font-semibold hover:bg-slate-700 aria-pressed:bg-emerald-700"
                 aria-label={t(isFullView ? 'Thoát toàn màn hình' : 'Toàn màn hình')} onClick={toggleFull}>
-                {isFullView ? '✕ ' + t('Thoát Full') : '⛶ Full'}
+                {isFullView ? '✕ ' + t('Thu nhỏ') : '⛶ Full'}
               </button>
             </div>
           </>}

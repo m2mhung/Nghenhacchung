@@ -629,9 +629,8 @@ export function useMusicLibrary(): UseMusicLibraryResult {
   );
 
   const cycleLoopMode = useCallback((): LoopMode => {
-    const currentLoop = stateRef.current.playbackMode.loopMode;
-    const nextLoop: LoopMode =
-      currentLoop === 'off' ? 'all' : currentLoop === 'all' ? 'one' : 'off';
+    // Repeating one song is the player's own button; a choice saved by an older version still counts.
+    const nextLoop: LoopMode = stateRef.current.playbackMode.loopMode === 'off' ? 'all' : 'off';
     setLoopMode(nextLoop);
     return nextLoop;
   }, [setLoopMode]);

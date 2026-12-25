@@ -98,7 +98,7 @@ export function InstallAppControl({
             <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-slate-300">
               <div className="flex flex-col items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/50 p-2.5 text-center">
                 <Share className="h-4 w-4 text-indigo-400" aria-hidden="true" />
-                <span>1. Chia sẻ (Share ⬆️)</span>
+                <span>{t('1. Chia sẻ (Share ⬆️)')}</span>
               </div>
               <div className="flex flex-col items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/50 p-2.5 text-center">
                 <PlusSquare className="h-4 w-4 text-amber-400" aria-hidden="true" />

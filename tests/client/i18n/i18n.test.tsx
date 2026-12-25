@@ -40,6 +40,21 @@ describe('i18n (Tiếng Việt / English)', () => {
     }
   });
 
+  it('has English for every text passed to t(), character for character', () => {
+    const files = import.meta.glob(['../../../src/client/**/*.{ts,tsx}', '!**/i18n/*'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const vietnamese = /[à-ỹđ]/i;
+    const missing: string[] = [];
+    resetLangForTests('en');
+    for (const [file, source] of Object.entries(files)) {
+      for (const [, single, template] of source.matchAll(/\bt\(\s*(?:'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g)) {
+        const text = (single ?? template.replace(/\$\{[^{}]*\}/g, '7')).replace(/\\'/g, "'");
+        if (vietnamese.test(text) && t(text) === text) missing.push(`${file.split('/').pop()}: ${text}`);
+      }
+    }
+    expect(Object.keys(files).length).toBeGreaterThan(50);
+    expect(missing).toEqual([]);
+  });
+
   it('the switch changes language live, remembers it, and sets <html lang>', async () => {
     const user = userEvent.setup();
     render(

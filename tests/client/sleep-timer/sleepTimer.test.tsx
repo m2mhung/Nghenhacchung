@@ -205,7 +205,7 @@ function createTestRoomContext(
   return { ctx, emitSpy };
 }
 
-describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integration Suite', () => {
+describe('Sleep Timer (Hẹn giờ tắt ứng dụng 🌙) — Unit & Integration Suite', () => {
   beforeEach(() => {
     resetYouTubeLoaderForTests();
     resetPlatformAudioForTests();
@@ -391,7 +391,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     // Sleep shutdown screen is rendered and PlayerWorkspace + RoomContext tree is unmounted
     expect(screen.getByTestId('sleep-shutdown-screen')).toBeInTheDocument();
     expect(
-      screen.getByText('🌙 Đã tự động tắt chương trình theo hẹn giờ')
+      screen.getByText('🌙 Đã tự động tắt ứng dụng theo hẹn giờ')
     ).toBeInTheDocument();
     expect(screen.queryByTestId('sleep-timer-btn')).not.toBeInTheDocument();
 
@@ -541,7 +541,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
     expect(window.location.pathname).toBe('/phong-ngu-ngon');
     expect(window.location.search).toBe('');
 
-    // Click "Mở lại chương trình" -> remounts RoomProvider + App with /phong-ngu-ngon preserved!
+    // Click "Mở lại ứng dụng" -> remounts RoomProvider + App with /phong-ngu-ngon preserved!
     fireEvent.click(screen.getByTestId('wake-from-sleep-btn'));
 
     expect(screen.queryByTestId('sleep-shutdown-screen')).not.toBeInTheDocument();
@@ -776,7 +776,7 @@ describe('Sleep Timer (Hẹn giờ tắt chương trình 🌙) — Unit & Integr
       expect(singletonHost.style.pointerEvents).toBe('none');
       expect(unlockEvents).toEqual([true, false]);
 
-      // 5. Wake from sleep ("Mở lại chương trình") + unlockPlatformAudio() cleanly re-creates and re-primes youtube-direct-audio
+      // 5. Wake from sleep ("Mở lại ứng dụng") + unlockPlatformAudio() cleanly re-creates and re-primes youtube-direct-audio
       ytPlaySpy.mockClear();
       await act(async () => {
         fireEvent.click(screen.getByTestId('wake-from-sleep-btn'));

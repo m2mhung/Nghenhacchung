@@ -23,7 +23,7 @@ export function SharedFileCard({ file, onPinToWhiteboard }: {
     </a>}
     <div className="mt-2 flex flex-wrap items-center gap-2">
       {resolvedUrl ? <a className="inline-flex min-h-11 items-center rounded-lg bg-indigo-600 px-3 font-semibold text-white hover:bg-indigo-700" href={resolvedUrl} download={file.fileName} data-testid="shared-file-download-btn">⬇ {t('Tải về')}</a>
-        : <span role="status">⏳ {t('Đang đồng bộ P2P...')}</span>}
+        : <span role="status">⏳ {t('Đang nhận tệp...')}</span>}
       {onPinToWhiteboard && <button type="button" className="min-h-11 rounded-lg px-2 hover:bg-slate-800" data-testid="shared-file-pin-whiteboard-btn" onClick={() => onPinToWhiteboard(file)}>📌 {t('Ghim thẻ vào Bảng trắng')}</button>}
     </div>
   </article>;

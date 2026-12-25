@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   InviteQrButton,
   buildInviteUrl,
@@ -51,6 +51,11 @@ describe('invite QR (Mã QR vào phòng)', () => {
     await user.click(screen.getByTestId('invite-qr-copy'));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/r-7k2`);
     expect(screen.getByTestId('invite-qr-copy')).toHaveTextContent('Đã sao chép');
+
+    // A browser that refuses must not be reported as copied.
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    await user.click(screen.getByTestId('invite-qr-copy'));
+    expect(screen.getByTestId('invite-qr-copy')).toHaveTextContent('Không thể sao chép');
 
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('invite-qr-dialog')).toBeNull();

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n/index.js';
 import { monitorDirectAudio } from './Html5AudioAdapter.js';
 import {
   acquireSharedUnlockedAudio,
@@ -726,10 +727,10 @@ export class YouTubeAdapter implements PlayerAdapter {
       this.frameMarkerEl.innerHTML =
         '<div style="display:flex;height:100%;width:100%;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;text-align:center;background:radial-gradient(circle at 50% 35%, rgba(99,102,241,0.26), rgba(15,23,42,0.96) 72%);color:#e2e8f0;">' +
         '<div style="display:inline-flex;align-items:center;gap:6px;border-radius:9999px;border:1px solid rgba(129,140,248,0.35);background:rgba(79,70,229,0.18);padding:4px 12px;font-size:11px;font-weight:600;color:#c7d2fe;">' +
-        '🔊 Luồng âm thanh YouTube trực tiếp (iOS / PWA)' +
+        t('🔊 Đang phát phần tiếng của YouTube') +
         '</div>' +
         '<div style="font-size:12px;color:#94a3b8;max-width:280px;line-height:1.45;">' +
-        'Phát tức thì không cần chạm khung YouTube &amp; tiếp tục phát khi chuyển tab hoặc khoá màn hình' +
+        t('Nhạc vẫn phát khi bạn chuyển tab hoặc khoá màn hình') +
         '</div>' +
         '</div>';
     } else {

@@ -24,6 +24,7 @@ import type {
   RoomMeetingNotesState,
 } from '../../../shared/types.js';
 import { t } from '../../i18n/index.js';
+import { copyText } from '../../lib/copyText.js';
 import type { MeetingCaptureControls } from './useMultiSourceMeetingCapture.js';
 import { MeetingCaptureBar } from './MeetingCaptureBar.js';
 
@@ -164,6 +165,7 @@ export function MeetingMinutesModal({
   const [manualNoteText, setManualNoteText] = useState<string>('');
   const [manualNoteError, setManualNoteError] = useState<string | null>(null);
   const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+  const [copyFailed, setCopyFailed] = useState<boolean>(false);
 
   const [confirmingClear, setConfirmingClear] = useState<boolean>(false);
 
@@ -369,38 +371,15 @@ export function MeetingMinutesModal({
       roomName,
     });
 
-    let copiedViaClipboard = false;
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(markdown);
-        copiedViaClipboard = true;
-      }
-    } catch {
-      copiedViaClipboard = false;
-    }
-
-    if (!copiedViaClipboard && typeof document !== 'undefined') {
-      try {
-        const helper = document.createElement('textarea');
-        helper.value = markdown;
-        helper.setAttribute('readonly', 'true');
-        helper.style.position = 'fixed';
-        helper.style.opacity = '0';
-        document.body.appendChild(helper);
-        helper.select();
-        document.execCommand?.('copy');
-        document.body.removeChild(helper);
-      } catch {
-        // ignore fallback copy errors in synthetic environments
-      }
-    }
-
-    setCopiedFeedback(true);
+    const copied = await copyText(markdown);
+    setCopiedFeedback(copied);
+    setCopyFailed(!copied);
     if (copiedTimerRef.current !== null) {
       window.clearTimeout(copiedTimerRef.current);
     }
     copiedTimerRef.current = window.setTimeout(() => {
       setCopiedFeedback(false);
+      setCopyFailed(false);
       copiedTimerRef.current = null;
     }, 2400);
   };
@@ -659,7 +638,7 @@ export function MeetingMinutesModal({
                   <span>{t('Đã sao chép!')}</span>
                 </span>
               ) : (
-                <span>{t('📋 Sao chép Markdown')}</span>
+                <span>{t(copyFailed ? 'Không thể sao chép' : '📋 Sao chép Markdown')}</span>
               )}
             </button>
 

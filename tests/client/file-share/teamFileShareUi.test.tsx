@@ -65,7 +65,7 @@ it.each(['file', 'audio'])('waits for P2P %s chunks before enabling preview and 
   window.__nncResolveP2PFileUrl = () => url;
   window.__nncResolveP2PAudioUrl = canonical => canonical;
   render(chat({ ...image, url: 'p2p-' + kind + '://r/photo.png' }));
-  screen.getByText(/Đang đồng bộ P2P/);
+  screen.getByText(/Đang nhận tệp/);
   expect(screen.queryByTestId('shared-file-download-btn')).toBeNull();
   url = 'blob:photo';
   act(() => { window.dispatchEvent(new Event('nnc:p2p-file-ready')); });

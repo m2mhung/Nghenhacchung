@@ -223,13 +223,13 @@ export function VoiceChatBar({
                     {t('Đang tự kết nối lại âm thanh...')}
                   </span>
                 ) : connectedCount > 0 ? (
-                  t(` · ${connectedCount} peer đã kết nối`)
+                  ' ' + t(`· đã kết nối ${connectedCount} người`)
                 ) : connectingCount > 0 ? (
-                  t(` · Đang ghép nối (${connectingCount})...`)
+                  ' ' + t(`· Đang ghép nối (${connectingCount})...`)
                 ) : failedCount > 0 || recoveryFailed ? (
-                  t(' · Lỗi kết nối P2P')
+                  ' ' + t('· Lỗi kết nối')
                 ) : (
-                  t(' · Sẵn sàng')
+                  ' ' + t('· Sẵn sàng')
                 )}
               </span>
             </div>

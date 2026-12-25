@@ -31,6 +31,7 @@ import { OPEN_MEETING_MINUTES_MODAL_EVENT } from './features/meeting-notes';
 import { InstallAppControl } from './features/pwa';
 import { InviteQrButton, buildInviteUrl } from './features/invite';
 import { ThemeFx, ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
+import { copyText } from './lib/copyText.js';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
 import { LanguageSwitch, t, useLang } from './i18n/index.js';
@@ -247,6 +248,7 @@ export function App(): React.ReactElement {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedToast, setCopiedToast] = useState<boolean>(false);
+  const [uncopiedLink, setUncopiedLink] = useState<string | null>(null);
   const [utilitiesMenuOpen, setUtilitiesMenuOpen] = useState(false);
   const utilitiesButton = useRef<HTMLButtonElement>(null);
   const utilitiesPanel = useRef<HTMLDivElement>(null);
@@ -460,21 +462,17 @@ export function App(): React.ReactElement {
   const handleCopyInviteLink = async () => {
     if (!activeRoomId) return;
     const inviteUrl = buildInviteUrl(activeRoomId, window.location.origin);
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(inviteUrl);
-      }
-    } catch {
-      // ignore clipboard errors in restricted contexts
-    }
-    setCopiedToast(true);
+    const copied = await copyText(inviteUrl);
+    setCopiedToast(copied);
+    setUncopiedLink(copied ? null : inviteUrl);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setCopiedToast(false);
+      setUncopiedLink(null);
       toastTimerRef.current = null;
-    }, 2600);
+    }, copied ? 2600 : 15_000);
   };
 
   const handleLeaveRoom = () => {
@@ -486,6 +484,7 @@ export function App(): React.ReactElement {
     setRoomCodeInput('');
     setEditingName(false);
     setCopiedToast(false);
+    setUncopiedLink(null);
     leaveRoom();
     updateBrowserRoomUrl(null);
   };
@@ -755,6 +754,16 @@ export function App(): React.ReactElement {
         >
           <Check className="h-4 w-4 text-emerald-400" />
           <span>{t('Đã sao chép link mời!')}</span>
+        </div>
+      )}
+      {uncopiedLink && (
+        <div
+          role="alert"
+          data-testid="copy-invite-failed"
+          className="fixed top-16 right-4 left-4 z-50 rounded-xl border border-amber-500/40 bg-slate-900/95 px-4 py-2.5 text-xs text-amber-200 shadow-xl shadow-black/50 sm:right-6 sm:left-auto"
+        >
+          <p className="font-semibold">{t('Trình duyệt không cho sao chép. Hãy chọn và chép link này:')}</p>
+          <p className="mt-1 break-all text-slate-100 select-all">{uncopiedLink}</p>
         </div>
       )}
 
@@ -1087,7 +1096,7 @@ export function App(): React.ReactElement {
         className="hidden shrink-0 border-t border-slate-900/90 bg-slate-950/60 px-4 py-1.5 text-center text-[11px] text-slate-500 sm:block"
       >
         <span className="inline-flex items-center gap-1.5">
-          <Radio className="h-3 w-3 text-indigo-400" />{t('Nghe Nhạc Chung · Đồng bộ thời gian thực & P2P Voice Lounge')}</span>
+          <Radio className="h-3 w-3 text-indigo-400" />{t('Nghe Nhạc Chung · Cùng nghe, cùng trò chuyện')}</span>
       </footer>
     </div>
   );

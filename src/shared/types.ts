@@ -370,6 +370,8 @@ export interface RoomSnapshot {
   participants: Participant[];
   queue: TrackItem[];
   playback: PlaybackState;
+  /** The whole room hears the current song again and again until someone turns this off. */
+  repeatOne?: boolean;
   sharedFiles?: SharedFileAttachment[];
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
@@ -739,6 +741,10 @@ export interface WhiteboardActionAck {
   error?: string;
 }
 
+export interface PlaybackRepeatPayload {
+  repeatOne: boolean;
+}
+
 export interface ClientToServerEvents {
   'room:join': (payload: RoomJoinPayload, ack?: (res: RoomJoinAck) => void) => void;
   'room:leave': (ack?: (res: { ok: boolean }) => void) => void;
@@ -800,6 +806,10 @@ export interface ClientToServerEvents {
         ]
   ) => void;
   'playback:ended': (payload: PlaybackEndedPayload, ack?: (res: PlaybackEndedAck) => void) => void;
+  'playback:set-repeat': (
+    payload: PlaybackRepeatPayload,
+    ack?: (res: { ok: boolean; repeatOne?: boolean; error?: string }) => void
+  ) => void;
 
   'library:sync': (payload: unknown, ack?: (res: { ok: boolean }) => void) => void;
 
@@ -904,6 +914,8 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  /** Raised on this device only: the way back to the room's host is taking a while. */
+  'room:reconnecting': (payload: { reconnecting: boolean }) => void;
   'room:state': (room: RoomSnapshot) => void;
   'room:participants': (participants: Participant[]) => void;
   'room:control-mode': (payload: RoomControlModeUpdatedPayload) => void;
@@ -912,6 +924,7 @@ export interface ServerToClientEvents {
 
   'queue:updated': (queue: TrackItem[]) => void;
   'playback:updated': (playback: PlaybackState) => void;
+  'playback:repeat': (payload: PlaybackRepeatPayload) => void;
   'library:sync': (payload: unknown) => void;
 
   'file:shared': (payload: { file: SharedFileAttachment; sharedFiles: SharedFileAttachment[]; message: ChatMessage }) => void;

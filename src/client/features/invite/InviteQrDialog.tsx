@@ -4,6 +4,7 @@ import { Check, Copy, QrCode as QrIcon, Share2, X } from 'lucide-react';
 import { QrCode } from './QrCode';
 
 import { t } from '../../i18n/index.js';
+import { copyText } from '../../lib/copyText.js';
 export function buildInviteUrl(roomId: string, origin: string = window.location.origin): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   return `${cleanOrigin}/${encodeURIComponent(roomId)}`;
@@ -50,7 +51,8 @@ export interface InviteQrDialogProps {
 
 export function InviteQrDialog({ roomId, roomName, onClose }: InviteQrDialogProps) {
   const url = buildInviteUrl(roomId);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copied = copyState === 'copied';
   const closeRef = useRef<HTMLButtonElement>(null);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -64,13 +66,8 @@ export function InviteQrDialog({ roomId, roomName, onClose }: InviteQrDialogProp
   }, [onClose]);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard?.writeText(url);
-    } catch {
-      // clipboard may be blocked; the link is still shown for manual copy
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2200);
+    setCopyState((await copyText(url)) ? 'copied' : 'failed');
+    window.setTimeout(() => setCopyState('idle'), 2600);
   };
 
   const share = async () => {
@@ -129,7 +126,7 @@ export function InviteQrDialog({ roomId, roomName, onClose }: InviteQrDialogProp
           >
             {roomId}
           </p>
-          <p className="mt-1 break-all text-[11px] text-slate-500">{url}</p>
+          <p className="mt-1 break-all text-[11px] text-slate-500 select-all">{url}</p>
         </div>
 
         <div className={`mt-4 grid gap-2 ${canShare ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -140,7 +137,7 @@ export function InviteQrDialog({ roomId, roomName, onClose }: InviteQrDialogProp
             className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 text-sm font-medium text-slate-100 transition hover:bg-slate-700"
           >
             {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-            {copied ? t('Đã sao chép') : 'Sao chép link'}
+            {t(copied ? 'Đã sao chép' : copyState === 'failed' ? 'Không thể sao chép' : 'Sao chép link')}
           </button>
           {canShare && (
             <button
@@ -150,7 +147,7 @@ export function InviteQrDialog({ roomId, roomName, onClose }: InviteQrDialogProp
               className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-sm font-semibold text-white transition hover:bg-indigo-500"
             >
               <Share2 className="h-4 w-4" />
-              Chia sẻ
+              {t('Chia sẻ')}
             </button>
           )}
         </div>

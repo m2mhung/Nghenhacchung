@@ -1,6 +1,8 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
-**M15 (v1.15.0)** gom thanh tiêu đề thư viện vào một hàng và chia các nút Studio trong CommsPanel và VoiceChatBar thành ba nhóm gọn hơn. Trong phòng và trên bảng trắng, chọn **1x / 2x / 3x / 4x** để phóng to màn hình chia sẻ hoặc camera đã ghim, rồi kéo để xem từng góc. Nhấp đúp để phóng to hoặc đặt lại. Giữ Ctrl hoặc ⌘ khi cuộn để đổi mức zoom. Trong chế độ **Full**, chỉ cần cuộn. Nhấn Esc hoặc **Thoát Full** để trở về.
+**M16 (v1.16.0)** thêm nút **lặp lại một bài** cho cả phòng: bật lên thì bài đang phát lặp liên tục, tắt đi thì hàng chờ chạy tiếp. Khi máy chủ phòng mất mạng đột ngột, những người còn lại tự nối lại và giữ nguyên bài đang nghe. Link MP3 từ trang ngoài phát được trở lại qua proxy, và proxy chỉ cho âm thanh hoặc video đi qua.
+
+**M15 (v1.15.0)** gom thanh tiêu đề thư viện vào một hàng và chia các nút Studio trong CommsPanel và VoiceChatBar thành ba nhóm gọn hơn. Trong phòng và trên bảng trắng, chọn **1x / 2x / 3x / 4x** để phóng to màn hình chia sẻ hoặc camera đã ghim, rồi kéo để xem từng góc. Nhấp đúp để phóng to hoặc đặt lại. Giữ Ctrl hoặc ⌘ khi cuộn để đổi mức zoom. Trong chế độ **Full**, chỉ cần cuộn. Nhấn Esc hoặc **Thu nhỏ** để trở về.
 
 **M14 (v1.14.0)** hỗ trợ tối đa 6 camera cùng lúc. Chất lượng video tự điều chỉnh theo số camera đang bật. Bạn có thể xem mà không cần bật mic hoặc camera, kể cả khi vào phòng muộn. Khi chia sẻ màn hình, chọn **Rõ chữ (15fps)** cho tài liệu hoặc **Mượt (30fps)** cho video. Khi người khác bắt đầu trình bày, màn hình trước tự ngừng chia sẻ. Trong chế độ chia đôi của bảng trắng, dải video vẫn hiển thị để bạn theo dõi nhóm trong lúc nghe nhạc và trò chuyện.
 
@@ -107,7 +109,7 @@ Khi vào Voice, mic mặc định được xử lý ngay trên thiết bị trư
 
 Nhân Rust `#![no_std]` lọc tiếng trầm dưới 85 Hz, giảm nhiễu bằng bộ lọc Wiener thích ứng và tự cân bằng âm lượng (AGC) khi phát hiện giọng nói. Bộ giới hạn đầu ra (soft-knee limiter) giữ đỉnh ở −1 dBFS. WASM chạy đơn luồng trong AudioWorklet, không phát sinh chi phí xử lý trên máy chủ và không cần bật COOP/COEP nên không ảnh hưởng đến iframe YouTube hay SoundCloud.
 
-Chạy `npm run build:wasm` để biên dịch lại nhân Rust. Khi cài đặt, service worker `nnc-shell-v16` lưu sẵn `/assets/voice-dsp.wasm` và `/assets/voice-dsp-worklet.js`.
+Chạy `npm run build:wasm` để biên dịch lại nhân Rust. Khi cài đặt, service worker lưu sẵn `/assets/voice-dsp.wasm` và `/assets/voice-dsp-worklet.js`.
 
 ## 🚀 Cài đặt & Khởi chạy trên máy cục bộ
 

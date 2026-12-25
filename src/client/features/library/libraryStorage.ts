@@ -792,7 +792,7 @@ export function parseAndMergeLibraryJson(
       ok: false,
       importedTracks: 0,
       importedPlaylists: 0,
-      error: 'Phiên bản schema tệp sao lưu không tương thích.',
+      error: 'Tệp sao lưu này thuộc phiên bản không tương thích.',
     };
   }
 
@@ -862,7 +862,7 @@ export function applyRoomSyncPayload(
         ok: false,
         mergedTracks: 0,
         mergedPlaylists: 0,
-        error: 'Schema gói đồng bộ phòng không khớp.',
+        error: 'Dữ liệu đồng bộ của phòng không đúng phiên bản.',
       },
       state: currentState,
     };

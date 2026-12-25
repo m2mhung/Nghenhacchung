@@ -49,6 +49,7 @@ import type {
   ParticipantRole,
   PlaybackEndedAck,
   PlaybackEndedPayload,
+  PlaybackRepeatPayload,
   PlaybackSeekPayload,
   PlaybackState,
   QueueAddAck,
@@ -88,6 +89,7 @@ import type {
 } from '../../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../../shared/types.js';
 import { trackStartsAtMs } from '../../shared/playbackStart.js';
+import { repeatCurrentTrack } from '../../shared/repeatOne.js';
 import { moveQueuedTrack } from '../../shared/queueOrder.js';
 import {
   P2P_AUDIO_SCHEME,
@@ -316,7 +318,7 @@ function resolveMusicLinkFallbackClient(rawUrl: string): ResolvedTrack {
     return {
       url: trimmed,
       title: sanitizeP2PUploadTitle(filePart),
-      artist: 'Tệp chia sẻ P2P',
+      artist: 'Tệp chia sẻ',
       sourceType: 'upload',
     };
   }
@@ -496,6 +498,7 @@ function cloneRoomSnapshot(snap: RoomSnapshot): RoomSnapshot {
       anchorTimestampMs: snap.playback.anchorTimestampMs ?? snap.playback.updatedAtServerMs,
       currentTrack: snap.playback.currentTrack ? { ...snap.playback.currentTrack } : null,
     },
+    repeatOne: snap.repeatOne === true,
     sharedFiles: (snap.sharedFiles ?? []).map(file => ({ ...file })),
     messages: snap.messages.map(cloneChatMessage),
     activeTabStreamerSocketId: snap.activeTabStreamerSocketId,
@@ -659,6 +662,8 @@ export function createWireQueue(
   return { send, receive, flush, close };
 }
 
+const MAX_RECONNECT_DELAY_MS = 15_000;
+
 export interface PeerJsDriverOptions {
   iceServers?: RTCIceServer[];
   host?: string;
@@ -672,11 +677,13 @@ export interface PeerJsDriverOptions {
 
 export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTransportDriver {
   const iceServers = options.iceServers ?? parseConfiguredIceServers();
-  const maxReconnectAttempts = Math.max(0, options.maxReconnectAttempts ?? 3);
+  // Without the signaling server nobody new can find this room, so keep trying.
+  const maxReconnectAttempts = Math.max(0, options.maxReconnectAttempts ?? Infinity);
   const reconnectBaseDelayMs = Math.max(10, options.reconnectBaseDelayMs ?? 400);
 
   const wrapDataConnection = (rawConn: {
     dataChannel?: RTCDataChannel;
+    peerConnection?: RTCPeerConnection;
     peer: string;
     open: boolean;
     send: (data: unknown) => void;
@@ -719,6 +726,13 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
       isClosed = true;
       isOpen = false;
       for (const h of closeHandlers) h();
+    });
+
+    // PeerJS waits for iceConnectionState "failed", but when the other side vanishes Chrome leaves
+    // that at "disconnected" for good and reports the loss in connectionState only.
+    const pc = rawConn.peerConnection;
+    pc?.addEventListener?.('connectionstatechange', () => {
+      if (pc.connectionState === 'failed') rawConn.close();
     });
 
     rawConn.on('error', (err: unknown) => {
@@ -803,6 +817,8 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
         let reconnectAttempts = 0;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         let inReconnectCall = false;
+        const nextReconnectDelay = () =>
+          Math.min(MAX_RECONNECT_DELAY_MS, reconnectBaseDelayMs * Math.pow(2, reconnectAttempts - 1));
 
         const clearReconnectTimer = () => {
           if (reconnectTimer !== null) {
@@ -834,8 +850,7 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
             reconnectAttempts < maxReconnectAttempts &&
             reconnectTimer === null
           ) {
-            const delay = reconnectBaseDelayMs * Math.pow(2, reconnectAttempts - 1);
-            reconnectTimer = setTimeout(runBoundedReconnect, delay);
+            reconnectTimer = setTimeout(runBoundedReconnect, nextReconnectDelay());
           }
         };
 
@@ -856,8 +871,7 @@ export function createPeerJsDriver(options: PeerJsDriverOptions = {}): PeerTrans
           if (reconnectAttempts === 0) {
             runBoundedReconnect();
           } else if (reconnectTimer === null) {
-            const delay = reconnectBaseDelayMs * Math.pow(2, reconnectAttempts - 1);
-            reconnectTimer = setTimeout(runBoundedReconnect, delay);
+            reconnectTimer = setTimeout(runBoundedReconnect, nextReconnectDelay());
           }
         });
 
@@ -2085,6 +2099,7 @@ interface CoordinatorState {
   participants: Map<string, Participant>;
   queue: RoomSnapshot['queue'];
   playback: PlaybackState;
+  repeatOne: boolean;
   sharedFiles: SharedFileAttachment[];
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
@@ -2128,6 +2143,7 @@ export class P2PRoomCoordinator {
             ? { ...seedSnapshot.playback.currentTrack }
             : null,
         },
+        repeatOne: seedSnapshot.repeatOne === true,
         sharedFiles: (seedSnapshot.sharedFiles ?? []).map(file => ({ ...file })),
         messages: seedSnapshot.messages.map(cloneChatMessage),
         activeTabStreamerSocketId: seedSnapshot.activeTabStreamerSocketId,
@@ -2154,6 +2170,7 @@ export class P2PRoomCoordinator {
           anchorPositionSec: 0,
           anchorTimestampMs: now,
         },
+        repeatOne: false,
         sharedFiles: [],
         messages: [],
         activeTabStreamerSocketId: null,
@@ -2181,6 +2198,7 @@ export class P2PRoomCoordinator {
       participants,
       queue: this.state.queue.map((t) => ({ ...t })),
       playback: this.clonePlayback(),
+      repeatOne: this.state.repeatOne,
       sharedFiles: (this.state.sharedFiles ?? []).map(file => ({ ...file })),
       messages: this.state.messages.map(cloneChatMessage),
       activeTabStreamerSocketId: this.state.activeTabStreamerSocketId,
@@ -2637,6 +2655,11 @@ export class P2PRoomCoordinator {
     };
   }
 
+  public setRepeatOne(repeatOne: unknown): boolean {
+    this.state.repeatOne = repeatOne === true;
+    return this.state.repeatOne;
+  }
+
   public handleTrackEnded(trackId: string) {
     if (
       !trackId ||
@@ -2650,7 +2673,12 @@ export class P2PRoomCoordinator {
       };
     }
 
-    this.advanceToNext('Hệ thống', 'Tự động chuyển bài tiếp theo');
+    const now = this.nowFn();
+    const again = this.state.repeatOne
+      ? repeatCurrentTrack(this.state.playback, computeLivePositionSec(this.state.playback, now), now, createUuid())
+      : null;
+    if (again) this.state.playback = again;
+    else this.advanceToNext('Hệ thống', 'Tự động chuyển bài tiếp theo');
     return {
       advanced: true,
       playback: this.clonePlayback(),
@@ -3316,6 +3344,10 @@ export class P2PRoomCoordinator {
 
 export interface P2PSocketAdapterOptions {
   autoAdvanceGraceMs?: number;
+  /** How long the signaling server or the host may take to answer. */
+  connectTimeoutMs?: number;
+  /** How long a new host keeps the seats of people who have not come back yet. */
+  rejoinGraceMs?: number;
   driver?: PeerTransportDriver;
   socketId?: string;
   autoConnect?: boolean;
@@ -3330,12 +3362,18 @@ export interface P2PVirtualSocket extends TypedClientSocket {
 
 type AnyListener = (...args: unknown[]) => void;
 
+const HOST_LOST_ERROR = 'Kết nối tới chủ phòng vừa bị ngắt. Vui lòng thử lại.';
+/** Losing the host is usually over in under a second; only a longer wait is worth telling. */
+const RECONNECT_NOTICE_MS = 1500;
+const MAX_REJOIN_DELAY_MS = 5000;
+
 export function createP2PSocketAdapter(
   options: P2PSocketAdapterOptions = {}
 ): P2PVirtualSocket {
   const driver = options.driver ?? createPeerJsDriver();
   const nowFn = options.nowFn ?? (() => Date.now());
   const socketId = options.socketId ?? `p2p-${randomId(8)}`;
+  const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
 
   const listeners = new Map<string, Set<AnyListener>>();
   let isConnected = false;
@@ -3354,13 +3392,65 @@ export function createP2PSocketAdapter(
   let lastKnownSnapshot: RoomSnapshot | null = null;
   let failoverInProgress = false;
   let IntentionalRoomClose = false;
+  // Every join and leave starts a new session: work left over from an older one must not touch it.
+  let session = 0;
+  let joinedSession = -1;
+  let absenceTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const pendingAcks = new Map<string, (res: unknown) => void>();
+  const pendingAcks = new Map<
+    string,
+    { event: string; settle: (res: unknown) => void; resend?: unknown[] }
+  >();
   const pendingRpcDuringFailover: Array<{
     reqId: string;
     event: keyof ClientToServerEvents;
     args: unknown[];
   }> = [];
+
+  /** The host is gone: nobody will answer what was already sent to it. Chat goes to the next host. */
+  const failSentRequests = () => {
+    const queued = new Set(pendingRpcDuringFailover.map((item) => item.reqId));
+    for (const [reqId, { event, settle, resend }] of Array.from(pendingAcks)) {
+      if (queued.has(reqId)) continue;
+      if (resend) {
+        pendingRpcDuringFailover.push({ reqId, event: 'chat:send', args: resend });
+        continue;
+      }
+      pendingAcks.delete(reqId);
+      if (event !== 'sync:ping') settle({ ok: false, error: HOST_LOST_ERROR });
+    }
+  };
+
+  const startSession = (): number => {
+    failoverInProgress = false;
+    pendingRpcDuringFailover.length = 0;
+    pendingAcks.clear();
+    return ++session;
+  };
+
+  const acquirePeer = async (peerId: string, forSession: number): Promise<PeerNode> => {
+    const pending = driver.acquirePeer(peerId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const node = await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Máy chủ kết nối không phản hồi. Vui lòng kiểm tra mạng rồi thử lại.')),
+            connectTimeoutMs
+          );
+        }),
+      ]);
+      if (forSession === session) return node;
+    } catch (err) {
+      void pending.then((late) => late.destroy(), () => {});
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+    void pending.then((unwanted) => unwanted.destroy(), () => {});
+    throw new Error('Đã rời phòng.');
+  };
 
   const emitLocalEvent = (event: string, ...args: unknown[]) => {
     const set = listeners.get(event);
@@ -3595,7 +3685,7 @@ export function createP2PSocketAdapter(
     args: unknown[]
   ): Promise<unknown> => {
     if (!hostCoordinator) {
-      return { ok: false, error: 'Phòng P2P chưa sẵn sàng.' };
+      return { ok: false, error: 'Phòng chưa sẵn sàng.' };
     }
 
     switch (event) {
@@ -3902,6 +3992,17 @@ export function createP2PSocketAdapter(
         return { ok: true, playback: res.playback };
       }
 
+      case 'playback:set-repeat': {
+        const perm = hostCoordinator.canControlPlayback(senderSocketId);
+        if (!perm.ok) {
+          return { ok: false, error: perm.error };
+        }
+        const payload = (args[0] ?? {}) as Partial<PlaybackRepeatPayload>;
+        const repeatOne = hostCoordinator.setRepeatOne(payload.repeatOne);
+        broadcastFromHost('playback:repeat', { repeatOne });
+        return { ok: true, repeatOne };
+      }
+
       case 'playback:ended': {
         const payload = (args[0] ?? {}) as PlaybackEndedPayload;
         const res = hostCoordinator.handleTrackEnded(payload.trackId ?? '');
@@ -4045,7 +4146,7 @@ export function createP2PSocketAdapter(
         const payload = (args[0] ?? {}) as VideoSignalSendPayload;
         const targetSocketId = payload.targetSocketId;
         if (!targetSocketId || !hostCoordinator.hasParticipant(targetSocketId)) {
-          return { ok: false, error: 'Peer đích không cùng phòng.' };
+          return { ok: false, error: 'Người này không còn trong phòng.' };
         }
         const sender = hostCoordinator.getParticipant(senderSocketId);
         const normalized = normalizeSignalData(payload);
@@ -4125,7 +4226,7 @@ export function createP2PSocketAdapter(
         const payload = (args[0] ?? {}) as VoiceSignalSendPayload;
         const targetSocketId = payload.targetSocketId;
         if (!targetSocketId || !hostCoordinator.hasParticipant(targetSocketId)) {
-          return { ok: false, error: 'Peer đích không cùng phòng.' };
+          return { ok: false, error: 'Người này không còn trong phòng.' };
         }
         const sender = hostCoordinator.getParticipant(senderSocketId);
         const normalized = normalizeSignalData(payload);
@@ -4379,6 +4480,7 @@ export function createP2PSocketAdapter(
 
       if (msg.kind === 'room:rejoin' && hostCoordinator) {
         const guestSockId = msg.participant.socketId;
+        if (guestSockId === socketId) return;
         guestConnectionsBySocketId.set(guestSockId, conn);
         socketIdByGuestConn.set(conn, guestSockId);
         const snap = hostCoordinator.upsertRejoinedParticipant(msg.participant);
@@ -4394,8 +4496,10 @@ export function createP2PSocketAdapter(
       }
 
       if (msg.kind === 'rpc:request') {
-        // Video commands must use the identity bound by the room join.
-        if (msg.event.startsWith('video:') && socketIdByGuestConn.get(conn) !== msg.fromSocketId) {
+        // Nobody may act as the host or as somebody else: a connection keeps the identity it joined with.
+        const knownAs = socketIdByGuestConn.get(conn);
+        if (msg.fromSocketId === socketId ||
+            (knownAs ? knownAs !== msg.fromSocketId : msg.event.startsWith('video:'))) {
           conn.send({ kind: 'rpc:ack', reqId: msg.reqId, response: { ok: false } } satisfies P2PWireMessage);
           return;
         }
@@ -4432,6 +4536,7 @@ export function createP2PSocketAdapter(
 
   const destroyActivePeerResources = () => {
     clearAutoAdvance();
+    clearTimeout(absenceTimer);
     if (hostConnection) {
       const hc = hostConnection;
       hostConnection = null;
@@ -4450,17 +4555,40 @@ export function createP2PSocketAdapter(
     hostCoordinator = null;
   };
 
+  /** While this host was away, somebody else may have opened the room under the same code. */
+  const watchHostId = (node: PeerNode) => {
+    node.onError((err) => {
+      if (err.type !== 'unavailable-id' || peerNode !== node || role !== 'host' || !activeRoomId) return;
+      void handleHostDisconnectedFailover(activeRoomId, true);
+    });
+  };
+
+  const dropAbsentParticipantsLater = () => {
+    const coordinator = hostCoordinator;
+    clearTimeout(absenceTimer);
+    const timer = setTimeout(() => {
+      if (!coordinator || hostCoordinator !== coordinator || role !== 'host') return;
+      for (const { socketId: id } of coordinator.getSnapshot().participants) {
+        if (id !== socketId && !guestConnectionsBySocketId.has(id)) {
+          void executeCoordinatorAction(id, 'room:leave', []);
+        }
+      }
+    }, options.rejoinGraceMs ?? 60_000);
+    absenceTimer = timer;
+    if (typeof timer !== 'number') timer.unref?.();
+  };
+
   const promoteSelfToHost = async (
     sanitizedRoomId: string,
     seedSnapshot: RoomSnapshot,
     departedHostSocketId: string | null
   ): Promise<boolean> => {
-    const hostPeerId = buildHostPeerId(sanitizedRoomId);
-    const node = await driver.acquirePeer(hostPeerId);
+    const node = await acquirePeer(buildHostPeerId(sanitizedRoomId), session);
 
     destroyActivePeerResources();
     peerNode = node;
     role = 'host';
+    watchHostId(node);
     currentHostSocketId = socketId;
 
     hostCoordinator = new P2PRoomCoordinator(sanitizedRoomId, nowFn, seedSnapshot);
@@ -4507,6 +4635,7 @@ export function createP2PSocketAdapter(
     });
 
     scheduleAutoAdvance(freshSnap.playback);
+    dropAbsentParticipantsLater();
     deliverServerEventLocally('room:state', freshSnap);
     deliverServerEventLocally('room:participants', freshSnap.participants);
     return true;
@@ -4518,7 +4647,8 @@ export function createP2PSocketAdapter(
   ): Promise<RoomJoinAck> => {
     const hostPeerId = buildHostPeerId(sanitizedRoomId);
     const guestPeerId = buildGuestPeerId(sanitizedRoomId);
-    const node = await driver.acquirePeer(guestPeerId);
+    const mySession = session;
+    const node = await acquirePeer(guestPeerId, mySession);
 
     destroyActivePeerResources();
     peerNode = node;
@@ -4569,10 +4699,10 @@ export function createP2PSocketAdapter(
       }
 
       if (msg.kind === 'rpc:ack') {
-        const resolver = pendingAcks.get(msg.reqId);
-        if (resolver) {
+        const pending = pendingAcks.get(msg.reqId);
+        if (pending) {
           pendingAcks.delete(msg.reqId);
-          resolver(msg.response);
+          pending.settle(msg.response);
         }
       }
     });
@@ -4580,40 +4710,51 @@ export function createP2PSocketAdapter(
     conn.onClose(() => {
       if (hostConnection !== conn) return;
       hostConnection = null;
-      if (!IntentionalRoomClose && isConnected && activeRoomId) {
+      failSentRequests();
+      if (!IntentionalRoomClose && isConnected && activeRoomId && joinedSession === session) {
         void handleHostDisconnectedFailover(activeRoomId);
       }
     });
 
     await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const unsubOpen = conn.onOpen(() => {
-        if (settled) return;
-        settled = true;
-        unsubOpen();
-        unsubErr();
-        unsubClose();
-        resolve();
-      });
-      const unsubErr = conn.onError((err) => {
-        if (settled) return;
-        settled = true;
-        unsubOpen();
-        unsubErr();
-        unsubClose();
-        reject(err);
-      });
-      const unsubClose = conn.onClose(() => {
-        if (settled) return;
-        settled = true;
-        unsubOpen();
-        unsubErr();
-        unsubClose();
-        reject(new Error('Host connection closed before opening.'));
-      });
+      const finish = (err?: Error) => {
+        clearTimeout(timer);
+        for (const unsubscribe of subscriptions) unsubscribe();
+        if (err) reject(err);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(new Error('The host did not answer in time.')), connectTimeoutMs);
+      const subscriptions = [
+        conn.onOpen(() => finish()),
+        conn.onError(finish),
+        conn.onClose(() => finish(new Error('Host connection closed before opening.'))),
+        // PeerJS reports a host that is gone on the peer, never on the connection.
+        node.onError((err) => {
+          if (err.type === 'peer-unavailable') finish(err);
+        }),
+      ];
     });
 
-    const reqId = `req-${randomId(10)}`;
+    const askHost = (event: string, build: (reqId: string) => P2PWireMessage) =>
+      new Promise<RoomJoinAck>((resolve) => {
+        const reqId = `req-${randomId(10)}`;
+        const settle = (res: unknown) => {
+          clearTimeout(timer);
+          pendingAcks.delete(reqId);
+          resolve((res ?? { ok: false }) as RoomJoinAck);
+        };
+        const timer = setTimeout(() => settle({ ok: false, error: HOST_LOST_ERROR }), connectTimeoutMs);
+        pendingAcks.set(reqId, { event, settle });
+        conn.send(build(reqId));
+      });
+    const acceptRoom = (ack: RoomJoinAck) => {
+      if (mySession !== session) throw new Error('Đã rời phòng.');
+      if (!ack.ok || !ack.room) throw new Error(ack.error ?? HOST_LOST_ERROR);
+      lastKnownSnapshot = cloneRoomSnapshot(ack.room);
+      currentHostSocketId = ack.room.hostSocketId ?? ack.room.participants[0]?.socketId ?? null;
+      joinedSession = mySession;
+    };
+
     if (mode === 'failover-rejoin') {
       const existingSelf = lastKnownSnapshot?.participants.find((p) => p.socketId === socketId);
       const selfParticipant: Participant = existingSelf
@@ -4629,19 +4770,13 @@ export function createP2PSocketAdapter(
             isSharingTabAudio: false,
           };
 
-      const ack = await new Promise<RoomJoinAck>((resolve) => {
-        pendingAcks.set(reqId, (res) => resolve((res ?? { ok: false }) as RoomJoinAck));
-        conn.send({
-          kind: 'room:rejoin',
-          reqId,
-          participant: selfParticipant,
-        } satisfies P2PWireMessage);
-      });
-
-      if (ack.ok && ack.room) {
-        lastKnownSnapshot = cloneRoomSnapshot(ack.room);
-        deliverServerEventLocally('room:state', ack.room);
-      }
+      const ack = await askHost('room:rejoin', (reqId) => ({
+        kind: 'room:rejoin',
+        reqId,
+        participant: selfParticipant,
+      }));
+      acceptRoom(ack);
+      deliverServerEventLocally('room:state', ack.room);
       return ack;
     }
 
@@ -4651,21 +4786,14 @@ export function createP2PSocketAdapter(
       nickname: activeNickname,
     };
 
-    const ack = await new Promise<RoomJoinAck>((resolve) => {
-      pendingAcks.set(reqId, (res) => resolve((res ?? { ok: false }) as RoomJoinAck));
-      conn.send({
-        kind: 'rpc:request',
-        reqId,
-        fromSocketId: socketId,
-        event: 'room:join',
-        args: [joinPayload],
-      } satisfies P2PWireMessage);
-    });
-
-    if (ack.ok && ack.room) {
-      lastKnownSnapshot = cloneRoomSnapshot(ack.room);
-      currentHostSocketId = ack.room.participants[0]?.socketId ?? null;
-    }
+    const ack = await askHost('room:join', (reqId) => ({
+      kind: 'rpc:request',
+      reqId,
+      fromSocketId: socketId,
+      event: 'room:join',
+      args: [joinPayload],
+    }));
+    acceptRoom(ack);
     return ack;
   };
 
@@ -4674,10 +4802,10 @@ export function createP2PSocketAdapter(
     for (const item of queued) {
       if (role === 'host' && hostCoordinator) {
         void executeCoordinatorAction(socketId, item.event, item.args).then((res) => {
-          const cb = pendingAcks.get(item.reqId);
-          if (cb) {
+          const pending = pendingAcks.get(item.reqId);
+          if (pending) {
             pendingAcks.delete(item.reqId);
-            cb(res);
+            pending.settle(res);
           }
           syncReplicaToAllGuests();
         });
@@ -4693,11 +4821,44 @@ export function createP2PSocketAdapter(
     }
   };
 
-  const handleHostDisconnectedFailover = async (sanitizedRoomId: string): Promise<void> => {
+  /** The person who opened the room again first may have nothing playing: bring the music along. */
+  const bringMusicAlong = (old: RoomSnapshot) => {
+    const room = lastKnownSnapshot;
+    if (!room || !hostConnection || room.playback.currentTrack || room.queue.length > 0) return;
+    for (const file of fileShare.getAllStoredFiles()) fileShare.transmitStoredFile(file);
+    for (const track of [old.playback.currentTrack, ...old.queue]) {
+      if (!track || track.sourceType === 'tab-stream') continue;
+      const { url, title, artist, thumbnailUrl, durationSec, sourceType } = track;
+      hostConnection.send({
+        kind: 'rpc:request',
+        reqId: `req-${randomId(10)}`,
+        fromSocketId: socketId,
+        event: 'queue:add',
+        args: [{ url, title, artist, thumbnailUrl, durationSec, sourceType } satisfies QueueAddPayload],
+      } satisfies P2PWireMessage);
+    }
+  };
+
+  /**
+   * Finds the way back into the room until it works or the person leaves: as its new host, or as a
+   * guest of whoever became the host. `replaced` means this host itself lost the room code.
+   */
+  const handleHostDisconnectedFailover = async (
+    sanitizedRoomId: string,
+    replaced = false
+  ): Promise<void> => {
     if (failoverInProgress || IntentionalRoomClose || !isConnected || activeRoomId !== sanitizedRoomId) {
       return;
     }
     failoverInProgress = true;
+    const mySession = session;
+    let noticeShown = false;
+    const noticeTimer = setTimeout(() => {
+      if (mySession !== session) return;
+      noticeShown = true;
+      emitLocalEvent('room:reconnecting', { reconnecting: true });
+    }, RECONNECT_NOTICE_MS);
+    if (replaced && hostCoordinator) lastKnownSnapshot = hostCoordinator.getSnapshot();
 
     const snapshotAtDisconnect = lastKnownSnapshot
       ? cloneRoomSnapshot(lastKnownSnapshot)
@@ -4720,10 +4881,11 @@ export function createP2PSocketAdapter(
           whiteboard: createDefaultRoomWhiteboard(nowFn()),
         };
 
-    const departedHostId =
-      currentHostSocketId ??
-      snapshotAtDisconnect.participants.find((p) => p.socketId !== socketId)?.socketId ??
-      null;
+    const departedHostId = replaced
+      ? null
+      : currentHostSocketId ??
+        snapshotAtDisconnect.participants.find((p) => p.socketId !== socketId)?.socketId ??
+        null;
 
     const remainingCandidates = snapshotAtDisconnect.participants
       .filter((p) => p.socketId !== departedHostId)
@@ -4735,7 +4897,7 @@ export function createP2PSocketAdapter(
       });
 
     const myRank = Math.max(
-      0,
+      replaced ? 1 : 0,
       remainingCandidates.findIndex((p) => p.socketId === socketId)
     );
 
@@ -4745,8 +4907,8 @@ export function createP2PSocketAdapter(
         await new Promise((r) => setTimeout(r, myRank * 45));
       }
 
-      for (let attempt = 0; attempt < 5; attempt++) {
-        if (IntentionalRoomClose || !isConnected || activeRoomId !== sanitizedRoomId) {
+      for (let attempt = 0; ; attempt++) {
+        if (mySession !== session || IntentionalRoomClose || !isConnected) {
           return;
         }
 
@@ -4755,29 +4917,40 @@ export function createP2PSocketAdapter(
             await promoteSelfToHost(sanitizedRoomId, snapshotAtDisconnect, departedHostId);
             flushPendingFailoverRpcs();
             return;
-          } catch (err) {
-            const peerErr = err as PeerDriverError;
-            if (peerErr?.type !== 'unavailable-id') {
-              // Fall through to try guest connection
-            }
+          } catch {
+            // Somebody else has the room code: go in as a guest
           }
         }
 
         try {
-          const rejoined = await connectAsGuestToHost(sanitizedRoomId, 'failover-rejoin');
-          if (rejoined.ok) {
-            flushPendingFailoverRpcs();
-            return;
-          }
+          await connectAsGuestToHost(sanitizedRoomId, 'failover-rejoin');
+          if (replaced) bringMusicAlong(snapshotAtDisconnect);
+          flushPendingFailoverRpcs();
+          return;
         } catch {
-          // Wait briefly and retry election/rejoin
+          // Retry the election or the way back in
         }
 
-        await new Promise((r) => setTimeout(r, 35 * (attempt + 1)));
+        // The signaling server can hold a lost host's code for a minute, so slow down after the first tries.
+        const delay = attempt < 5
+          ? 35 * (attempt + 1)
+          : Math.min(MAX_REJOIN_DELAY_MS, 500 * 2 ** (attempt - 5)) * (0.75 + Math.random() / 2);
+        await new Promise((r) => setTimeout(r, delay));
       }
     } finally {
-      failoverInProgress = false;
+      clearTimeout(noticeTimer);
+      if (mySession === session) {
+        failoverInProgress = false;
+        if (noticeShown) emitLocalEvent('room:reconnecting', { reconnecting: false });
+      }
     }
+  };
+
+  const giveUpJoining = (forSession: number) => {
+    if (forSession !== session) return;
+    destroyActivePeerResources();
+    role = 'idle';
+    activeRoomId = null;
   };
 
   const joinRoomP2P = async (
@@ -4797,6 +4970,7 @@ export function createP2PSocketAdapter(
     IntentionalRoomClose = true;
     destroyActivePeerResources();
     IntentionalRoomClose = false;
+    const mySession = startSession();
 
     activeRoomId = sanitizedRoomId;
     activeNickname = sanitizeNickname(payload.nickname);
@@ -4809,9 +4983,12 @@ export function createP2PSocketAdapter(
 
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        const claimedHostNode = await driver.acquirePeer(hostPeerId);
+        const claimedHostNode = await acquirePeer(hostPeerId, mySession);
+        destroyActivePeerResources();
         peerNode = claimedHostNode;
         role = 'host';
+        joinedSession = mySession;
+        watchHostId(claimedHostNode);
         currentHostSocketId = socketId;
         hostCoordinator = new P2PRoomCoordinator(sanitizedRoomId, nowFn);
 
@@ -4838,23 +5015,24 @@ export function createP2PSocketAdapter(
             return;
           } catch {
             // Host may have been mid-failover; retry loop will re-attempt claiming host or rejoining
-            await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-            continue;
+            await new Promise((r) => setTimeout(r, [25, 300, 1000, 0][attempt]));
+            if (mySession === session) continue;
           }
         }
-        ack?.({
-          ok: false,
-          error: driverErr?.message || 'Không thể kết nối mạng ngang hàng P2P.',
-        });
+        if (mySession === session) console.warn('[P2PSocket] Could not join the room:', err);
+        giveUpJoining(mySession);
+        ack?.({ ok: false, error: 'Không kết nối được vào phòng. Vui lòng kiểm tra mạng rồi thử lại.' });
         return;
       }
     }
 
-    ack?.({ ok: false, error: 'Không thể tham gia phòng P2P sau nhiều lần thử.' });
+    giveUpJoining(mySession);
+    ack?.({ ok: false, error: 'Chủ phòng đang mất kết nối. Vui lòng thử lại sau khoảng một phút.' });
   };
 
   const leaveCurrentRoomCleanly = async (): Promise<void> => {
     IntentionalRoomClose = true;
+    startSession();
     const prevRole = role;
     clearAutoAdvance();
     role = 'idle';
@@ -5048,16 +5226,17 @@ export function createP2PSocketAdapter(
       }
 
       const reqId = `req-${randomId(10)}`;
-      if (maybeAck) {
-        pendingAcks.set(reqId, (rawRes) => {
+      const isChat = event === 'chat:send';
+      if (maybeAck || isChat) {
+        pendingAcks.set(reqId, { event, resend: isChat ? serializableArgs : undefined, settle: (rawRes) => {
           if (event.startsWith('whiteboard:') && lastKnownSnapshot) {
             const ack = rawRes as WhiteboardActionAck;
             if (ack?.whiteboard && ack.whiteboard.updatedAt >= (lastKnownSnapshot.whiteboard?.updatedAt ?? 0)) {
               lastKnownSnapshot.whiteboard = cloneRoomWhiteboard(ack.whiteboard);
             }
           }
-          maybeAck(mapRpcAckForLocalClient(event, rawRes));
-        });
+          maybeAck?.(mapRpcAckForLocalClient(event, rawRes));
+        } });
       }
 
       if (role === 'guest' && hostConnection && !failoverInProgress) {
@@ -5072,6 +5251,11 @@ export function createP2PSocketAdapter(
       }
 
       if (failoverInProgress || (role === 'guest' && activeRoomId)) {
+        // Answered late, a clock sample or a cursor position would only mislead.
+        if (event === 'sync:ping' || event === 'whiteboard:cursor') {
+          pendingAcks.delete(reqId);
+          return socketObj;
+        }
         pendingRpcDuringFailover.push({
           reqId,
           event,

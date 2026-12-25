@@ -418,7 +418,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
       <div data-testid="comms-panel-header" className="flex shrink-0 max-lg:hidden flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <Mic className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span className="truncate text-xs font-bold tracking-tight text-slate-100 sm:text-sm">{t('Voice Chat & Chắt chít')}</span>
+          <span className="truncate text-xs font-bold tracking-tight text-slate-100 sm:text-sm">{t('Voice & Trò chuyện')}</span>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] font-medium text-slate-300">
           <Users className="h-3 w-3 text-indigo-400" />

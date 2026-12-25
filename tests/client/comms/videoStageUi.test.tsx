@@ -112,7 +112,7 @@ it('keeps the drawing canvas and split chat mounted while sharing and collapsing
   const pinned = get('pinned-camera-video');
   click('video-zoom-3x');
   click('video-fullscreen-btn');
-  expect(get('video-fullscreen-btn').textContent).toContain('Thoát Full');
+  expect(get('video-fullscreen-btn').textContent).toContain('Thu nhỏ');
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(close).not.toHaveBeenCalled();
   expect(get('video-zoom-viewport').dataset.fullView).toBe('false');

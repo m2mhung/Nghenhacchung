@@ -31,6 +31,7 @@ import { VaultButton } from '../file-share/TeamFilesVaultModal.js';
 import { useFileSender } from '../file-share/useFileSender.js';
 import { resolveEffectiveParticipantRole } from '../player/syncMath.js';
 import { t } from '../../i18n/index.js';
+import { copyText } from '../../lib/copyText.js';
 import { Board, tools, type Tool } from './Board.js';
 import { Card, Composer, type Editor } from './Cards.js';
 import {
@@ -390,14 +391,8 @@ function Studio({ onClose, comms }: Omit<Props, 'open'>) {
           data-testid="whiteboard-copy-link-btn"
           title={t('Link mời Bảng trắng')}
           onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(
-                location.origin + '/' + encodeURIComponent(room!.roomId) + '?board=1',
-              );
-              notify(t('Đã sao chép link mời vào thẳng Bảng trắng!'));
-            } catch {
-              notify(t('Không thể sao chép'));
-            }
+            const copied = await copyText(location.origin + '/' + encodeURIComponent(room!.roomId) + '?board=1');
+            notify(t(copied ? 'Đã sao chép link mời vào thẳng Bảng trắng!' : 'Không thể sao chép'));
           }}
         >
           <Caption text={'🔗 ' + t('Link mời Bảng trắng')} />

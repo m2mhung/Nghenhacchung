@@ -366,6 +366,26 @@ describe('PlayerWorkspace & useSyncedPlayback Integration', () => {
     });
   });
 
+  it('repeats the current song from its own button, and shows the state the room is in', async () => {
+    const show = (value: RoomContextValue) => (
+      <RoomContext.Provider value={value}>
+        <PlayerWorkspace adapterFactory={(kind) => createMockAdapter(kind)} />
+      </RoomContext.Provider>
+    );
+    const off = makeRoomContextValue();
+    const { rerender } = render(show(off.ctx));
+    const button = screen.getByTestId('repeat-one-btn');
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    await act(async () => { fireEvent.click(button); });
+    expect(off.emitSpy).toHaveBeenCalledWith('playback:set-repeat', { repeatOne: true }, expect.any(Function));
+
+    const on = makeRoomContextValue({}, { repeatOne: true });
+    rerender(show(on.ctx));
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    await act(async () => { fireEvent.click(button); });
+    expect(on.emitSpy).toHaveBeenCalledWith('playback:set-repeat', { repeatOne: false }, expect.any(Function));
+  });
+
   it('displays autoplay-blocked unlock banner on NotAllowedError and resyncs to live targetSec when clicked', async () => {
     let createdAdapter: ControllableMockAdapter | null = null;
     const factory: AdapterFactory = (_source, _container, callbacks) => {

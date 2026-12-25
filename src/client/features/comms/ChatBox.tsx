@@ -200,7 +200,7 @@ export function ChatBox({
           maxLength={1000}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={t('Nhập tin nhắn chắt chít...')}
+          placeholder={t('Nhập tin nhắn...')}
           aria-label={t('Nhập tin nhắn trò chuyện')}
           className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25 sm:text-xs"
         />

@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   Plus,
+  Repeat1,
   SkipForward,
   Trash2,
   Upload,
@@ -571,6 +572,25 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
     socket.emit('playback:next');
   };
 
+  const repeatOne = room?.repeatOne === true;
+  const handleRepeatToggle = () => {
+    if (!socket) return;
+    const next = !repeatOne;
+    const settle = (ok: boolean, error?: string) => {
+      window.clearTimeout(timer);
+      if (ok) {
+        showNotice('info', next
+          ? 'Đã bật lặp lại: cả phòng sẽ nghe đi nghe lại bài đang phát.'
+          : 'Đã tắt lặp lại.');
+      } else {
+        // A room kept by an older version of the app does not know this request.
+        showNotice('error', error ?? 'Chưa đổi được chế độ lặp lại. Chủ phòng cần tải lại trang để dùng bản mới.');
+      }
+    };
+    const timer = window.setTimeout(() => settle(false), 5000);
+    socket.emit('playback:set-repeat', { repeatOne: next }, (res) => settle(res.ok, res.error));
+  };
+
   const handleVolumeSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const pct = Number(e.target.value);
     if (!Number.isFinite(pct)) return;
@@ -920,6 +940,23 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
                 >
                   <SkipForward className="h-4 w-4 shrink-0" />
                   <span>{t('Bài tiếp')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="repeat-one-btn"
+                  disabled={!canControl || isTabStream}
+                  onClick={handleRepeatToggle}
+                  aria-label={t('Lặp lại bài đang phát')}
+                  aria-pressed={repeatOne}
+                  title={repeatOne ? t('Đang lặp lại bài này. Bấm để tắt.') : t('Lặp lại bài đang phát')}
+                  className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-xl border transition disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[38px] sm:min-w-[38px] ${
+                    repeatOne
+                      ? 'border-indigo-500 bg-indigo-600 text-white hover:bg-indigo-500'
+                      : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  <Repeat1 className="h-4 w-4 shrink-0" />
                 </button>
               </div>
 

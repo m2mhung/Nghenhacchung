@@ -170,7 +170,7 @@ export function SleepTimerControl({
               ref={popoverRef}
               role="dialog"
               aria-modal="true"
-              aria-label={t('Hẹn giờ tắt chương trình')}
+              aria-label={t('Hẹn giờ tắt ứng dụng')}
               data-testid="sleep-timer-popover"
               style={
                 desktopPos !== null
@@ -190,7 +190,7 @@ export function SleepTimerControl({
                     <Moon className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <div>
-                    <h3 className="text-xs font-bold text-white sm:text-sm">{t('🌙 Hẹn giờ tắt chương trình')}</h3>
+                    <h3 className="text-xs font-bold text-white sm:text-sm">{t('🌙 Hẹn giờ tắt ứng dụng')}</h3>
                     <p className="text-[11px] text-slate-400">{t('Chỉ tắt trên máy bạn · Không làm dừng nhạc phòng')}</p>
                   </div>
                 </div>
@@ -365,7 +365,7 @@ export function SleepTimerControl({
             return next;
           });
         }}
-        title={t('Hẹn giờ tự động tắt chương trình trên thiết bị của bạn (không làm dừng nhạc của bạn bè trong phòng)')}
+        title={t('Hẹn giờ tự động tắt ứng dụng trên thiết bị của bạn (không làm dừng nhạc của bạn bè trong phòng)')}
         className={`inline-flex cursor-pointer touch-manipulation items-center border transition ${
           compact
             ? 'gap-1 rounded-full px-2.5 py-1 text-[11px] leading-tight font-semibold'

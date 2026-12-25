@@ -1,9 +1,10 @@
-import http from 'node:http';
-import https from 'node:https';
+import type http from 'node:http';
 import {
   AudioProxyError,
   type AudioProxyOptions,
-  type ValidatedTarget,
+  playableContentType,
+  PROXY_SECURITY_HEADERS,
+  requestPinned,
   validateSafeExternalUrl,
 } from '../src/server/audioProxy.js';
 
@@ -21,38 +22,6 @@ function extractProxyOptions(maybeOptions?: unknown): AudioProxyOptions {
     return candidate as AudioProxyOptions;
   }
   return {};
-}
-
-function defaultPinnedRequest(
-  target: ValidatedTarget,
-  headers: http.OutgoingHttpHeaders,
-  timeoutMs: number,
-  onResponse: (res: http.IncomingMessage) => void
-): http.ClientRequest {
-  const isHttps = target.url.protocol === 'https:';
-  const lib = isHttps ? https : http;
-  const defaultPort = isHttps ? 443 : 80;
-  const port = target.url.port ? Number(target.url.port) : defaultPort;
-
-  return lib.request(
-    {
-      protocol: target.url.protocol,
-      hostname: target.url.hostname.replace(/^\[|\]$/g, ''),
-      port,
-      path: `${target.url.pathname}${target.url.search}`,
-      method: 'GET',
-      timeout: timeoutMs,
-      headers: {
-        ...headers,
-        Host: target.url.host,
-      },
-      // Pin socket connection directly to the validated DNS record to prevent DNS rebinding TOCTOU
-      lookup: (_hostname, _opts, cb) => {
-        cb(null, target.resolvedAddress, target.resolvedFamily);
-      },
-    },
-    onResponse
-  );
 }
 
 interface OpenedUpstreamAudio {
@@ -130,22 +99,15 @@ async function openValidatedUpstreamAudio(
         return;
       }
 
-      const rawContentType = upstreamRes.headers['content-type'];
-      const contentType = Array.isArray(rawContentType)
-        ? rawContentType[0] ?? 'audio/mpeg'
-        : rawContentType ?? 'audio/mpeg';
-
-      if (contentType.toLowerCase().startsWith('text/html')) {
-        upstreamRes.resume();
-        failOnce(
-          new AudioProxyError(415, 'Upstream URL returned HTML instead of an audio stream.')
-        );
+      const contentType = playableContentType(upstreamRes.headers['content-type']);
+      if (!contentType) {
+        upstreamReq.destroy();
+        failOnce(new AudioProxyError(415, 'Upstream URL did not return an audio stream.'));
         return;
       }
 
-      const responseHeaders = new Headers();
+      const responseHeaders = new Headers(PROXY_SECURITY_HEADERS);
       responseHeaders.set('Content-Type', contentType);
-      responseHeaders.set('X-Content-Type-Options', 'nosniff');
       responseHeaders.set('Access-Control-Allow-Origin', '*');
 
       const acceptRanges = upstreamRes.headers['accept-ranges'];
@@ -166,6 +128,8 @@ async function openValidatedUpstreamAudio(
       }
 
       settled = true;
+      // A listener with a full buffer stops reading for a while: that is no timeout.
+      upstreamReq.setTimeout(0);
       resolve({
         upstreamReq,
         upstreamRes,
@@ -174,11 +138,9 @@ async function openValidatedUpstreamAudio(
       });
     };
 
-    const upstreamReq = options.requestFn
-      ? options.requestFn(validated, outboundHeaders, handleUpstreamResponse)
-      : defaultPinnedRequest(validated, outboundHeaders, timeoutMs, handleUpstreamResponse);
+    const upstreamReq = (options.requestFn ?? requestPinned)(validated, outboundHeaders, handleUpstreamResponse);
 
-    upstreamReq.on('timeout', () => {
+    upstreamReq.setTimeout(timeoutMs, () => {
       upstreamReq.destroy(new AudioProxyError(504, 'Upstream audio stream timed out.'));
     });
 
@@ -238,6 +200,8 @@ export async function GET(
               ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
               : new Uint8Array(chunk)
           );
+          // Hold a long file back instead of collecting all of it in memory.
+          if ((controller.desiredSize ?? 1) <= 0) upstreamRes.pause();
         });
 
         upstreamRes.on('end', () => {
@@ -253,6 +217,9 @@ export async function GET(
           request.signal?.removeEventListener('abort', abortUpstream);
           controller.error(err);
         });
+      },
+      pull() {
+        upstreamRes.resume();
       },
       cancel() {
         request.signal?.removeEventListener('abort', abortUpstream);

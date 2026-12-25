@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isPrivateOrReservedIp } from '../../src/server/audioProxy.js';
+import { GET as proxyFunction } from '../../api/proxy-audio.js';
+import { isPrivateOrReservedIp, playableContentType, requestPinned } from '../../src/server/audioProxy.js';
 import { createAppServer, type AppServerInstance } from '../../src/server/index.js';
 
 describe('SSRF-safe Audio Proxy (/api/proxy-audio)', () => {
@@ -13,6 +14,7 @@ describe('SSRF-safe Audio Proxy (/api/proxy-audio)', () => {
   let upstreamPort: number;
   let appServer: AppServerInstance;
   let baseUrl: string;
+  let longBytesSent = 0;
 
   const sampleWavPayload = Buffer.alloc(244);
   sampleWavPayload.write('RIFF', 0, 4, 'ascii');
@@ -39,6 +41,26 @@ describe('SSRF-safe Audio Proxy (/api/proxy-audio)', () => {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end('<html><body>Not audio</body></html>');
+        return;
+      }
+
+      if (req.url === '/picture.svg') {
+        res.setHeader('Content-Type', 'image/svg+xml');
+        res.end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+        return;
+      }
+
+      if (req.url === '/long.mp3') {
+        res.setHeader('Content-Type', 'audio/mpeg');
+        const chunk = Buffer.alloc(64 * 1024);
+        const write = () => {
+          while (longBytesSent < 40 * 1024 * 1024) {
+            longBytesSent += chunk.length;
+            if (!res.write(chunk)) { res.once('drain', write); return; }
+          }
+          res.end();
+        };
+        write();
         return;
       }
 
@@ -186,5 +208,57 @@ describe('SSRF-safe Audio Proxy (/api/proxy-audio)', () => {
     const rangeBuf = Buffer.from(await rangeRes.arrayBuffer());
     expect(rangeBuf.length).toBe(44);
     expect(rangeBuf.equals(sampleWavPayload.subarray(0, 44))).toBe(true);
+  });
+
+  // The other tests replace the network call, so only this one sees how Node really connects.
+  it('really connects to the checked address when the link has a hostname', async () => {
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      const request = requestPinned(
+        { url: new URL(`http://music.example.test:${upstreamPort}/track.wav`), resolvedAddress: '127.0.0.1', resolvedFamily: 4 },
+        {},
+        resolve
+      );
+      request.on('error', reject);
+      request.end();
+    });
+    expect(response.statusCode).toBe(200);
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).equals(sampleWavPayload)).toBe(true);
+  });
+
+  const functionOptions = {
+    lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+    requestFn: ((target, headers, onResponse) =>
+      http.request({ hostname: '127.0.0.1', port: upstreamPort, path: target.url.pathname, headers }, onResponse)
+    ) satisfies typeof requestPinned,
+  };
+  const callFunction = (file: string) => proxyFunction(
+    new Request(`http://localhost/api/proxy-audio?url=${encodeURIComponent(`http://cdn.public-audio.example.test/${file}`)}`),
+    functionOptions
+  );
+
+  it('passes on sound and video only, never something a browser could run', async () => {
+    for (const type of [undefined, 'audio/mpeg', 'Audio/MP4; codecs="mp4a.40.2"', 'video/mp4', 'application/ogg', 'application/octet-stream', 'binary/octet-stream']) {
+      expect(playableContentType(type), String(type)).toBeTruthy();
+    }
+    for (const type of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/json', 'text/javascript', 'audio/x"><script>']) {
+      expect(playableContentType(type), type).toBeNull();
+    }
+    const target = encodeURIComponent('http://cdn.public-audio.example.test/picture.svg');
+    expect((await fetch(`${baseUrl}/api/proxy-audio?url=${target}`)).status).toBe(415);
+    expect((await callFunction('picture.svg')).status).toBe(415);
+    expect((await callFunction('track.wav')).headers.get('content-security-policy')).toContain('sandbox');
+  });
+
+  it('holds a long file back while the listener reads nothing', async () => {
+    const response = await callFunction('long.mp3');
+    const reader = response.body!.getReader();
+    await reader.read();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(longBytesSent).toBeLessThan(20 * 1024 * 1024);
+    let received = 0;
+    for (let next = await reader.read(); !next.done; next = await reader.read()) received += next.value.length;
+    expect(received).toBeGreaterThan(39 * 1024 * 1024);
   });
 });

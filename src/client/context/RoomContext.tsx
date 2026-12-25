@@ -285,6 +285,10 @@ export function RoomProvider({
       }
     };
 
+    const handleReconnecting: ServerToClientEvents['room:reconnecting'] = (state) => {
+      setReconnecting(state.reconnecting && activeJoinRef.current !== null);
+    };
+
     const handleRoomState = (snapshot: RoomSnapshot) => {
       resetBoard(snapshot);
       setRoom(snapshot);
@@ -312,6 +316,10 @@ export function RoomProvider({
 
     const handlePlaybackUpdated = (playback: PlaybackState) => {
       setRoom((prev) => (prev ? { ...prev, playback } : prev));
+    };
+
+    const handleRepeat: ServerToClientEvents['playback:repeat'] = ({ repeatOne }) => {
+      setRoom((prev) => (prev ? { ...prev, repeatOne } : prev));
     };
 
     const handleFileShared: RoomEvents['file:shared'] = ({ message, sharedFiles }) => {
@@ -355,12 +363,14 @@ export function RoomProvider({
 
     sock.on('connect', handleConnect);
     sock.on('disconnect', handleDisconnect);
+    sock.on('room:reconnecting', handleReconnecting);
     sock.on('room:state', handleRoomState);
     sock.on('room:participants', handleParticipants);
     sock.on('room:control-mode', handleControlMode);
     sock.on('room:theme', handleRoomTheme);
     sock.on('queue:updated', handleQueueUpdated);
     sock.on('playback:updated', handlePlaybackUpdated);
+    sock.on('playback:repeat', handleRepeat);
     sock.on('file:shared', handleFileShared);
     sock.on('chat:message', handleChatMessage);
     sock.on('tab-audio:started', handleTabStarted);
@@ -385,12 +395,14 @@ export function RoomProvider({
       window.removeEventListener('online', refreshOnWake);
       sock.off('connect', handleConnect);
       sock.off('disconnect', handleDisconnect);
+      sock.off('room:reconnecting', handleReconnecting);
       sock.off('room:state', handleRoomState);
       sock.off('room:participants', handleParticipants);
       sock.off('room:control-mode', handleControlMode);
       sock.off('room:theme', handleRoomTheme);
       sock.off('queue:updated', handleQueueUpdated);
       sock.off('playback:updated', handlePlaybackUpdated);
+      sock.off('playback:repeat', handleRepeat);
       sock.off('file:shared', handleFileShared);
       sock.off('chat:message', handleChatMessage);
       sock.off('tab-audio:started', handleTabStarted);
@@ -473,9 +485,13 @@ export function RoomProvider({
       }
 
       return new Promise((resolve) => {
+        let timedOut = false;
         const timeout = window.setTimeout(() => {
-          resolve({ ok: false, error: 'Quá thời gian kết nối vào phòng.' });
-        }, 6000);
+          timedOut = true;
+          // The person sees an error now, so they must not appear in the room later.
+          if (!activeJoinRef.current) socket.emit('room:leave');
+          resolve({ ok: false, error: 'Vào phòng quá lâu. Vui lòng kiểm tra mạng rồi thử lại.' });
+        }, 15_000);
 
         socket.emit(
           'room:join',
@@ -485,9 +501,11 @@ export function RoomProvider({
             nickname: cleanName,
           },
           (ack: RoomJoinAck) => {
+            if (timedOut) return;
             window.clearTimeout(timeout);
             if (ack.ok && ack.room) {
               activeJoinRef.current = { roomId: ack.room.roomId, nickname: cleanName };
+              setReconnecting(false);
               resetBoard(ack.room);
               setRoom(ack.room);
               setRoomId(ack.room.roomId);
@@ -565,6 +583,7 @@ export function RoomProvider({
 
   const leaveRoom = useCallback(() => {
     activeJoinRef.current = null;
+    setReconnecting(false);
     setAudioDuckingFactorState(1);
     if (socket && socket.connected) {
       socket.emit('room:leave');

@@ -18,5 +18,5 @@ it('renders a readable, non-interactive version badge', () => {
 });
 
 it('uses the Milestone M14 release version', () => {
-  expect(packageJson.version).toBe('1.15.8');
+  expect(packageJson.version).toBe('1.16.0');
 });

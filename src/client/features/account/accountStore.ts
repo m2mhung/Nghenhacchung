@@ -66,7 +66,7 @@ function toAccountUser(u: import('firebase/auth').User): AccountUser {
 function friendlyAuthError(err: unknown): string | null {
   const code = (err as { code?: string } | null)?.code ?? '';
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return null;
-  if (code === 'auth/unauthorized-domain') return 'Tên miền này chưa được cho phép đăng nhập trong Firebase.';
+  if (code === 'auth/unauthorized-domain') return 'Trang này chưa được bật đăng nhập. Hãy báo cho người quản trị.';
   if (code === 'auth/network-request-failed') return 'Mất kết nối mạng, chưa đăng nhập được.';
   return 'Đăng nhập Google không thành công, thử lại nhé.';
 }

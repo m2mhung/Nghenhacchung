@@ -247,7 +247,7 @@ test('Sleep Timer (🌙 Hẹn giờ tắt) — User A fades out & shuts down loc
     // 5. Wait for User A's 3-second countdown to finish (~4s total) -> local shutdown screen
     await expect(userAPage.getByTestId('sleep-shutdown-screen')).toBeVisible({ timeout: 6000 });
     await expect(
-      userAPage.getByText('🌙 Đã tự động tắt chương trình theo hẹn giờ')
+      userAPage.getByText('🌙 Đã tự động tắt ứng dụng theo hẹn giờ')
     ).toBeVisible();
 
     await userAPage.screenshot({
@@ -274,7 +274,7 @@ test('Sleep Timer (🌙 Hẹn giờ tắt) — User A fades out & shuts down loc
     expect(afterShutdownAudioB.paused).toBe(false);
     expect(afterShutdownAudioB.currentTime).toBeGreaterThan(userBTimeBeforeShutdown + 0.3);
 
-    // 6. User A taps "Mở lại chương trình" -> returns cleanly to room entry screen with ?room= preserved
+    // 6. User A taps "Mở lại ứng dụng" -> returns cleanly to room entry screen with ?room= preserved
     await userAPage.getByTestId('wake-from-sleep-btn').click();
     await expect(userAPage.getByTestId('sleep-shutdown-screen')).toHaveCount(0);
     await expect(userAPage.getByTestId('invited-room-code')).toContainText(`#${roomId}`);

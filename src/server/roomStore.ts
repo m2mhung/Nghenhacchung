@@ -54,6 +54,7 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../shared/types.js';
 import { trackStartsAtMs } from '../shared/playbackStart.js';
+import { repeatCurrentTrack } from '../shared/repeatOne.js';
 import { moveQueuedTrack } from '../shared/queueOrder.js';
 
 const MAX_CHAT_HISTORY = 100;
@@ -71,6 +72,7 @@ interface InternalRoom {
   participants: Map<string, Participant>;
   queue: TrackItem[];
   playback: PlaybackState;
+  repeatOne: boolean;
   sharedFiles: SharedFileAttachment[];
   messages: ChatMessage[];
   activeTabStreamerSocketId: string | null;
@@ -168,7 +170,7 @@ export class RoomStore {
         this.scheduleAutoAdvance(room);
         return;
       }
-      this.advanceToNextInternal(room, 'Hệ thống', 'Tự động chuyển bài tiếp theo');
+      this.finishCurrentTrack(room);
       this.options.onAutoAdvance?.({
         roomId,
         playback: this.clonePlayback(room.playback),
@@ -225,6 +227,7 @@ export class RoomStore {
         anchorPositionSec: 0,
         anchorTimestampMs: now,
       },
+      repeatOne: false,
       sharedFiles: [],
       messages: [],
       activeTabStreamerSocketId: null,
@@ -792,6 +795,16 @@ export class RoomStore {
     };
   }
 
+  public setRepeatOne(
+    socketId: string,
+    repeatOne: unknown
+  ): { roomId: string; repeatOne: boolean } | null {
+    const room = this.getRoomForSocket(socketId);
+    if (!room) return null;
+    room.repeatOne = repeatOne === true;
+    return { roomId: room.roomId, repeatOne: room.repeatOne };
+  }
+
   public handleTrackEnded(
     socketId: string,
     trackId: string
@@ -809,7 +822,7 @@ export class RoomStore {
       };
     }
 
-    this.advanceToNextInternal(room, 'Hệ thống', 'Tự động chuyển bài tiếp theo');
+    this.finishCurrentTrack(room);
     return {
       roomId: room.roomId,
       advanced: true,
@@ -1594,6 +1607,19 @@ export class RoomStore {
     };
   }
 
+  /** The song played to its end: play it again on repeat, otherwise go on with the queue. */
+  private finishCurrentTrack(room: InternalRoom): void {
+    const again = room.repeatOne
+      ? repeatCurrentTrack(room.playback, computeLivePositionSec(room.playback), Date.now(), crypto.randomUUID())
+      : null;
+    if (!again) {
+      this.advanceToNextInternal(room, 'Hệ thống', 'Tự động chuyển bài tiếp theo');
+      return;
+    }
+    room.playback = again;
+    this.scheduleAutoAdvance(room);
+  }
+
   private advanceToNextInternal(room: InternalRoom, controllerName: string, actionLabel: string): void {
     const now = Date.now();
     if (room.queue.length > 0) {
@@ -1690,6 +1716,7 @@ export class RoomStore {
       participants,
       queue: room.queue.map((t) => ({ ...t })),
       playback: livePlayback,
+      repeatOne: room.repeatOne,
       sharedFiles: (room.sharedFiles ?? []).map(file => ({ ...file })),
       messages: room.messages.map(cloneChatMessage),
       activeTabStreamerSocketId: room.activeTabStreamerSocketId,

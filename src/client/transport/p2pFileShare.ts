@@ -269,7 +269,7 @@ export class P2PFileShareController {
       return {
         ok: false,
         statusCode: 413,
-        error: 'Tệp tải lên vượt quá giới hạn 25MB cho truyền trực tiếp P2P.',
+        error: 'Tệp quá lớn. Mỗi tệp tối đa 25MB.',
       };
     }
 
@@ -278,7 +278,7 @@ export class P2PFileShareController {
       return {
         ok: false,
         statusCode: 413,
-        error: 'Tệp tải lên vượt quá giới hạn 25MB cho truyền trực tiếp P2P.',
+        error: 'Tệp quá lớn. Mỗi tệp tối đa 25MB.',
       };
     }
 
@@ -602,7 +602,7 @@ function ensureGlobalP2PFetchInterceptor(): void {
           const body = init?.body;
           if (!body || typeof (body as FormData).get !== 'function') {
             return Response.json(
-              { ok: false, error: team ? 'Vui lòng đính kèm tệp.' : 'Vui lòng đính kèm tệp âm thanh ở trường "file".' },
+              { ok: false, error: team ? 'Vui lòng đính kèm tệp.' : 'Vui lòng đính kèm tệp âm thanh.' },
               { status: 400 }
             );
           }
@@ -610,7 +610,7 @@ function ensureGlobalP2PFetchInterceptor(): void {
           const fileEntry = (body as FormData).get('file');
           if (!fileEntry || typeof (fileEntry as Blob).size !== 'number') {
             return Response.json(
-              { ok: false, error: team ? 'Vui lòng đính kèm tệp.' : 'Vui lòng đính kèm tệp âm thanh ở trường "file".' },
+              { ok: false, error: team ? 'Vui lòng đính kèm tệp.' : 'Vui lòng đính kèm tệp âm thanh.' },
               { status: 400 }
             );
           }

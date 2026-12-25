@@ -259,7 +259,23 @@ export async function validateSafeExternalUrl(
   };
 }
 
-function defaultPerformRequest(
+/**
+ * Proxied bytes come from our own origin, so anything a browser could run as a page (HTML, SVG,
+ * XML…) must never pass. Returns the type to answer with, or null to refuse.
+ */
+export function playableContentType(raw: string | undefined): string | null {
+  const type = raw?.split(';')[0].trim().toLowerCase() || 'audio/mpeg';
+  return /^(audio|video)\/[\w.+-]+$/.test(type) || /^(application|binary)\/(ogg|mp4|octet-stream)$/.test(type)
+    ? type
+    : null;
+}
+
+export const PROXY_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; sandbox",
+} as const;
+
+export function requestPinned(
   target: ValidatedTarget,
   headers: http.OutgoingHttpHeaders,
   onResponse: (res: http.IncomingMessage) => void
@@ -280,7 +296,9 @@ function defaultPerformRequest(
         ...headers,
         Host: target.url.host,
       },
-      // Pin connection to the already-validated DNS address to prevent DNS rebinding TOCTOU
+      // Pin connection to the already-validated DNS address to prevent DNS rebinding TOCTOU.
+      // Without a family, Node asks the lookup for a list of addresses and rejects this single one.
+      family: target.resolvedFamily,
       lookup: (_hostname, _opts, cb) => {
         cb(null, target.resolvedAddress, target.resolvedFamily);
       },
@@ -293,7 +311,7 @@ export function createAudioProxyHandler(options: AudioProxyOptions = {}): Reques
   const lookupFn = options.lookupFn ?? defaultDnsLookup;
   const timeoutMs = options.timeoutMs ?? 12000;
   const maxRedirects = options.maxRedirects ?? 3;
-  const requestFn = options.requestFn ?? defaultPerformRequest;
+  const requestFn = options.requestFn ?? requestPinned;
 
   return async (req: Request, res: Response): Promise<void> => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
@@ -359,17 +377,19 @@ export function createAudioProxyHandler(options: AudioProxyOptions = {}): Reques
             return;
           }
 
-          const contentType = upstreamRes.headers['content-type'] ?? 'audio/mpeg';
-          if (typeof contentType === 'string' && contentType.toLowerCase().startsWith('text/html')) {
-            upstreamRes.resume();
-            finishError(new AudioProxyError(415, 'Upstream URL returned HTML instead of an audio stream.'));
+          const contentType = playableContentType(upstreamRes.headers['content-type']);
+          if (!contentType) {
+            upstreamReq.destroy();
+            finishError(new AudioProxyError(415, 'Upstream URL did not return an audio stream.'));
             return;
           }
 
           settled = true;
+          // A listener with a full buffer stops reading for a while: that is no timeout.
+          upstreamReq.setTimeout(0);
           res.status(statusCode === 206 ? 206 : 200);
           res.setHeader('Content-Type', contentType);
-          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.set(PROXY_SECURITY_HEADERS);
           res.setHeader('Access-Control-Allow-Origin', '*');
 
           const acceptRanges = upstreamRes.headers['accept-ranges'];

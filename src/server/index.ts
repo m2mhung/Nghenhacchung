@@ -357,7 +357,7 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       }
 
       if (!req.file) {
-        res.status(400).json({ ok: false, error: 'Vui lòng đính kèm tệp âm thanh ở trường "file".' });
+        res.status(400).json({ ok: false, error: 'Vui lòng đính kèm tệp âm thanh.' });
         return;
       }
 
@@ -755,6 +755,21 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       ack?.({ ok: true, playback: res.playback });
     });
 
+    socket.on('playback:set-repeat', (payload, ack) => {
+      const perm = roomStore.canControlPlayback(socket.id);
+      if (!perm.ok) {
+        ack?.({ ok: false, error: perm.error });
+        return;
+      }
+      const res = roomStore.setRepeatOne(socket.id, payload?.repeatOne);
+      if (!res) {
+        ack?.({ ok: false });
+        return;
+      }
+      io.to(res.roomId).emit('playback:repeat', { repeatOne: res.repeatOne });
+      ack?.({ ok: true, repeatOne: res.repeatOne });
+    });
+
     socket.on('playback:ended', (payload, ack) => {
       const requestedTrackId = payload?.trackId ?? '';
       const roomId = roomStore.getSocketRoomId(socket.id);
@@ -917,12 +932,12 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     socket.on('video:signal', (payload, ack) => {
       const targetSocketId = payload?.targetSocketId;
       if (typeof targetSocketId !== 'string' || !targetSocketId) {
-        ack?.({ ok: false, error: 'Thiếu targetSocketId.' });
+        ack?.({ ok: false, error: 'Không rõ cần kết nối tới ai.' });
         return;
       }
       const sender = roomStore.canRelayInSameRoom(socket.id, targetSocketId);
       if (!sender) {
-        ack?.({ ok: false, error: 'Peer đích không cùng phòng.' });
+        ack?.({ ok: false, error: 'Người này không còn trong phòng.' });
         return;
       }
       const normalized = normalizeSignalData(payload);
@@ -946,12 +961,12 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     socket.on('voice:signal', (payload, ack) => {
       const targetSocketId = payload?.targetSocketId;
       if (typeof targetSocketId !== 'string' || !targetSocketId) {
-        ack?.({ ok: false, error: 'Thiếu targetSocketId.' });
+        ack?.({ ok: false, error: 'Không rõ cần kết nối tới ai.' });
         return;
       }
       const sender = roomStore.canRelayInSameRoom(socket.id, targetSocketId);
       if (!sender) {
-        ack?.({ ok: false, error: 'Peer đích không cùng phòng.' });
+        ack?.({ ok: false, error: 'Người này không còn trong phòng.' });
         return;
       }
       const normalized = normalizeSignalData(payload);
@@ -1029,12 +1044,12 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
     socket.on('tab-audio:signal', (payload, ack) => {
       const targetSocketId = payload?.targetSocketId;
       if (typeof targetSocketId !== 'string' || !targetSocketId) {
-        ack?.({ ok: false, error: 'Thiếu targetSocketId.' });
+        ack?.({ ok: false, error: 'Không rõ cần kết nối tới ai.' });
         return;
       }
       const sender = roomStore.canRelayInSameRoom(socket.id, targetSocketId);
       if (!sender) {
-        ack?.({ ok: false, error: 'Peer đích không cùng phòng.' });
+        ack?.({ ok: false, error: 'Người này không còn trong phòng.' });
         return;
       }
       const normalized = normalizeSignalData(payload);

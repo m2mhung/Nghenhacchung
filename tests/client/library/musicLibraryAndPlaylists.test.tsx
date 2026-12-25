@@ -394,7 +394,7 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
     fireEvent.click(screen.getByTestId('create-playlist-btn'));
     expect(screen.getByText('Playlist Cuối Tuần')).toBeInTheDocument();
 
-    // Toggle Shuffle & cycle Loop (off -> all -> one -> off)
+    // Toggle Shuffle & Loop (off <-> all); repeating one song is the player's own button
     const shuffleBtn = screen.getByTestId('playlist-shuffle-btn');
     expect(shuffleBtn).toHaveTextContent('Tuần tự');
     fireEvent.click(shuffleBtn);
@@ -405,7 +405,8 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
     fireEvent.click(loopBtn);
     expect(loopBtn).toHaveTextContent('Lặp danh sách');
     fireEvent.click(loopBtn);
-    expect(loopBtn).toHaveTextContent('Lặp 1 bài');
+    expect(loopBtn).toHaveTextContent('Lặp: Tắt');
+    fireEvent.click(loopBtn);
 
     // Batch import YouTube Playlist into active playlist
     fireEvent.change(screen.getByTestId('batch-links-input'), {
@@ -420,13 +421,13 @@ describe('Persistent Music Library, Playlists (Shuffle/Loop), Batch Importer & P
       expect(screen.getByText('Xuân Thì (Live Studio)')).toBeInTheDocument();
     });
 
-    // Play All Playlist with Shuffle + Loop One active
+    // Play All Playlist with Shuffle + Loop active
     fireEvent.click(screen.getByTestId('play-all-playlist-btn'));
     expect(onPlayPlaylist).toHaveBeenCalledTimes(1);
     const [playedTracks, playedPl, playedMode] = onPlayPlaylist.mock.calls[0];
     expect(playedTracks).toHaveLength(2);
     expect(playedPl.name).toBe('Playlist Cuối Tuần');
-    expect(playedMode).toEqual({ shuffle: true, loopMode: 'one' });
+    expect(playedMode).toEqual({ shuffle: true, loopMode: 'all' });
 
     // Switch to Tab 3: Top nghe nhiều & Lịch sử
     fireEvent.click(screen.getByTestId('lib-tab-stats'));

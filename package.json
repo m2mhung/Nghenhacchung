@@ -1,6 +1,6 @@
 {
   "name": "nghe-nhac-chung",
-  "version": "1.15.8",
+  "version": "1.16.0",
   "private": true,
   "description": "NgheNhacChung — Phòng nghe nhạc đồng bộ thời gian thực, chat & WebRTC voice chat",
   "type": "module",

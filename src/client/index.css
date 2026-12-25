@@ -244,7 +244,10 @@ body {
     width: min(100%, var(--nnc-video-h) * 16 / 9);
   }
 
-  /* Play, next and volume share one row. */
+  .nnc-np-controls {
+    container: np-controls / inline-size;
+  }
+  /* Play, next, repeat and volume share one row. */
   .nnc-np-buttons {
     flex-direction: row;
     align-items: center;
@@ -279,6 +282,23 @@ body {
   }
 }
 
+/* Little room: the play button gives up its label so the volume bar stays usable. */
+@container np-controls (max-width: 22.5rem) {
+  [data-testid='now-playing-card'][data-video='true'] [data-testid='play-pause-btn'] {
+    width: 44px;
+    padding-inline: 0;
+
+    > span {
+      display: none;
+    }
+  }
+}
+@container np-controls (max-width: 16rem) {
+  [data-testid='now-playing-card'][data-video='true'] :is(.nnc-np-buttons, [data-testid='player-transport-row'], [data-testid='player-volume-row']) {
+    gap: 0.375rem;
+  }
+}
+
 @container (min-width: 600px) {
   [data-testid='now-playing-card'][data-video='true'] {
     --nnc-video-h: 36dvh;
@@ -290,7 +310,7 @@ body {
   @container (min-width: 540px) {
     [data-testid='now-playing-card'][data-video='true'] {
       --nnc-video-h: max(236px, 44dvh);
-      --nnc-side-w: 14rem;
+      --nnc-side-w: 15rem;
       display: grid;
       column-gap: 14px;
       /* The picture stops at 44% of the height, unless the card is so wide that 26rem are left beside a bigger one. */
@@ -332,9 +352,6 @@ body {
       [data-testid='ducking-active-badge'] {
         margin-left: 0;
       }
-      [data-testid='skip-next-btn'] {
-        min-width: 38px;
-      }
     }
     /* Title, controls, then the queue down to the bottom edge of the video. */
     [data-testid='now-playing-card'][data-video='true'][data-queue-beside] {
@@ -347,16 +364,6 @@ body {
         grid-area: 4 / 2;
         position: relative;
         margin-top: 0.625rem;
-      }
-    }
-  }
-  @container (min-width: 540px) and (max-width: 699px) {
-    [data-testid='now-playing-card'][data-video='true'] [data-testid='play-pause-btn'] {
-      width: 44px;
-      padding-inline: 0;
-
-      > span {
-        display: none;
       }
     }
   }
