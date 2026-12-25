@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  alignYouTubeVideo,
   getYouTubeSingletonHostElement,
+  setYouTubeVideoPlace,
   prewarmYouTubeSingleton,
   resetYouTubeLoaderForTests,
   YOUTUBE_SINGLETON_HOST_ID,
@@ -892,6 +894,24 @@ describe('T-14 iOS Safari / Standalone PWA 2-Layer Instant YouTube Audio', () =>
     expect(host.style.pointerEvents).toBe('auto');
     expect(host.style.getPropertyValue('clip-path')).toBe('none');
     expect(playerConstructCount).toBe(1);
+
+    // 6. The TV of the living room takes the video over while it is on screen, and gives it back
+    const tv = document.createElement('div');
+    tv.getBoundingClientRect = () =>
+      ({ left: 40, top: 200, right: 360, bottom: 380, width: 320, height: 180, x: 40, y: 200, toJSON: () => ({}) }) as DOMRect;
+    document.body.appendChild(tv);
+    setYouTubeVideoPlace(tv);
+    expect([host.style.left, host.style.top, host.style.width]).toEqual(['40px', '200px', '320px']);
+    tv.style.display = 'none';
+    alignYouTubeVideo();
+    expect([host.style.left, host.style.top]).toEqual(['12px', '124px']);
+    tv.style.display = '';
+    alignYouTubeVideo();
+    expect(host.style.left).toBe('40px');
+    setYouTubeVideoPlace(null);
+    expect(host.style.left).toBe('12px');
+    expect(host.querySelector('iframe')).toBe(originalIframe);
+    tv.remove();
 
     adapter.destroy();
     stickyHeader.remove();

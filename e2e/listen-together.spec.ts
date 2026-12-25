@@ -372,7 +372,7 @@ test('Scenario 1 — Cross-Platform Desktop Host (1280x800) + Mobile iPhone Safa
     await expect(hostPage.getByTestId('active-room-id')).toBeVisible();
 
     const roomId = (await hostPage.getByTestId('active-room-id').innerText()).trim();
-    expect(roomId).toMatch(/^r-[2-9a-hj-km-np-z]{3}$/);
+    expect(roomId).toMatch(/^r-[2-9a-hj-km-np-z]{8}$/);
     await expect(hostPage.getByTestId('online-count')).toHaveText('1');
     expect(new URL(hostPage.url()).pathname).toBe(`/${roomId}`);
 
@@ -846,7 +846,7 @@ test('Scenario 2 — Serverless Vercel P2P Mode (?transport=p2p-local over RTCDa
     expect(statelessRoomRes.status).toBe(201);
     const statelessRoomJson = (await statelessRoomRes.json()) as { ok: boolean; roomId: string };
     expect(statelessRoomJson.ok).toBe(true);
-    expect(statelessRoomJson.roomId).toMatch(/^r-[2-9a-hj-km-np-z]{3}$/);
+    expect(statelessRoomJson.roomId).toMatch(/^r-[2-9a-hj-km-np-z]{8}$/);
 
     const p2pRoomId = statelessRoomJson.roomId;
     const p2pRoomUrl = `${resolvedServerlessUrl}/${encodeURIComponent(
@@ -1236,7 +1236,7 @@ test('Scenario 3 — Full M5 N-User (Host Minh, DJ Lan, Mobile Member Hùng): 3-
     await minhPage.getByTestId('create-room-btn').click();
     await expect(minhPage.getByTestId('active-room-id')).toBeVisible();
     const roomId = (await minhPage.getByTestId('active-room-id').innerText()).trim();
-    expect(roomId).toMatch(/^r-[2-9a-hj-km-np-z]{3}$/);
+    expect(roomId).toMatch(/^r-[2-9a-hj-km-np-z]{8}$/);
     const shortInviteUrl = `${resolvedBaseUrl}/${encodeURIComponent(roomId)}`;
     const legacyInviteUrl = `${resolvedBaseUrl}/?room=${encodeURIComponent(roomId)}`;
 

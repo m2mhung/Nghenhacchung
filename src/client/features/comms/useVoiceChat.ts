@@ -339,6 +339,9 @@ export interface UseVoiceChatReturn {
   toggleMute: () => void;
   toggleDeafen: () => void;
   setVoiceVolume: (volume: number) => void;
+  /** One person's voice on this device only, 0 to 1, on top of the volume of all voices. */
+  peerVolumes: Readonly<Record<string, number>>;
+  setPeerVolume: (socketId: string, volume: number) => void;
   toggleAutoDuck: () => void;
 }
 
@@ -369,6 +372,8 @@ export function useVoiceChat(
   const isMutedRef = useRef<boolean>(false);
   const isDeafenedRef = useRef<boolean>(false);
   const voiceVolumeRef = useRef<number>(voiceVolume);
+  const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
+  const peerVolumesRef = useRef(peerVolumes);
   const autoDuckEnabledRef = useRef<boolean>(autoDuckEnabled);
   const isDuckedRef = useRef<boolean>(false);
   const currentDuckFactorRef = useRef<number>(1.0);
@@ -679,6 +684,14 @@ export function useVoiceChat(
     [detachAnalyser]
   );
 
+  const applyPeerOutput = useCallback((entry: InternalPeerEntry) => {
+    if (!entry.audioEl) return;
+    const own = peerVolumesRef.current[entry.socketId] ?? 1;
+    // iPhones ignore the volume of a sound on a page, but they do follow muted.
+    entry.audioEl.muted = isDeafenedRef.current || own === 0;
+    entry.audioEl.volume = clamp01(voiceVolumeRef.current * own);
+  }, []);
+
   const resumeVoiceAudioOutputsSync = useCallback(() => {
     const ctx = audioCtxRef.current;
     if (isAudioContextSuspendedLike(ctx) && typeof ctx?.resume === 'function') {
@@ -694,8 +707,7 @@ export function useVoiceChat(
 
     for (const entry of peersRef.current.values()) {
       if (!entry.audioEl || entry.disposing) continue;
-      entry.audioEl.muted = isDeafenedRef.current;
-      entry.audioEl.volume = clamp01(voiceVolumeRef.current);
+      applyPeerOutput(entry);
       if (!isDeafenedRef.current && entry.audioEl.paused) {
         safePlayAudioElement(entry.audioEl);
       }
@@ -1145,8 +1157,7 @@ export function useVoiceChat(
 
         if (entry.audioEl && remoteStream) {
           const audioEl = entry.audioEl;
-          audioEl.muted = isDeafenedRef.current;
-          audioEl.volume = clamp01(voiceVolumeRef.current);
+          applyPeerOutput(entry);
           try {
             audioEl.srcObject = remoteStream;
           } catch {
@@ -1934,7 +1945,7 @@ export function useVoiceChat(
 
     for (const entry of peersRef.current.values()) {
       if (entry.audioEl) {
-        entry.audioEl.muted = nextDeafened;
+        applyPeerOutput(entry);
         if (!nextDeafened && entry.audioEl.paused) {
           safePlayAudioElement(entry.audioEl);
         }
@@ -1955,12 +1966,16 @@ export function useVoiceChat(
     setVoiceVolumeState(clamped);
     persistVoiceVolume(clamped);
 
-    for (const entry of peersRef.current.values()) {
-      if (entry.audioEl) {
-        entry.audioEl.volume = clamped;
-      }
-    }
-  }, []);
+    for (const entry of peersRef.current.values()) applyPeerOutput(entry);
+  }, [applyPeerOutput]);
+
+  const setPeerVolume = useCallback((socketId: string, volume: number) => {
+    const next = { ...peerVolumesRef.current, [socketId]: clamp01(volume) };
+    peerVolumesRef.current = next;
+    setPeerVolumes(next);
+    const entry = peersRef.current.get(socketId);
+    if (entry) applyPeerOutput(entry);
+  }, [applyPeerOutput]);
 
   const toggleAutoDuck = useCallback(() => {
     const next = !autoDuckEnabledRef.current;
@@ -2455,6 +2470,8 @@ export function useVoiceChat(
     toggleMute,
     toggleDeafen,
     setVoiceVolume,
+    peerVolumes,
+    setPeerVolume,
     toggleAutoDuck,
   };
 }

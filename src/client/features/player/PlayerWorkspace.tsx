@@ -47,6 +47,7 @@ import { SeekBar } from './SeekBar.js';
 import { useSleepTimer } from '../sleep-timer/index.js';
 import { useQueueBesideVideo } from './useQueueBesideVideo.js';
 import { useSyncedPlayback } from './useSyncedPlayback.js';
+import { usePublishToLivingRoom } from '../living-room/feed.js';
 
 import { t } from '../../i18n/index.js';
 export interface PlayerWorkspaceProps {
@@ -637,6 +638,31 @@ export function PlayerWorkspace({ adapterFactory }: PlayerWorkspaceProps = {}): 
 
   const volumePercent = isMuted ? 0 : Math.round(userVolume * 100);
   const isDucked = audioDuckingFactor < 0.99;
+
+  usePublishToLivingRoom('player', () => ({
+    track: currentTrack,
+    queueLength: queue.length,
+    isPlaying,
+    hasVideo: isYouTube && activePlaybackLayer !== 'audio',
+    isPreparing: isPreparing && !adapterError,
+    positionSec: displayedPositionSec,
+    durationSec: effectiveDurationSec,
+    maxSec: sliderMaxSec,
+    volumePercent,
+    repeatOne,
+    canControl,
+    needsTap: autoplayBlocked,
+    error: adapterError,
+    notice: feedback,
+    soundOnly: canToggleBackgroundAudio ? { on: forceBackgroundAudio, toggle: toggleForceBackgroundAudio } : null,
+    playPause: handlePlayPauseToggle,
+    next: handleSkipNext,
+    toggleRepeat: handleRepeatToggle,
+    seek: seekToPosition,
+    setVolume: (percent) => setUserVolume(percent / 100),
+    unlock: () => void unlockAudio(),
+    retry: retryPlayback,
+  }));
 
   const queueList = queue.length === 0 ? (
     <div data-testid="track-queue-list" className={queueBesideVideo ? 'px-1 pt-1' : 'min-w-0 flex-1 basis-60'}>

@@ -203,6 +203,7 @@ export function applyTheme(
   const preset = getThemePreset(themeId);
   const html = doc.documentElement;
   html.dataset.theme = preset.id;
+  delete html.dataset.roomLayout;
   if (preset.fx) html.dataset.fx = preset.fx;
   else delete html.dataset.fx;
   html.dataset.mode = mode;
@@ -212,12 +213,24 @@ export function applyTheme(
   const meta = doc.querySelector('meta[name="theme-color"]');
   meta?.setAttribute('content', preset.chrome[mode]);
 
-  if (preset.fontHref && !loadedFonts.has(preset.fontHref)) {
-    loadedFonts.add(preset.fontHref);
-    const link = doc.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = preset.fontHref;
-    link.dataset.nncThemeFont = preset.id;
-    doc.head.appendChild(link);
-  }
+  if (preset.fontHref) loadFont(preset.id, preset.fontHref, doc);
+}
+
+function loadFont(name: string, href: string, doc: Document): void {
+  if (loadedFonts.has(href)) return;
+  loadedFonts.add(href);
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  link.dataset.nncThemeFont = name;
+  doc.head.appendChild(link);
+}
+
+/** The living room brings its own colours (living-room.css), whatever theme is chosen. */
+export function applyLivingRoomLook(doc: Document | undefined = typeof document !== 'undefined' ? document : undefined): void {
+  if (!doc) return;
+  applyTheme(DEFAULT_THEME_ID, 'dark', doc);
+  doc.documentElement.dataset.roomLayout = 'living';
+  doc.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#12312f');
+  loadFont('living-room', 'https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;700&display=swap', doc);
 }

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./themes.generated.css";
+@import "./features/living-room/living-room.css";
 
 :root {
   color-scheme: dark;

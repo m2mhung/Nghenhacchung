@@ -1,6 +1,6 @@
 {
   "name": "nghe-nhac-chung",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "private": true,
   "description": "NgheNhacChung — Phòng nghe nhạc đồng bộ thời gian thực, chat & WebRTC voice chat",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "cors": "^2.8.6",
     "express": "^4.22.3",
-    "firebase": "^12.19.0",
+    "firebase": "^13.5.1",
     "lucide-react": "^1.88.0",
     "multer": "^2.5.0",
     "peerjs": "^1.5.5",

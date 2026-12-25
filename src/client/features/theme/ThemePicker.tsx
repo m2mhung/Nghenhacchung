@@ -4,6 +4,8 @@ import { Check, Lock, Monitor, Moon, Palette, Sun, Users } from 'lucide-react';
 import { getThemePreset, type ThemeModePreference } from './themes';
 import { ThemeGroupTabs, groupOfTheme, presetsInGroup, type ThemeGroup } from './ThemeGroupTabs';
 import { useTheme } from './useTheme';
+import { RoomLayoutPick } from '../living-room/RoomLayoutPick.js';
+import { useRoomLayout } from '../living-room/layoutStore.js';
 
 import { t } from '../../i18n/index.js';
 export interface ThemePickerProps {
@@ -41,6 +43,7 @@ export function ThemePicker({
   } =
     useTheme();
   const locked = roomLocked;
+  const living = useRoomLayout() === 'living';
   const roomOn = room?.enabled ?? true;
   const sharedForMember = Boolean(room && !room.isHost && roomOn && room.allowMembers);
   const showHostToggle = Boolean(room?.isHost && onToggleRoomTheme);
@@ -133,6 +136,13 @@ export function ThemePicker({
           data-testid="theme-picker-panel"
           className={`fixed inset-x-3 bottom-3 z-50 max-h-[80dvh] overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-4 text-slate-100 shadow-2xl shadow-black/60 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:w-72 ${desktopPosition}`}
         >
+          <p className="mb-2 text-xs font-semibold text-slate-300">{t('Kiểu phòng')}</p>
+          <RoomLayoutPick idPrefix="room-layout" className="mb-2" />
+          <p className="mb-3 text-[11px] leading-snug text-slate-400">
+            {living
+              ? t('Phòng khách có màu riêng. Các bộ màu bên dưới dành cho kiểu Mặc định.')
+              : t('Chỉ đổi trên máy bạn, người khác vẫn thấy kiểu họ chọn.')}
+          </p>
           {showHostToggle && (
             <label
               data-testid="room-theme-toggle"

@@ -1,5 +1,5 @@
 /* NgheNhacChung Safe App-Shell Service Worker */
-const CACHE_NAME = 'nnc-shell-v32';
+const CACHE_NAME = 'nnc-shell-v33';
 const CACHE_PREFIX = 'nnc-shell-';
 
 const PRECACHE_SHELL_URLS = [
@@ -37,6 +37,9 @@ const BYPASS_EXACT_PATHS = new Set([
   '/demo-tracks',
   '/uploads',
   '/sw.js',
+  // Pages of their own: a visit must not replace the cached app shell.
+  '/quyen-rieng-tu.html',
+  '/privacy.html',
 ]);
 
 const STATIC_SHELL_PREFIXES = ['/assets/', '/icons/'];

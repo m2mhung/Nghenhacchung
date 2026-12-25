@@ -18,6 +18,7 @@ import type {
   MeetingEntryAddPayload,
   MeetingMinutesUpdatePayload,
   MeetingSpeechLang,
+  Participant,
   ReactionEvent,
   RoomMeetingNotesState,
 } from '../../../shared/types.js';
@@ -37,6 +38,7 @@ import { useTabAudioShare } from './useTabAudioShare.js';
 import { useVoiceChat } from './useVoiceChat.js';
 import { detectPlatformCapabilities } from '../../lib/platformAudio.js';
 import { TabShareButton, VoiceChatBar } from './VoiceChatBar.js';
+import { usePublishToLivingRoom } from '../living-room/feed.js';
 
 import { t } from '../../i18n/index.js';
 const REACTION_TTL_MS = 2500;
@@ -403,6 +405,68 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
     return handleStopMeeting(autoGenerate);
   }
 
+  const voiceStateOf = (p: Participant) => {
+    const isSelf = p.userId === userId || Boolean(mySocketId && p.socketId === mySocketId);
+    const peerOverride = voice.peerStateOverrides[p.socketId];
+
+    const effectiveInVoice = isSelf ? voice.inVoice || p.inVoice : p.inVoice;
+    const effectiveMuted = isSelf
+      ? voice.inVoice
+        ? voice.isMuted
+        : p.isMuted
+      : peerOverride
+        ? peerOverride.isMuted
+        : p.isMuted;
+    const effectiveDeafened = isSelf
+      ? voice.inVoice
+        ? voice.isDeafened
+        : p.isDeafened
+      : peerOverride
+        ? peerOverride.isDeafened
+        : p.isDeafened;
+
+    const isSpeaking =
+      effectiveInVoice &&
+      !effectiveMuted &&
+      (voice.speakingSocketIds.has(p.socketId) ||
+        (isSelf &&
+          (voice.speakingSocketIds.has('local') ||
+            Boolean(mySocketId && voice.speakingSocketIds.has(mySocketId)))));
+
+    return { isSelf, effectiveInVoice, effectiveMuted, effectiveDeafened, isSpeaking };
+  };
+
+  usePublishToLivingRoom('comms', () => ({
+    people: participants.map((p) => {
+      const state = voiceStateOf(p);
+      return {
+        id: p.socketId,
+        userId: p.userId,
+        name: p.nickname,
+        isSelf: state.isSelf,
+        role: resolveEffectiveParticipantRole(room, p),
+        inVoice: state.effectiveInVoice,
+        isMuted: state.effectiveMuted,
+        isSpeaking: state.isSpeaking,
+      };
+    }),
+    messages: mergedMessages,
+    reactions: floatingReactions,
+    inVoice: voice.inVoice,
+    isJoining: voice.isJoining,
+    isMuted: voice.isMuted,
+    isDeafened: voice.isDeafened,
+    voiceError: voice.errorMessage,
+    peerVolumes: voice.peerVolumes,
+    joinVoice: () => void voice.joinVoice(),
+    leaveVoice: voice.leaveVoice,
+    toggleMute: voice.toggleMute,
+    toggleDeafen: voice.toggleDeafen,
+    clearVoiceError: voice.clearError,
+    setPeerVolume: voice.setPeerVolume,
+    send: handleSendMessage,
+  }));
+
   const localDisplayName = nickname?.trim() || selfParticipant?.nickname || 'Bạn';
 
   return (
@@ -432,32 +496,7 @@ export function CommsPanel({ videoHost }: { videoHost?: HTMLElement | null } = {
         className="flex max-h-16 shrink-0 flex-wrap items-center gap-1 overflow-y-auto rounded-xl border border-slate-800/70 bg-slate-950/55 px-2 py-1"
       >
         {participants.map((p) => {
-          const isSelf = p.userId === userId || Boolean(mySocketId && p.socketId === mySocketId);
-          const peerOverride = voice.peerStateOverrides[p.socketId];
-
-          const effectiveInVoice = isSelf ? voice.inVoice || p.inVoice : p.inVoice;
-          const effectiveMuted = isSelf
-            ? voice.inVoice
-              ? voice.isMuted
-              : p.isMuted
-            : peerOverride
-              ? peerOverride.isMuted
-              : p.isMuted;
-          const effectiveDeafened = isSelf
-            ? voice.inVoice
-              ? voice.isDeafened
-              : p.isDeafened
-            : peerOverride
-              ? peerOverride.isDeafened
-              : p.isDeafened;
-
-          const isSpeaking =
-            effectiveInVoice &&
-            !effectiveMuted &&
-            (voice.speakingSocketIds.has(p.socketId) ||
-              (isSelf &&
-                (voice.speakingSocketIds.has('local') ||
-                  Boolean(mySocketId && voice.speakingSocketIds.has(mySocketId)))));
+          const { isSelf, effectiveInVoice, effectiveMuted, effectiveDeafened, isSpeaking } = voiceStateOf(p);
 
           const isSharingTab = isSelf
             ? tabShare.isSharingLocalTab || p.isSharingTabAudio

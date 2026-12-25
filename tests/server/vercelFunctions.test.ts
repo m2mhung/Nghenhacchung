@@ -10,7 +10,7 @@ import { GET as getProxyAudio } from '../../api/proxy-audio.js';
 import { POST as postResolveLink } from '../../api/resolve-link.js';
 import { POST as postRooms } from '../../api/rooms.js';
 import { createVercelStatelessServer } from '../../e2e/vercelStatelessServer.js';
-import { SHORT_ROOM_ID_REGEX } from '../../src/server/roomStore.js';
+import { ROOM_CODE_REGEX } from '../../src/shared/roomCode.js';
 
 describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
   let upstreamServer: http.Server;
@@ -174,7 +174,7 @@ describe('Vercel Serverless Functions (api/*.ts & vercel.json)', () => {
       room: { roomId: string; name: string; participants: unknown[]; queue: unknown[] };
     };
     expect(autoBody.ok).toBe(true);
-    expect(autoBody.roomId).toMatch(SHORT_ROOM_ID_REGEX);
+    expect(autoBody.roomId).toMatch(ROOM_CODE_REGEX);
     expect(autoBody.room.name).toBe('Phòng của Minh Acoustic');
     expect(autoBody.room.participants).toEqual([]);
     expect(autoBody.room.queue).toEqual([]);

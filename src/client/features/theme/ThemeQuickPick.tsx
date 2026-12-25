@@ -3,6 +3,7 @@ import { Monitor, Moon, Sun } from 'lucide-react';
 import { getThemePreset, type ThemeModePreference } from './themes';
 import { ThemeGroupTabs, groupOfTheme, presetsInGroup, type ThemeGroup } from './ThemeGroupTabs';
 import { useTheme } from './useTheme';
+import { RoomLayoutPick } from '../living-room/RoomLayoutPick.js';
 
 import { t } from '../../i18n/index.js';
 const MODE_OPTIONS: { value: ThemeModePreference; label: string; Icon: typeof Sun }[] = [
@@ -107,6 +108,8 @@ export function ThemeQuickPick({ className = '' }: { className?: string }) {
         })}
       </ul>
       <p className="mt-1 text-[11px] leading-snug text-slate-500">{t(active.description)}.</p>
+      <p className="mt-3 mb-1.5 text-xs font-semibold text-slate-300">{t('Kiểu phòng')}</p>
+      <RoomLayoutPick idPrefix="quick-layout" />
     </section>
   );
 }

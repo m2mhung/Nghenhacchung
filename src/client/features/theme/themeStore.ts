@@ -11,6 +11,7 @@
  * effective theme to <html>.
  */
 import {
+  applyLivingRoomLook,
   applyTheme,
   getThemePreset,
   isThemeId,
@@ -149,14 +150,24 @@ export function chooseMode(mode: ThemeModePreference): void {
   setPersonalMode(mode);
 }
 
+let livingRoomOnScreen = false;
+
+/** While the living room is on screen it hides the theme; the choice of theme itself stays. */
+export function setLivingRoomOnScreen(on: boolean): void {
+  if (livingRoomOnScreen === on) return;
+  livingRoomOnScreen = on;
+  commit(state);
+}
+
 let lastApplied = '';
 function commit(next: ThemeState): void {
   state = next;
   const eff = computeEffectiveTheme(state);
-  const key = `${eff.themeId}|${eff.mode}`;
+  const key = livingRoomOnScreen ? 'living-room' : `${eff.themeId}|${eff.mode}`;
   if (key !== lastApplied) {
     lastApplied = key;
-    applyTheme(eff.themeId, eff.mode);
+    if (livingRoomOnScreen) applyLivingRoomLook();
+    else applyTheme(eff.themeId, eff.mode);
   }
   for (const l of listeners) l();
 }
@@ -242,6 +253,7 @@ export function initThemeStore(): void {
 /** Test helper. */
 export function resetThemeStoreForTests(): void {
   lastApplied = '';
+  livingRoomOnScreen = false;
   roomPublisher = null;
   state = createInitialState();
   commit(state);

@@ -1,5 +1,9 @@
 # 🎧 Nghe Nhạc Chung — Studio Vinyl Lounge
 
+**M17 (v1.17.0)** đổi mã phòng mới sang 8 ký tự ngẫu nhiên để người lạ không đoán được; link mời cũ vẫn dùng được. Thêm trang quyền riêng tư tiếng Việt (`/quyen-rieng-tu.html`) và tiếng Anh (`/privacy.html`), nâng Firebase lên bản 13.
+
+Bản này cũng có thêm kiểu phòng **Phòng khách**, chọn ở màn hình đầu hoặc trong **Tiện ích → Giao diện**; kiểu cũ vẫn là mặc định và mỗi người tự chọn trên máy mình. Bạn bè ngồi trên ghế sofa, lời nhắn hiện trên đầu, bài hát hoặc video nằm trên TV. Đông hơn 5 người (4 trên điện thoại) thì những người còn lại đứng sau ghế, ai vừa nói hoặc nhắn sẽ được đổi lên ghế, và có danh sách tìm theo tên. Chạm vào ai để chỉnh tiếng riêng người đó, chạm vào mình để chọn hình: 12 con vật, ảnh Google hoặc ảnh từ máy.
+
 **M16 (v1.16.0)** thêm nút **lặp lại một bài** cho cả phòng: bật lên thì bài đang phát lặp liên tục, tắt đi thì hàng chờ chạy tiếp. Khi máy chủ phòng mất mạng đột ngột, những người còn lại tự nối lại và giữ nguyên bài đang nghe. Link MP3 từ trang ngoài phát được trở lại qua proxy, và proxy chỉ cho âm thanh hoặc video đi qua.
 
 **M15 (v1.15.0)** gom thanh tiêu đề thư viện vào một hàng và chia các nút Studio trong CommsPanel và VoiceChatBar thành ba nhóm gọn hơn. Trong phòng và trên bảng trắng, chọn **1x / 2x / 3x / 4x** để phóng to màn hình chia sẻ hoặc camera đã ghim, rồi kéo để xem từng góc. Nhấp đúp để phóng to hoặc đặt lại. Giữ Ctrl hoặc ⌘ khi cuộn để đổi mức zoom. Trong chế độ **Full**, chỉ cần cuộn. Nhấn Esc hoặc **Thu nhỏ** để trở về.
@@ -143,7 +147,7 @@ npm run build && npm start
 ### Cách 1: Qua Vercel HTTPS (Nhanh nhất cho cả Máy tính & Điện thoại — Khuyên dùng)
 Sau khi triển khai lên Vercel (xem mục **Triển khai lên Vercel** ở đầu tài liệu):
 1. Mở địa chỉ `https://<ten-du-an>.vercel.app`, nhập biệt danh và bấm **"Tạo phòng nghe nhạc mới"**.
-2. Bấm **"Sao chép link mời"** hoặc mở **"Mã QR"** (`https://<ten-du-an>.vercel.app/r-7k2`) và gửi qua Zalo/Messenger/iMessage hoặc quét camera điện thoại.
+2. Bấm **"Sao chép link mời"** hoặc mở **"Mã QR"** (`https://<ten-du-an>.vercel.app/r-7k2m9qxd`) và gửi qua Zalo/Messenger/iMessage hoặc quét camera điện thoại.
 3. Bạn bè mở link, nhập biệt danh và chạm **"Vào phòng & Bật âm thanh"** là cả hai nghe nhạc đồng bộ và đàm thoại Voice Chat ngay!
 
 ### Cách 2: Tự chạy máy chủ cục bộ qua Internet Tunnel (Cloudflare Tunnel / ngrok)

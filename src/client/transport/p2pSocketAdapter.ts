@@ -91,6 +91,8 @@ import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../../shared/types.js'
 import { trackStartsAtMs } from '../../shared/playbackStart.js';
 import { repeatCurrentTrack } from '../../shared/repeatOne.js';
 import { moveQueuedTrack } from '../../shared/queueOrder.js';
+import { applyAvatars, cleanAvatar } from '../../shared/avatar.js';
+import { generateRoomCode } from '../../shared/roomCode.js';
 import {
   P2P_AUDIO_SCHEME,
   P2PFileShareController,
@@ -175,33 +177,9 @@ function createUuid(): string {
   return `id-${Date.now().toString(36)}-${randomId(10)}`;
 }
 
-const ROOM_CODE_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz';
-export const SHORT_P2P_ROOM_ID_REGEX = /^r-[2-9a-hj-km-np-z]{3}$/;
-
-export function generateShortP2PRoomId(): string {
-  const maxUnbiased = Math.floor(256 / ROOM_CODE_ALPHABET.length) * ROOM_CODE_ALPHABET.length;
-  let code = '';
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const buf = new Uint8Array(16);
-    while (code.length < 3) {
-      crypto.getRandomValues(buf);
-      for (let i = 0; i < buf.length && code.length < 3; i += 1) {
-        if (buf[i] < maxUnbiased) {
-          code += ROOM_CODE_ALPHABET[buf[i] % ROOM_CODE_ALPHABET.length];
-        }
-      }
-    }
-    return `r-${code}`;
-  }
-  for (let i = 0; i < 3; i += 1) {
-    code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
-  }
-  return `r-${code}`;
-}
-
 export function sanitizeP2PRoomId(raw?: string): string {
   if (!raw || typeof raw !== 'string') {
-    return generateShortP2PRoomId();
+    return generateRoomCode();
   }
   const slug = raw
     .trim()
@@ -209,7 +187,7 @@ export function sanitizeP2PRoomId(raw?: string): string {
     .replace(/[^a-z0-9-_]+/g, '-')
     .replace(/^[-\s_]+|[-\s_]+$/g, '')
     .slice(0, 48);
-  return slug.length >= 2 ? slug : generateShortP2PRoomId();
+  return slug.length >= 2 ? slug : generateRoomCode();
 }
 
 export function buildHostPeerId(sanitizedRoomId: string): string {
@@ -3362,6 +3340,10 @@ export interface P2PVirtualSocket extends TypedClientSocket {
 
 type AnyListener = (...args: unknown[]) => void;
 
+/** After these requests the guests need no new copy of the room. */
+const SNAPSHOT_FREE_EVENTS: ReadonlySet<string> = new Set(['sync:ping', 'video:signal', 'room:set-avatar']);
+const changesSnapshot = (event: string) => !event.startsWith('whiteboard:') && !SNAPSHOT_FREE_EVENTS.has(event);
+
 const HOST_LOST_ERROR = 'Kết nối tới chủ phòng vừa bị ngắt. Vui lòng thử lại.';
 /** Losing the host is usually over in under a second; only a longer wait is worth telling. */
 const RECONNECT_NOTICE_MS = 1500;
@@ -3397,6 +3379,10 @@ export function createP2PSocketAdapter(
   let joinedSession = -1;
   let absenceTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // Pictures stay out of the snapshot, which is sent again on every change. Everybody keeps a copy,
+  // so whoever takes the room over can still give them to newcomers.
+  const avatars = new Map<string, string>();
+
   const pendingAcks = new Map<
     string,
     { event: string; settle: (res: unknown) => void; resend?: unknown[] }
@@ -3425,6 +3411,7 @@ export function createP2PSocketAdapter(
     failoverInProgress = false;
     pendingRpcDuringFailover.length = 0;
     pendingAcks.clear();
+    avatars.clear();
     return ++session;
   };
 
@@ -3528,6 +3515,7 @@ export function createP2PSocketAdapter(
   });
 
   const deliverServerEventLocally = (event: keyof ServerToClientEvents, payload: unknown) => {
+    if (event === 'room:avatars') applyAvatars(avatars, payload);
     if (event === 'room:state' && payload && typeof payload === 'object') {
       const snapshot = payload as RoomSnapshot;
       if (snapshot.videoState) emitLocalEvent('video:state-updated', snapshot.videoState);
@@ -3664,6 +3652,20 @@ export function createP2PSocketAdapter(
     }
   };
 
+  const sendAvatarsFromHost = (targetSocketId: string) => {
+    const conn = guestConnectionsBySocketId.get(targetSocketId);
+    for (const [ownerSocketId, avatar] of avatars) {
+      if (!hostCoordinator?.hasParticipant(ownerSocketId)) avatars.delete(ownerSocketId);
+      else if (ownerSocketId !== targetSocketId) {
+        conn?.send({
+          kind: 'server:event',
+          event: 'room:avatars',
+          payload: { [ownerSocketId]: avatar },
+        } satisfies P2PWireMessage);
+      }
+    }
+  };
+
   const syncReplicaToAllGuests = () => {
     if (!hostCoordinator) return;
     const snap = hostCoordinator.getSnapshot();
@@ -3703,6 +3705,7 @@ export function createP2PSocketAdapter(
         }
 
         sendTargetedFromHost(senderSocketId, 'room:state', joined.room);
+        sendAvatarsFromHost(senderSocketId);
         broadcastFromHost('room:participants', joined.room.participants, {
           excludeSocketId: senderSocketId,
         });
@@ -3800,6 +3803,16 @@ export function createP2PSocketAdapter(
         }
         broadcastFromHost('room:theme', { roomTheme: res.roomTheme });
         return { ok: true, roomTheme: res.roomTheme } satisfies RoomSetThemeAck;
+      }
+
+      case 'room:set-avatar': {
+        const input = (args[0] as { avatar?: unknown } | undefined)?.avatar;
+        const avatar = cleanAvatar(input);
+        if (!hostCoordinator.hasParticipant(senderSocketId) || (input !== null && !avatar)) {
+          return { ok: false, error: 'Không dùng được hình này.' };
+        }
+        broadcastFromHost('room:avatars', { [senderSocketId]: avatar }, { ephemeral: true });
+        return { ok: true };
       }
 
       case 'room:set-role': {
@@ -4491,6 +4504,7 @@ export function createP2PSocketAdapter(
           reqId: msg.reqId,
           response: { ok: true, room: snap },
         } satisfies P2PWireMessage);
+        sendAvatarsFromHost(guestSockId);
         broadcastFromHost('room:participants', snap.participants);
         return;
       }
@@ -4515,7 +4529,7 @@ export function createP2PSocketAdapter(
               response,
             } satisfies P2PWireMessage);
           }
-          if (!msg.event.startsWith('whiteboard:') && msg.event !== 'sync:ping' && msg.event !== 'video:signal') {
+          if (changesSnapshot(msg.event)) {
             syncReplicaToAllGuests();
           }
         });
@@ -5209,7 +5223,7 @@ export function createP2PSocketAdapter(
         void executeCoordinatorAction(socketId, event, serializableArgs).then((rawRes) => {
           const mappedAck = mapRpcAckForLocalClient(event, rawRes);
           maybeAck?.(mappedAck);
-          if (!event.startsWith('whiteboard:') && event !== 'sync:ping' && event !== 'video:signal') {
+          if (changesSnapshot(event)) {
             syncReplicaToAllGuests();
           }
         });

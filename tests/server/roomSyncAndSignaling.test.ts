@@ -5,10 +5,9 @@ import { io as createClient, type Socket as ClientSocket } from 'socket.io-clien
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createAppServer, type AppServerInstance } from '../../src/server/index.js';
 import {
-  generateShortRoomId,
   sanitizeRoomId,
-  SHORT_ROOM_ID_REGEX,
 } from '../../src/server/roomStore.js';
+import { generateRoomCode, ROOM_CODE_REGEX } from '../../src/shared/roomCode.js';
 import type {
   ChatMessage,
   ClientToServerEvents,
@@ -148,12 +147,12 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
 
     // Create room via POST /api/rooms & fetch via GET /api/rooms/:roomId
     for (let i = 0; i < 64; i += 1) {
-      const sampleId = generateShortRoomId();
-      expect(sampleId).toMatch(SHORT_ROOM_ID_REGEX);
+      const sampleId = generateRoomCode();
+      expect(sampleId).toMatch(ROOM_CODE_REGEX);
       expect(sampleId).not.toMatch(/[0o1il]/);
     }
-    expect(sanitizeRoomId()).toMatch(SHORT_ROOM_ID_REGEX);
-    expect(sanitizeRoomId('!')).toMatch(SHORT_ROOM_ID_REGEX);
+    expect(sanitizeRoomId()).toMatch(ROOM_CODE_REGEX);
+    expect(sanitizeRoomId('!')).toMatch(ROOM_CODE_REGEX);
     expect(sanitizeRoomId('phong-ab12cd')).toBe('phong-ab12cd');
     expect(sanitizeRoomId('r-7k2')).toBe('r-7k2');
 
@@ -165,7 +164,7 @@ describe('Room Sync Engine, REST API, Demo WAVs, File Upload & WebRTC Signaling'
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as { ok: boolean; roomId: string };
     expect(created.ok).toBe(true);
-    expect(created.roomId).toMatch(SHORT_ROOM_ID_REGEX);
+    expect(created.roomId).toMatch(ROOM_CODE_REGEX);
 
     const legacyCreateRes = await fetch(`${baseUrl}/api/rooms`, {
       method: 'POST',

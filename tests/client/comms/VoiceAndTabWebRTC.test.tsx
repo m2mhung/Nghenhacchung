@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import React, { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RoomContext,
@@ -8,6 +8,8 @@ import {
   type TypedClientSocket,
 } from '../../../src/client/context/RoomContext.js';
 import { CommsPanel } from '../../../src/client/features/comms/CommsPanel.js';
+import { useLivingRoomFeed } from '../../../src/client/features/living-room/feed.js';
+import { setRoomLayout } from '../../../src/client/features/living-room/layoutStore.js';
 import { MISSING_TAB_AUDIO_HINT } from '../../../src/client/features/comms/useTabAudioShare.js';
 import type { RoomSnapshot, VoiceJoinAck } from '../../../src/shared/types.js';
 
@@ -397,6 +399,29 @@ describe('WebRTC Voice Chat, Early ICE Buffering, Auto-Ducking & Live Tab Audio 
     // Adjust Voice Volume slider to 45% -> updates remote <audio> volume independently
     fireEvent.change(screen.getByTestId('voice-volume-slider'), { target: { value: '45' } });
     expect(remoteAudioEl.volume).toBeCloseTo(0.45, 2);
+
+    // One person's own volume (living room) comes on top of it
+    act(() => setRoomLayout('living'));
+    const { result: feed } = renderHook(() => useLivingRoomFeed());
+    const setPeerVolume = (volume: number) => act(() => feed.current.comms!.setPeerVolume('socket-peer', volume));
+    fireEvent.click(screen.getByTestId('voice-deafen-btn'));
+    setPeerVolume(0.5);
+    expect(feed.current.comms!.peerVolumes).toEqual({ 'socket-peer': 0.5 });
+    expect(remoteAudioEl.muted).toBe(false);
+    expect(remoteAudioEl.volume).toBeCloseTo(0.225, 3);
+    fireEvent.change(screen.getByTestId('voice-volume-slider'), { target: { value: '100' } });
+    expect(remoteAudioEl.volume).toBeCloseTo(0.5, 2);
+
+    // Zero also mutes, because iPhones ignore the volume; hearing everybody again must not undo it
+    setPeerVolume(0);
+    expect(remoteAudioEl.muted).toBe(true);
+    fireEvent.click(screen.getByTestId('voice-deafen-btn'));
+    fireEvent.click(screen.getByTestId('voice-deafen-btn'));
+    expect(remoteAudioEl.muted).toBe(true);
+    setPeerVolume(1);
+    expect(remoteAudioEl.muted).toBe(false);
+    act(() => setRoomLayout('classic'));
+    expect(feed.current.comms).toBeNull();
   });
 
   it('answers incoming SDP offers and buffers early ICE candidates until setRemoteDescription resolves', async () => {

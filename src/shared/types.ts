@@ -1,3 +1,5 @@
+import type { RoomAvatars } from './avatar.js';
+
 export type TrackSourceType = 'audio' | 'youtube' | 'soundcloud' | 'upload' | 'tab-stream';
 
 export interface TrackItem {
@@ -757,6 +759,11 @@ export interface ClientToServerEvents {
     ack?: (res: RoomSetControlModeAck) => void
   ) => void;
   'room:set-theme': (payload: RoomSetThemePayload, ack?: (res: RoomSetThemeAck) => void) => void;
+  /** Your picture in the living room; null goes back to the drawn face. */
+  'room:set-avatar': (
+    payload: { avatar: string | null },
+    ack?: (res: { ok: boolean; error?: string }) => void
+  ) => void;
   'room:set-role': (
     payload: RoomSetRolePayload,
     ack?: (res: RoomSetRoleAck) => void
@@ -920,6 +927,8 @@ export interface ServerToClientEvents {
   'room:participants': (participants: Participant[]) => void;
   'room:control-mode': (payload: RoomControlModeUpdatedPayload) => void;
   'room:theme': (payload: RoomThemeUpdatedPayload) => void;
+  /** Only the pictures that changed. Kept out of RoomSnapshot, which is sent again on every change. */
+  'room:avatars': (avatars: RoomAvatars) => void;
   'sync:pong': (payload: SyncPongPayload) => void;
 
   'queue:updated': (queue: TrackItem[]) => void;

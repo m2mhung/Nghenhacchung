@@ -56,6 +56,8 @@ import { DEFAULT_ROOM_THEME, applyRoomThemeChange } from '../shared/types.js';
 import { trackStartsAtMs } from '../shared/playbackStart.js';
 import { repeatCurrentTrack } from '../shared/repeatOne.js';
 import { moveQueuedTrack } from '../shared/queueOrder.js';
+import { generateRoomCode } from '../shared/roomCode.js';
+import { cleanAvatar, type RoomAvatars } from '../shared/avatar.js';
 
 const MAX_CHAT_HISTORY = 100;
 const MAX_CHAT_TEXT_LENGTH = 1000;
@@ -70,6 +72,8 @@ interface InternalRoom {
   roomTheme: RoomTheme;
   videoState: RoomVideoState;
   participants: Map<string, Participant>;
+  /** Pictures by socket id. Not part of the snapshot, which is sent again on every change. */
+  avatars: Map<string, string>;
   queue: TrackItem[];
   playback: PlaybackState;
   repeatOne: boolean;
@@ -87,20 +91,9 @@ function formatMmSs(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export const ROOM_CODE_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz';
-export const SHORT_ROOM_ID_REGEX = /^r-[2-9a-hj-km-np-z]{3}$/;
-
-export function generateShortRoomId(): string {
-  let code = '';
-  for (let i = 0; i < 3; i += 1) {
-    code += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
-  }
-  return `r-${code}`;
-}
-
 export function sanitizeRoomId(raw?: string): string {
   if (!raw || typeof raw !== 'string') {
-    return generateShortRoomId();
+    return generateRoomCode();
   }
   const slug = raw
     .trim()
@@ -108,7 +101,7 @@ export function sanitizeRoomId(raw?: string): string {
     .replace(/[^a-z0-9-_]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
-  return slug.length >= 2 ? slug : generateShortRoomId();
+  return slug.length >= 2 ? slug : generateRoomCode();
 }
 
 export function sanitizeNickname(raw?: string): string {
@@ -217,6 +210,7 @@ export class RoomStore {
       controlMode: 'open',
       roomTheme: { ...DEFAULT_ROOM_THEME },
       participants: new Map(),
+      avatars: new Map(),
       queue: [],
       playback: {
         currentTrack: null,
@@ -342,6 +336,7 @@ export class RoomStore {
 
     updateRoomVideo(room, participant, 'leave');
     room.participants.delete(socketId);
+    room.avatars.delete(socketId);
     if (!room.participants.size) this.scheduleAutoAdvance(room);
 
     let promotedHost: Participant | null = null;
@@ -474,6 +469,25 @@ export class RoomStore {
       roomTheme: { ...room.roomTheme },
       room: this.toSnapshot(room),
     };
+  }
+
+  public setAvatar(
+    socketId: string,
+    input: unknown
+  ): { ok: true; roomId: string; avatar: string | null } | { ok: false; error: string } {
+    const room = this.getRoomForSocket(socketId);
+    if (!room?.participants.has(socketId)) {
+      return { ok: false, error: 'Bạn chưa ở trong phòng nào.' };
+    }
+    const avatar = cleanAvatar(input);
+    if (input !== null && !avatar) return { ok: false, error: 'Không dùng được hình này.' };
+    if (avatar) room.avatars.set(socketId, avatar);
+    else room.avatars.delete(socketId);
+    return { ok: true, roomId: room.roomId, avatar };
+  }
+
+  public getAvatars(roomId: string): RoomAvatars {
+    return Object.fromEntries(this.rooms.get(roomId)?.avatars ?? []);
   }
 
   public setParticipantRole(

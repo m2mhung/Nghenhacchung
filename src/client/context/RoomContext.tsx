@@ -43,6 +43,7 @@ import type {
   WhiteboardStickyVotePayload,
   WhiteboardUndoPayload,
 } from '../../shared/types.js';
+import { applyAvatars } from '../../shared/avatar.js';
 import { computeFilteredClockSync } from '../features/player/syncMath.js';
 import {
   type AdaptiveClientSocket,
@@ -68,6 +69,9 @@ export interface RoomContextValue {
   userId: string;
   nickname: string;
   room: RoomSnapshot | null;
+  /** Pictures people chose for the living room, by socket id. */
+  avatars?: ReadonlyMap<string, string>;
+  setAvatar?: (avatar: string | null) => Promise<boolean>;
   clockOffsetMs: number;
   rttMs: number;
   audioDuckingFactor: number;
@@ -182,6 +186,7 @@ export function RoomProvider({
       ? { ...prev, whiteboard } : prev);
   }, []);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [avatars, setAvatars] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
   const [rttMs, setRttMs] = useState<number>(0);
   const [audioDuckingFactorState, setAudioDuckingFactorState] = useState<number>(1);
@@ -300,6 +305,19 @@ export function RoomProvider({
       setRoom((prev) =>
         prev ? { ...prev, participants, hostSocketId: nextHostSocketId } : prev
       );
+      const here = new Set(participants.map((p) => p.socketId));
+      setAvatars((prev) => {
+        const kept = [...prev].filter(([socketId]) => here.has(socketId));
+        return kept.length === prev.size ? prev : new Map(kept);
+      });
+    };
+
+    const handleAvatars: ServerToClientEvents['room:avatars'] = (changes) => {
+      setAvatars((prev) => {
+        const next = new Map(prev);
+        applyAvatars(next, changes);
+        return next;
+      });
     };
 
     const handleControlMode = ({ controlMode }: RoomControlModeUpdatedPayload) => {
@@ -368,6 +386,7 @@ export function RoomProvider({
     sock.on('room:participants', handleParticipants);
     sock.on('room:control-mode', handleControlMode);
     sock.on('room:theme', handleRoomTheme);
+    sock.on('room:avatars', handleAvatars);
     sock.on('queue:updated', handleQueueUpdated);
     sock.on('playback:updated', handlePlaybackUpdated);
     sock.on('playback:repeat', handleRepeat);
@@ -400,6 +419,7 @@ export function RoomProvider({
       sock.off('room:participants', handleParticipants);
       sock.off('room:control-mode', handleControlMode);
       sock.off('room:theme', handleRoomTheme);
+      sock.off('room:avatars', handleAvatars);
       sock.off('queue:updated', handleQueueUpdated);
       sock.off('playback:updated', handlePlaybackUpdated);
       sock.off('playback:repeat', handleRepeat);
@@ -589,6 +609,7 @@ export function RoomProvider({
       socket.emit('room:leave');
     }
     resetBoard();
+    setAvatars(new Map());
     setRoom(null);
     setRoomId(null);
     syncUrlRoomParam(null);
@@ -607,6 +628,16 @@ export function RoomProvider({
         socket.emit('room:nickname', { nickname: clean });
       }
     },
+    [socket]
+  );
+
+  const setAvatar = useCallback(
+    (avatar: string | null): Promise<boolean> =>
+      new Promise((resolve) => {
+        // A room kept by an older version of the app never answers or says no: the others see the drawn face.
+        if (!socket) resolve(false);
+        else socket.emit('room:set-avatar', { avatar }, (ack) => resolve(ack.ok));
+      }),
     [socket]
   );
 
@@ -1012,6 +1043,8 @@ export function RoomProvider({
       setRoomControlMode,
       setParticipantRole,
       setRoomTheme,
+      avatars,
+      setAvatar,
       startMeetingRecording,
       stopMeetingRecording,
       addMeetingTranscriptEntry,
@@ -1052,6 +1085,8 @@ export function RoomProvider({
       setRoomControlMode,
       setParticipantRole,
       setRoomTheme,
+      avatars,
+      setAvatar,
       startMeetingRecording,
       stopMeetingRecording,
       addMeetingTranscriptEntry,

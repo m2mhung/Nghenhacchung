@@ -12,9 +12,9 @@ import {
   createLocalWebRtcDataChannelDriver,
   createP2PSocketAdapter,
   sanitizeP2PRoomId,
-  SHORT_P2P_ROOM_ID_REGEX,
   type P2PVirtualSocket,
 } from '../../../src/client/transport/p2pSocketAdapter.js';
+import { ROOM_CODE_REGEX } from '../../../src/shared/roomCode.js';
 import type {
   ChatMessage,
   ChatSendAck,
@@ -120,13 +120,13 @@ describe('WebRTC P2P Virtual Socket, Failover & 64KB Chunked File Share', () => 
       .resolves.toMatchObject({ ok: true, track: { title: 'Flickermood' } });
   });
 
-  it('generates unambiguous short r-xxx room codes in sanitizeP2PRoomId while supporting r-xxx and legacy phong-xxxx peer IDs', () => {
+  it('generates unambiguous, hard-to-guess room codes in sanitizeP2PRoomId while supporting r-xxx and legacy phong-xxxx peer IDs', () => {
     for (let i = 0; i < 64; i += 1) {
       const id = sanitizeP2PRoomId();
-      expect(id).toMatch(SHORT_P2P_ROOM_ID_REGEX);
+      expect(id).toMatch(ROOM_CODE_REGEX);
       expect(id).not.toMatch(/[0o1il]/);
     }
-    expect(sanitizeP2PRoomId('!')).toMatch(SHORT_P2P_ROOM_ID_REGEX);
+    expect(sanitizeP2PRoomId('!')).toMatch(ROOM_CODE_REGEX);
     expect(sanitizeP2PRoomId('r-7k2')).toBe('r-7k2');
     expect(sanitizeP2PRoomId('phong-ab12cd')).toBe('phong-ab12cd');
     expect(buildHostPeerId('r-7k2')).toBe('nnc-v1-r-7k2-host');

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" data-mode="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Privacy · Nghe Nhạc Chung</title>
+    <meta name="description" content="What data Nghe Nhạc Chung uses, where it is kept and how to delete it." />
+    <link rel="alternate" hreflang="vi" href="/quyen-rieng-tu.html" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <script>
+      try {
+        var mode = localStorage.getItem('nnc_theme_mode');
+        if (mode === 'system') mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (mode === 'light') document.documentElement.setAttribute('data-mode', 'light');
+      } catch (e) {}
+    </script>
+    <style>
+      :root { color-scheme: dark; --bg: #0b1020; --text: #e2e6f0; --muted: #a3abc0; --line: #2a3350; --link: #a5b4fc; }
+      :root[data-mode='light'] { color-scheme: light; --bg: #fbfbfd; --text: #1f2536; --muted: #565f75; --line: #d9dde8; --link: #4338ca; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.65 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      main { max-width: 42rem; margin: 0 auto; padding: calc(1.25rem + env(safe-area-inset-top)) 1.25rem 4rem; }
+      nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; }
+      nav a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+      a { color: var(--link); text-underline-offset: 0.2em; }
+      a:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 2px; }
+      h1 { margin: 1.75rem 0 0; font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
+      h2 { margin: 2.5rem 0 0.5rem; font-size: 1.25rem; line-height: 1.35; text-wrap: balance; }
+      p, ul { margin: 0.75rem 0; }
+      ul { padding-left: 1.25rem; }
+      li { margin: 0.4rem 0; }
+      .date { margin: 0.4rem 0 1.5rem; color: var(--muted); font-size: 0.9375rem; }
+      dl { margin: 1rem 0; border-top: 1px solid var(--line); }
+      dl div { padding: 0.8rem 0; border-bottom: 1px solid var(--line); }
+      dt { font-weight: 600; }
+      dd { margin: 0.15rem 0 0; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/">Back to Nghe Nhạc Chung</a>
+        <a href="/quyen-rieng-tu.html" lang="vi" hreflang="vi">Tiếng Việt</a>
+      </nav>
+      <h1>Privacy</h1>
+      <p class="date">Updated December 25, 2026</p>
+      <p>You can use Nghe Nhạc Chung without an account. The app does not sell data, does not place ads of its own and has no behaviour tracking tools.</p>
+      <p>Chat, voice and video in a room travel between the browsers of the people in it. The app’s server does not store them.</p>
+
+      <h2>When you are in a room</h2>
+      <ul>
+        <li>Everyone in the room sees your nickname, messages, song queue, whiteboard, meeting notes and the files you send.</li>
+        <li>Your microphone, camera and screen are shared only when you turn them on.</li>
+        <li>If you choose a picture for yourself, everyone in the room sees it. Your Google picture appears only after you press “Use my Google picture”. The app makes the picture smaller on your device before sending it, so details stored in a photo, such as where it was taken, are not sent.</li>
+        <li>Anyone with the invite link or room code can enter and read the messages already there. Send the link only to people you trust.</li>
+        <li>Because browsers connect directly to each other, someone in the room with technical skills can find out your IP address.</li>
+        <li>When everyone leaves, the room is gone. What each person saved on their own device stays there, such as downloaded files or meeting notes.</li>
+      </ul>
+
+      <h2>Data kept on your device</h2>
+      <p>The app saves these in your browser so you don’t have to set them up again:</p>
+      <ul>
+        <li>nickname, picture, theme, language and volume levels;</li>
+        <li>your music library: saved songs, playlists, the last 50 plays and the nickname of whoever added each song;</li>
+        <li>meeting notes, and the files that let the app open without a connection.</li>
+      </ul>
+      <p>The app itself uses no cookies. To delete everything, clear this site’s data in your browser settings.</p>
+
+      <h2>When you sign in with Google</h2>
+      <p>Signing in is optional and keeps your music library in step across devices. The app receives your name, email and profile picture from Google. It cannot read your Gmail, contacts or Drive. If you have not set a nickname, the app fills in the name on your Google account; you can change it before you enter a room.</p>
+      <p>Your account and a copy of your music library are stored on Firebase, a Google service. Other users cannot see them. The person who runs the app has administrator access to this storage and uses it only to run the app, fix problems or delete data on request.</p>
+      <p>When you sign out, the copy on Firebase and the library on your device both remain; a Google picture you were showing is taken away. The end of this page explains how to delete them.</p>
+
+      <h2>Outside services</h2>
+      <p>The app needs the services below to work. As with any website, a service your browser connects to learns your IP address and handles data under its own policy.</p>
+      <dl>
+        <div><dt>Vercel</dt><dd>Hosts the website and server. Receives the address of the page you open, including the room code in an invite link, and the song links you add, to look up titles and play the music.</dd></div>
+        <div><dt>PeerJS</dt><dd>Helps the browsers in a room find each other. Receives the room code.</dd></div>
+        <div><dt>Google and Cloudflare (STUN)</dt><dd>Help your browser find a direct route to the other people in the room.</dd></div>
+        <div><dt>YouTube and SoundCloud</dt><dd>Run when the room plays music from them. Their players may set cookies, show ads and record what you listen to.</dd></div>
+        <div><dt>Piped</dt><dd>The app’s server sometimes uses this service to fetch YouTube audio. It receives only the video ID, nothing about you.</dd></div>
+        <div><dt>Sites that host a music link</dt><dd>When the room plays an MP3 link, the site holding that file receives the request for it.</dd></div>
+        <div><dt>Google Firebase</dt><dd>Handles sign-in and stores music libraries. On phones, the sign-in component loads on the first screen even if you never sign in.</dd></div>
+        <div><dt>Google Fonts</dt><dd>Used only when you or the room choose the “Một Nhành Hoa” theme, or when you choose the “Living room” style.</dd></div>
+        <div><dt>Your browser’s speech recognition</dt><dd>When you turn on live transcription, the browser may send microphone audio to the company that makes it, for example Google for Chrome.</dd></div>
+        <div><dt>Hugging Face</dt><dd>Supplies the offline transcription model. Once it is downloaded, audio is processed on your own device.</dd></div>
+      </dl>
+
+      <h2>See, correct or delete your data</h2>
+      <p>Data on Firebase is kept until you ask for it to be deleted. Email <a href="mailto:m2mhung@gmail.com">m2mhung@gmail.com</a> from the Google address you signed in with, so it is clear the request comes from you. You can also ask what the app holds about you, or have it corrected.</p>
+      <p>If the way data is used changes, this page and the date at the top will be updated.</p>
+    </main>
+  </body>
+</html>

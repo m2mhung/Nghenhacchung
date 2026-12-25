@@ -429,6 +429,8 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
         void socket.join(joined.room.roomId);
 
         socket.emit('room:state', joined.room);
+        const avatars = roomStore.getAvatars(joined.room.roomId);
+        if (Object.keys(avatars).length > 0) socket.emit('room:avatars', avatars);
         socket.to(joined.room.roomId).emit('room:participants', joined.room.participants);
         socket.to(joined.room.roomId).emit('chat:message', joined.systemMessage);
 
@@ -493,6 +495,16 @@ export function createAppServer(options: AppServerOptions = {}): AppServerInstan
       }
       io.to(res.roomId).emit('room:theme', { roomTheme: res.roomTheme });
       ack?.({ ok: true, roomTheme: res.roomTheme });
+    });
+
+    socket.on('room:set-avatar', (payload, ack) => {
+      const res = roomStore.setAvatar(socket.id, payload?.avatar);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      io.to(res.roomId).emit('room:avatars', { [socket.id]: res.avatar });
+      ack?.({ ok: true });
     });
 
     socket.on('room:set-role', (payload, ack) => {

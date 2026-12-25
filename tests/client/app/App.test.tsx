@@ -15,6 +15,7 @@ import {
   type TypedClientSocket,
 } from '../../../src/client/context/RoomContext';
 import type { ChatMessage, RoomSnapshot } from '../../../src/shared/types';
+import { ROOM_LAYOUT_STORAGE_KEY, resetRoomLayoutForTests, setRoomLayout } from '../../../src/client/features/living-room/layoutStore';
 
 function createMockSocket(): TypedClientSocket {
   const emitter = {
@@ -265,7 +266,7 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
       expect(screen.getByTestId('create-room-btn')).toHaveTextContent('Tạo phòng nghe nhạc mới');
 
       const codeInput = screen.getByTestId('room-code-input');
-      expect(codeInput).toHaveAttribute('placeholder', 'Mã phòng (vd: r-7k2) hoặc dán link mời');
+      expect(codeInput).toHaveAttribute('placeholder', 'Mã phòng hoặc link mời');
       fireEvent.change(codeInput, {
         target: { value: 'https://nghenhacchung.vercel.app/r-7k2' },
       });
@@ -450,6 +451,71 @@ describe('App — Room Invite Onboarding & Studio Vinyl Lounge Layout', () => {
   });
 
   describe('M5 PWA Wiring & Room Role Badges', () => {
+    it('changes to the living room and back without unmounting the player or the chat, and leaves the theme alone', () => {
+      resetRoomLayoutForTests();
+      const inRoom = buildContextValue({ roomId: 'phong-vinyl-01', room: createSampleRoom() });
+      const ui = (value: RoomContextValue) => (
+        <RoomContext.Provider value={value}>
+          <App />
+        </RoomContext.Provider>
+      );
+      const { rerender } = render(ui(inRoom));
+      const html = document.documentElement;
+      const theme = html.dataset.theme;
+      const panes = ['player-workspace-pane', 'comms-panel-pane', 'player-adapter-stage', 'comms-panel'];
+      const before = panes.map((id) => screen.getByTestId(id));
+      expect(screen.queryByTestId('living-room')).toBeNull();
+      expect(html).not.toHaveAttribute('data-room-layout');
+
+      fireEvent.click(screen.getByTestId('theme-picker-btn'));
+      fireEvent.click(screen.getByTestId('room-layout-living'));
+      expect(window.localStorage.getItem(ROOM_LAYOUT_STORAGE_KEY)).toBe('living');
+      expect(html).toHaveAttribute('data-room-layout', 'living');
+      expect(screen.getByTestId('living-room')).toBeInTheDocument();
+      expect(panes.map((id) => screen.getByTestId(id))).toEqual(before);
+      panes.forEach((id, i) => expect(screen.getByTestId(id), id).toBe(before[i]));
+      for (const gone of ['mobile-tab-player', 'active-room-footer']) expect(screen.queryByTestId(gone)).toBeNull();
+
+      const chat = screen.getByTestId('comms-panel-pane');
+      expect(chat).toHaveAttribute('data-open', 'false');
+      fireEvent.click(screen.getByTestId('living-open-chat'));
+      expect(chat).toHaveAttribute('data-open', 'true');
+      expect(screen.getByTestId('player-workspace-pane')).toHaveAttribute('data-open', 'false');
+      fireEvent.click(screen.getByTestId('living-close-panel'));
+      expect(chat).toHaveAttribute('data-open', 'false');
+
+      // The first screen has the ordinary look, whatever the room looks like.
+      rerender(ui(buildContextValue()));
+      expect(html).not.toHaveAttribute('data-room-layout');
+      expect(html.dataset.theme).toBe(theme);
+      expect(screen.getByTestId('quick-layout-living')).toHaveAttribute('aria-checked', 'true');
+      rerender(ui(inRoom));
+      expect(html).toHaveAttribute('data-room-layout', 'living');
+
+      act(() => setRoomLayout('classic'));
+      expect(html).not.toHaveAttribute('data-room-layout');
+      expect(screen.getByTestId('mobile-tab-player')).toBeInTheDocument();
+    });
+
+    it('counts unread messages in the living room until the chat panel is opened', () => {
+      window.localStorage.setItem(ROOM_LAYOUT_STORAGE_KEY, 'living');
+      resetRoomLayoutForTests();
+      const room = createSampleRoom();
+      const ui = (messages: ChatMessage[]) => (
+        <RoomContext.Provider value={buildContextValue({ roomId: room.roomId, room: { ...room, messages } })}>
+          <App />
+        </RoomContext.Provider>
+      );
+      const { rerender } = render(ui(room.messages));
+      expect(screen.queryByText('1 tin mới')).toBeNull();
+      const next = [...room.messages, { ...room.messages[0], id: 'msg-2', text: 'Hay quá' }];
+      rerender(ui(next));
+      expect(screen.getByLabelText('1 tin mới')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('living-open-chat'));
+      expect(screen.queryByLabelText('1 tin mới')).toBeNull();
+      act(() => setRoomLayout('classic'));
+    });
+
     it('wires manifest & apple-touch-icon in index.html, renders InstallAppControl on beforeinstallprompt, and displays role badges + DJ toggle', async () => {
       const fs = await import('node:fs');
       const path = await import('node:path');

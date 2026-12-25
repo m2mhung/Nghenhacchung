@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -30,7 +30,9 @@ import { StandaloneOfflineNotesHost } from './features/meeting-notes/StandaloneO
 import { OPEN_MEETING_MINUTES_MODAL_EVENT } from './features/meeting-notes';
 import { InstallAppControl } from './features/pwa';
 import { InviteQrButton, buildInviteUrl } from './features/invite';
-import { ThemeFx, ThemePicker, ThemeQuickPick, useRoomThemeSync } from './features/theme';
+import { ThemeFx, ThemePicker, ThemeQuickPick, setLivingRoomOnScreen, useRoomThemeSync } from './features/theme';
+import { LivingRoom, PanelBar, useRoomLayout } from './features/living-room/index.js';
+import { useShareMyAvatar } from './features/avatar/avatarStore.js';
 import { copyText } from './lib/copyText.js';
 import { unlockPlatformAudio } from './lib/platformAudio';
 
@@ -193,7 +195,7 @@ export function updateBrowserRoomUrl(nextRoomId: string | null): void {
 
 export function App(): React.ReactElement {
   // Re-render the whole tree (without remounting players) when the language changes.
-  useLang();
+  const [lang] = useLang();
   const {
     socket,
     connected,
@@ -211,6 +213,12 @@ export function App(): React.ReactElement {
 
   const activeRoomId = room?.roomId ?? roomId;
   const isInsideRoom = Boolean(room && activeRoomId);
+  const living = useRoomLayout() === 'living' && isInsideRoom;
+  useShareMyAvatar();
+  useLayoutEffect(() => {
+    setLivingRoomOnScreen(living);
+    return () => setLivingRoomOnScreen(false);
+  }, [living]);
   const sleepTimer = useSleepTimer();
 
   const myRole = useMemo(() => {
@@ -281,14 +289,17 @@ export function App(): React.ReactElement {
   const [editNameValue, setEditNameValue] = useState<string>('');
   const [videoHost, setVideoHost] = useState<HTMLDivElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'player' | 'comms'>('player');
+  /** Living room: which side panel is open. */
+  const [sidePanel, setSidePanel] = useState<'player' | 'comms' | null>(null);
+  const shownTab = living ? sidePanel : mobileTab;
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
   const wasInRoomRef = useRef<boolean>(isInsideRoom);
   const toastTimerRef = useRef<number | null>(null);
   const trackedRoomIdRef = useRef<string | null>(null);
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
-  const mobileTabRef = useRef<'player' | 'comms'>(mobileTab);
-  mobileTabRef.current = mobileTab;
+  const shownTabRef = useRef(shownTab);
+  shownTabRef.current = shownTab;
 
   // Track unseen peer 'user' chat messages across both Socket.IO and Vercel WebRTC P2P modes
   useEffect(() => {
@@ -308,7 +319,7 @@ export function App(): React.ReactElement {
     }
 
     // Viewing Comms tab: mark all current messages as seen and keep unread count at 0
-    if (mobileTab === 'comms') {
+    if (shownTab === 'comms') {
       for (const msg of room.messages) {
         seenMessageIdsRef.current.add(msg.id);
       }
@@ -333,7 +344,7 @@ export function App(): React.ReactElement {
     if (newlyUnread > 0) {
       setUnreadChatCount((prev) => prev + newlyUnread);
     }
-  }, [room, activeRoomId, mobileTab, userId, socket?.id]);
+  }, [room, activeRoomId, shownTab, userId, socket?.id]);
 
   // Also subscribe to live 'chat:message' socket events (deduplicated via seenMessageIdsRef)
   useEffect(() => {
@@ -346,7 +357,7 @@ export function App(): React.ReactElement {
       seenMessageIdsRef.current.add(msg.id);
 
       if (
-        mobileTabRef.current !== 'comms' &&
+        shownTabRef.current !== 'comms' &&
         msg.kind === 'user' &&
         msg.senderId !== userId &&
         (!socket.id || msg.senderId !== socket.id)
@@ -480,6 +491,7 @@ export function App(): React.ReactElement {
     seenMessageIdsRef.current.clear();
     setUnreadChatCount(0);
     setMobileTab('player');
+    setSidePanel(null);
     setInviteRoomParam('');
     setRoomCodeInput('');
     setEditingName(false);
@@ -495,9 +507,10 @@ export function App(): React.ReactElement {
         seenMessageIdsRef.current.add(msg.id);
       }
     }
-    mobileTabRef.current = 'comms';
+    shownTabRef.current = 'comms';
     setUnreadChatCount(0);
-    setMobileTab('comms');
+    if (living) setSidePanel('comms');
+    else setMobileTab('comms');
   };
 
   const [liveRecordingOverride, setLiveRecordingOverride] = useState<boolean | null>(null);
@@ -663,7 +676,7 @@ export function App(): React.ReactElement {
                       type="text"
                       value={roomCodeInput}
                       onChange={(e) => setRoomCodeInput(e.target.value)}
-                      placeholder={t('Mã phòng (vd: r-7k2) hoặc dán link mời')}
+                      placeholder={t('Mã phòng hoặc link mời')}
                       aria-label={t('Mã phòng hoặc link mời')}
                       className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3.5 py-2.5 text-base text-white placeholder-slate-500 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25 sm:text-sm"
                     />
@@ -722,6 +735,15 @@ export function App(): React.ReactElement {
                 <span className="text-[11px] text-slate-500">YouTube · SoundCloud · MP3 · Voice</span>
               </div>
             </div>
+            <a
+              data-testid="privacy-link"
+              href={lang === 'en' ? '/privacy.html' : '/quyen-rieng-tu.html'}
+              target="_blank"
+              rel="noopener"
+              className="-mt-3 -mb-3 flex min-h-[44px] w-fit items-center rounded-md text-xs text-slate-300 underline underline-offset-4 transition hover:text-white focus-visible:outline-2 focus-visible:outline-indigo-300"
+            >
+              {t('Quyền riêng tư')}
+            </a>
           </div>
         </div>
       </div>
@@ -730,8 +752,8 @@ export function App(): React.ReactElement {
 
   // Active Studio Vinyl Lounge Shell
   return (
-    <div className="studio-lounge-bg flex min-h-screen min-h-[100dvh] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100 [@media(min-height:560px)]:h-[100dvh] [@media(min-height:560px)]:max-h-[100dvh] [@media(min-height:560px)]:overflow-hidden">
-      <ThemeFx />
+    <div className={`${living ? 'nnc-living' : 'studio-lounge-bg'} flex min-h-screen min-h-[100dvh] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-slate-100 [@media(min-height:560px)]:h-[100dvh] [@media(min-height:560px)]:max-h-[100dvh] [@media(min-height:560px)]:overflow-hidden`}>
+      {!living && <ThemeFx />}
       {/* Subtle Amber Reconnection Banner (never unmounts workspace) */}
       {reconnecting && (
         <div
@@ -781,9 +803,9 @@ export function App(): React.ReactElement {
               <span className="nnc-brand-title sm:max-md:hidden truncate text-[13px] font-bold tracking-tight text-white sm:text-base">{t('Nghe Nhạc Chung')}</span>
               <span
                 title={t('Mã phòng hiện tại')}
-                className="inline-flex max-w-[6.25rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:min-w-0 sm:max-w-full sm:shrink sm:gap-1 sm:px-2.5 sm:text-xs"
+                className="inline-flex max-w-[3.75rem] shrink-0 items-center gap-0.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 sm:min-w-0 sm:max-w-full sm:shrink sm:gap-1 sm:px-2.5 sm:text-xs"
               >
-                <span className="text-indigo-300/80">#</span>
+                <span className="text-indigo-300/80 max-sm:hidden">#</span>
                 <span data-testid="active-room-id" className="truncate">{activeRoomId}</span>
               </span>
             </div>
@@ -1000,7 +1022,7 @@ export function App(): React.ReactElement {
         </div>
 
         {/* Mobile View Switcher (< 1024px) — toggles CSS display ONLY, never unmounts DOM */}
-        <div
+        {!living && <div
           role="tablist"
           aria-label={t('Chuyển đổi chế độ xem trên di động')}
           className="flex border-t border-slate-800/80 bg-slate-950/70 lg:hidden"
@@ -1058,46 +1080,62 @@ export function App(): React.ReactElement {
               </span>
             )}
           </button>
-        </div>
+        </div>}
       </header>
 
       {/* Responsive 2-Column Studio Vinyl Lounge (~62% PlayerWorkspace / ~38% CommsPanel on >=1024px, draggable).
-          CRITICAL: Uses CSS hidden/block so PlayerWorkspace and CommsPanel NEVER unmount! */}
-      <main className="mx-auto grid min-h-0 w-full max-w-7xl 2xl:max-w-[92rem] min-[112.5rem]:max-w-[104rem] min-[137.5rem]:max-w-[min(94vw,170rem)] flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:gap-0 lg:px-4 lg:grid-cols-[clamp(30rem,calc(var(--nnc-split,62%)-0.6rem),calc(100%-22.5rem))_1rem_minmax(0,1fr)] lg:py-6 [@media(min-height:560px)]:grid-rows-[minmax(0,1fr)] [@media(min-height:560px)]:items-stretch [@media(min-height:560px)]:overflow-hidden [@media(min-height:560px)]:pt-2 [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:py-2 lg:[@media(min-height:560px)]:py-1.5">
+          CRITICAL: Uses CSS hidden/block so PlayerWorkspace and CommsPanel NEVER unmount!
+          In the living room both are a side panel, so they keep their places in this list. */}
+      <main className={living ? 'nnc-lr-main' : `mx-auto grid min-h-0 w-full max-w-7xl 2xl:max-w-[92rem] min-[112.5rem]:max-w-[104rem] min-[137.5rem]:max-w-[min(94vw,170rem)] flex-1 grid-cols-1 items-start gap-5 px-3 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:gap-6 sm:px-6 sm:pt-5 sm:pb-6 lg:gap-0 lg:px-4 lg:grid-cols-[clamp(30rem,calc(var(--nnc-split,62%)-0.6rem),calc(100%-22.5rem))_1rem_minmax(0,1fr)] lg:py-6 [@media(min-height:560px)]:grid-rows-[minmax(0,1fr)] [@media(min-height:560px)]:items-stretch [@media(min-height:560px)]:overflow-hidden [@media(min-height:560px)]:pt-2 [@media(min-height:560px)]:pb-0 sm:[@media(min-height:560px)]:py-2 lg:[@media(min-height:560px)]:py-1.5`}>
+        {living && (
+          <LivingRoom
+            roomSize={room.participants.length}
+            unreadChatCount={unreadChatCount}
+            panel={sidePanel}
+            onOpenMusic={() => setSidePanel('player')}
+            onOpenChat={handleSelectCommsTab}
+            onInvite={() => void handleCopyInviteLink()}
+            onVideoHost={setVideoHost}
+          />
+        )}
         <div
           data-testid="player-workspace-pane"
+          data-open={living ? sidePanel === 'player' : undefined}
           className={
-            mobileTab === 'player'
+            living ? 'nnc-lr-panel' : mobileTab === 'player'
               ? 'block min-h-0 min-w-0 [@media(min-height:560px)]:h-full'
               : 'hidden min-h-0 min-w-0 lg:block [@media(min-height:560px)]:h-full'
           }
         >
           <div className="flex h-full min-h-0 flex-col">
-            <div ref={setVideoHost} className="shrink-0 empty:hidden" />
+            {living && sidePanel === 'player' && <PanelBar title={t('Nhạc của phòng')} onClose={() => setSidePanel(null)} />}
+            {!living && <div ref={setVideoHost} className="shrink-0 empty:hidden" />}
             <div className="min-h-0 flex-1 overflow-y-auto"><PlayerWorkspace /></div>
           </div>
         </div>
-        <RoomSplitter />
+        {!living && <RoomSplitter />}
         <div
           data-testid="comms-panel-pane"
+          data-open={living ? sidePanel === 'comms' : undefined}
           className={
-            mobileTab === 'comms'
+            living ? 'nnc-lr-panel' : mobileTab === 'comms'
               ? 'block h-full min-h-0 min-w-0 overscroll-contain [scrollbar-width:thin] [@media(min-height:560px)]:h-full [@media(min-height:560px)]:overflow-y-auto'
               : 'hidden h-full min-h-0 min-w-0 overscroll-contain [scrollbar-width:thin] lg:block [@media(min-height:560px)]:h-full [@media(min-height:560px)]:overflow-y-auto'
           }
         >
+          {living && sidePanel === 'comms' && <PanelBar title={t('Trò chuyện và công cụ')} onClose={() => setSidePanel(null)} />}
           <CommsPanel videoHost={videoHost} />
         </div>
       </main>
 
       {/* Subtle Studio Status Footer — hidden on mobile (<640px) to avoid truncation above bottom bar */}
-      <footer
+      {!living && <footer
         data-testid="active-room-footer"
         className="hidden shrink-0 border-t border-slate-900/90 bg-slate-950/60 px-4 py-1.5 text-center text-[11px] text-slate-500 sm:block"
       >
         <span className="inline-flex items-center gap-1.5">
           <Radio className="h-3 w-3 text-indigo-400" />{t('Nghe Nhạc Chung · Cùng nghe, cùng trò chuyện')}</span>
-      </footer>
+      </footer>}
     </div>
   );
 }

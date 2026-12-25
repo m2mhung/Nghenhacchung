@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="vi" data-mode="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Quyền riêng tư · Nghe Nhạc Chung</title>
+    <meta name="description" content="Nghe Nhạc Chung dùng dữ liệu nào, lưu ở đâu và cách xoá." />
+    <link rel="alternate" hreflang="en" href="/privacy.html" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <script>
+      try {
+        var mode = localStorage.getItem('nnc_theme_mode');
+        if (mode === 'system') mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (mode === 'light') document.documentElement.setAttribute('data-mode', 'light');
+      } catch (e) {}
+    </script>
+    <style>
+      :root { color-scheme: dark; --bg: #0b1020; --text: #e2e6f0; --muted: #a3abc0; --line: #2a3350; --link: #a5b4fc; }
+      :root[data-mode='light'] { color-scheme: light; --bg: #fbfbfd; --text: #1f2536; --muted: #565f75; --line: #d9dde8; --link: #4338ca; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.65 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      main { max-width: 42rem; margin: 0 auto; padding: calc(1.25rem + env(safe-area-inset-top)) 1.25rem 4rem; }
+      nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; }
+      nav a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+      a { color: var(--link); text-underline-offset: 0.2em; }
+      a:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 2px; }
+      h1 { margin: 1.75rem 0 0; font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
+      h2 { margin: 2.5rem 0 0.5rem; font-size: 1.25rem; line-height: 1.35; text-wrap: balance; }
+      p, ul { margin: 0.75rem 0; }
+      ul { padding-left: 1.25rem; }
+      li { margin: 0.4rem 0; }
+      .date { margin: 0.4rem 0 1.5rem; color: var(--muted); font-size: 0.9375rem; }
+      dl { margin: 1rem 0; border-top: 1px solid var(--line); }
+      dl div { padding: 0.8rem 0; border-bottom: 1px solid var(--line); }
+      dt { font-weight: 600; }
+      dd { margin: 0.15rem 0 0; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/">Về Nghe Nhạc Chung</a>
+        <a href="/privacy.html" lang="en" hreflang="en">English</a>
+      </nav>
+      <h1>Quyền riêng tư</h1>
+      <p class="date">Cập nhật ngày 25/12/2026</p>
+      <p>Bạn dùng Nghe Nhạc Chung không cần tài khoản. App không bán dữ liệu, không tự đặt quảng cáo và không gắn công cụ theo dõi hành vi.</p>
+      <p>Trò chuyện, giọng nói và hình ảnh trong phòng đi giữa trình duyệt của những người trong phòng. Máy chủ của app không lưu các nội dung này.</p>
+
+      <h2>Khi bạn ở trong phòng</h2>
+      <ul>
+        <li>Mọi người trong phòng thấy biệt danh, tin nhắn, hàng đợi bài hát, bảng vẽ, ghi chú cuộc họp và file bạn gửi.</li>
+        <li>Mic, camera và màn hình chỉ được chia sẻ khi bạn bật.</li>
+        <li>Nếu bạn chọn hình đại diện, người trong phòng thấy hình đó. Ảnh Google chỉ hiện ra khi bạn bấm “Dùng ảnh Google”. App thu nhỏ ảnh ngay trên máy bạn trước khi gửi, nên thông tin đi kèm ảnh, như nơi chụp, không bị gửi theo.</li>
+        <li>Ai có link mời hoặc mã phòng đều vào được phòng và đọc được tin nhắn đang có ở đó. Hãy chỉ gửi link cho người bạn tin.</li>
+        <li>Vì các trình duyệt nối thẳng với nhau, người trong phòng có thể biết địa chỉ IP của bạn nếu họ rành kỹ thuật.</li>
+        <li>Khi mọi người rời đi, phòng mất theo. Những gì từng người đã lưu trên máy họ thì vẫn còn, như file đã tải hoặc ghi chú cuộc họp.</li>
+      </ul>
+
+      <h2>Dữ liệu nằm trên máy bạn</h2>
+      <p>App lưu những thứ sau trong trình duyệt để lần sau bạn không phải làm lại:</p>
+      <ul>
+        <li>biệt danh, hình đại diện, giao diện, ngôn ngữ và mức âm lượng;</li>
+        <li>thư viện nhạc: bài đã lưu, playlist, 50 lượt nghe gần nhất và biệt danh người thêm bài;</li>
+        <li>ghi chú cuộc họp, cùng các tệp giúp app mở được khi mất mạng.</li>
+      </ul>
+      <p>Bản thân app không dùng cookie. Muốn xoá hết, bạn xoá dữ liệu của trang này trong phần cài đặt trình duyệt.</p>
+
+      <h2>Khi bạn đăng nhập Google</h2>
+      <p>Đăng nhập là tuỳ chọn, dùng để giữ thư viện nhạc trên nhiều máy. App nhận tên, email và ảnh đại diện từ Google, không đọc được Gmail, danh bạ hay Drive của bạn. Nếu bạn chưa đặt biệt danh, app điền sẵn tên trên tài khoản Google; bạn có thể đổi trước khi vào phòng.</p>
+      <p>Tài khoản và bản sao thư viện nhạc được lưu trên Firebase, dịch vụ của Google. Người dùng khác không xem được. Người vận hành app có quyền quản trị kho dữ liệu này và chỉ dùng quyền đó để vận hành, sửa lỗi hoặc xoá dữ liệu theo yêu cầu.</p>
+      <p>Khi bạn đăng xuất, bản sao trên Firebase và thư viện trên máy vẫn còn; ảnh Google đang làm hình đại diện thì được gỡ. Cách xoá có ở cuối trang.</p>
+
+      <h2>Dịch vụ bên ngoài</h2>
+      <p>App cần các dịch vụ dưới đây để chạy. Giống mọi trang web, dịch vụ mà trình duyệt của bạn kết nối tới sẽ biết địa chỉ IP của bạn và xử lý dữ liệu theo chính sách riêng của họ.</p>
+      <dl>
+        <div><dt>Vercel</dt><dd>Nơi đặt trang web và máy chủ. Nhận địa chỉ trang bạn mở, gồm cả mã phòng trong link mời, và link bài hát bạn thêm để tìm tên bài và mở nhạc.</dd></div>
+        <div><dt>PeerJS</dt><dd>Giúp các trình duyệt trong phòng tìm thấy nhau. Nhận mã phòng.</dd></div>
+        <div><dt>Google và Cloudflare (STUN)</dt><dd>Giúp trình duyệt tìm đường nối thẳng tới người khác trong phòng.</dd></div>
+        <div><dt>YouTube và SoundCloud</dt><dd>Chạy khi phòng phát nhạc từ hai nơi này. Trình phát của họ có thể đặt cookie, hiện quảng cáo và ghi nhận việc bạn nghe.</dd></div>
+        <div><dt>Piped</dt><dd>Đôi khi máy chủ của app nhờ dịch vụ này lấy âm thanh YouTube. Chỉ nhận mã video, không nhận thông tin của bạn.</dd></div>
+        <div><dt>Trang chứa link nhạc</dt><dd>Khi phòng phát một link MP3, trang chứa file đó nhận yêu cầu tải nhạc.</dd></div>
+        <div><dt>Google Firebase</dt><dd>Xử lý đăng nhập và lưu thư viện nhạc. Trên điện thoại, phần đăng nhập được tải sẵn ở màn hình đầu, kể cả khi bạn không đăng nhập.</dd></div>
+        <div><dt>Google Fonts</dt><dd>Chỉ dùng khi bạn hoặc phòng chọn giao diện “Một Nhành Hoa”, hoặc khi bạn chọn kiểu phòng “Phòng khách”.</dd></div>
+        <div><dt>Nhận giọng nói của trình duyệt</dt><dd>Khi bạn bật chép lời trực tiếp, trình duyệt có thể gửi âm thanh từ mic cho hãng làm ra nó, ví dụ Google với Chrome.</dd></div>
+        <div><dt>Hugging Face</dt><dd>Nơi tải bộ chép lời offline. Sau khi tải, âm thanh được xử lý ngay trên máy bạn.</dd></div>
+      </dl>
+
+      <h2>Xem, sửa hoặc xoá dữ liệu</h2>
+      <p>Dữ liệu trên Firebase được giữ cho tới khi bạn yêu cầu xoá. Bạn gửi email tới <a href="mailto:m2mhung@gmail.com">m2mhung@gmail.com</a> từ chính địa chỉ Google đã dùng để đăng nhập, để xác nhận đúng người. Bạn cũng có thể hỏi app đang giữ gì về bạn, hoặc nhờ sửa lại.</p>
+      <p>Khi cách dùng dữ liệu thay đổi, trang này sẽ được sửa cùng với ngày cập nhật ở trên.</p>
+    </main>
+  </body>
+</html>

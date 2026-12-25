@@ -230,6 +230,26 @@ function applyIframeInlineAllowAttributes(root: ParentNode | null | undefined): 
   }
 }
 
+/** Another place on the page for the video, such as the TV in the living room. */
+let videoPlaceEl: HTMLElement | null = null;
+let realignVideo: (() => void) | null = null;
+
+/** Lays the video over `place` while that is on screen, else over the player's own stage. */
+export function setYouTubeVideoPlace(place: HTMLElement | null): void {
+  videoPlaceEl = place;
+  realignVideo?.();
+}
+
+/** Call after a change of layout that neither resizes nor scrolls the page. */
+export function alignYouTubeVideo(): void {
+  realignVideo?.();
+}
+
+function hasRoomForVideo(el: HTMLElement): boolean {
+  const { width, height } = el.getBoundingClientRect();
+  return width >= 8 && height >= 8 && isElementVisiblyRendered(el);
+}
+
 export function getYouTubeSingletonHostElement(): HTMLDivElement | null {
   return singletonHostEl;
 }
@@ -847,9 +867,9 @@ export class YouTubeAdapter implements PlayerAdapter {
       return;
     }
 
-    const hiddenByCss = !isElementVisiblyRendered(this.container);
-    const rect = this.container.getBoundingClientRect();
-    if (hiddenByCss || rect.width < 8 || rect.height < 8) {
+    const place = videoPlaceEl && hasRoomForVideo(videoPlaceEl) ? videoPlaceEl : this.container;
+    const rect = place.getBoundingClientRect();
+    if (!hasRoomForVideo(place)) {
       applyHiddenSingletonHostStyles(singletonHostEl);
       return;
     }
@@ -924,6 +944,7 @@ export class YouTubeAdapter implements PlayerAdapter {
       }
     };
     this.syncSingletonHostPosition();
+    realignVideo = sync;
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver === 'function' && this.container) {
@@ -978,6 +999,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     window.addEventListener('scroll', sync, { capture: true, passive: true });
 
     this.cleanupAlignmentObservers = () => {
+      if (realignVideo === sync) realignVideo = null;
       if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(rafId);
         rafId = null;

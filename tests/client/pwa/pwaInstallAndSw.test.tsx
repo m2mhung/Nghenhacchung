@@ -634,7 +634,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       };
       const harness = createServiceWorkerHarness(async (url) => makeMockResponse(assets[url] ?? ''));
       await harness.triggerInstall();
-      const cached = harness.cacheStore.get('nnc-shell-v32');
+      const cached = harness.cacheStore.get('nnc-shell-v33');
       for (const url of Object.keys(assets)) expect(cached?.has(new URL(url, 'https://nghenhacchung.app').href)).toBe(true);
       expect(harness.networkFetchSpy.mock.calls.filter(([url]) => url === '/assets/app-hash.js')).toHaveLength(1);
     });
@@ -651,7 +651,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
 
       await harness.triggerInstall();
       expect(harness.skipWaitingSpy).toHaveBeenCalledTimes(1);
-      expect(harness.cacheStore.has('nnc-shell-v32')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v33')).toBe(true);
 
       await harness.triggerActivate();
       expect(harness.cacheStore.has('nnc-shell-v0-legacy')).toBe(false);
@@ -661,7 +661,7 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
       expect(harness.cacheStore.has('nnc-shell-v16')).toBe(false);
       expect(harness.cacheStore.has('nnc-shell-v17')).toBe(false);
       expect(harness.cacheStore.has('transformers-cache')).toBe(true);
-      expect(harness.cacheStore.has('nnc-shell-v32')).toBe(true);
+      expect(harness.cacheStore.has('nnc-shell-v33')).toBe(true);
       expect(harness.clientsClaimSpy).toHaveBeenCalledTimes(1);
     });
 
@@ -675,6 +675,8 @@ describe('T-9 — Installable PWA Manifest, PNG Icons, Service Worker & InstallA
         { url: 'https://nghenhacchung.app/socket.io/?EIO=4&transport=polling' },
         { url: 'https://nghenhacchung.app/demo-tracks/dem-mua-sai-gon.wav' },
         { url: 'https://nghenhacchung.app/uploads/track-upload.mp3' },
+        { url: 'https://nghenhacchung.app/quyen-rieng-tu.html', mode: 'navigate' },
+        { url: 'https://nghenhacchung.app/privacy.html', mode: 'navigate' },
         {
           url: 'https://nghenhacchung.app/assets/sample-audio.mp3',
           headers: { Range: 'bytes=0-65535' },
